@@ -150,13 +150,15 @@ class SpeechController:
         """スロットごとの話者IDと、既定の話者IDをまとめて返す。"""
         return {*self._voicevox_speakers_by_slot_key.values(), self._settings.voicevox_speaker}
 
-    def speak_status(self, text: str) -> None:
+    def speak_status(self, text: str, should_cancel: Callable[[], bool] | None = None) -> None:
         """短い状態メッセージを読み上げる。読み上げている間は、話している最中として数える。"""
         with self._speaking_activity():
-            self._speak_status(text)
+            self._speak_status(text, should_cancel)
 
-    def _speak_status(self, text: str) -> None:
+    def _speak_status(self, text: str, should_cancel: Callable[[], bool] | None = None) -> None:
         """短い状態メッセージを読み上げる（数え上げの内側の処理）。"""
+        if should_cancel is not None and should_cancel():
+            return
         log.info("状態通知: %s", text)
         self._show_lcd(text)
         if self.is_muted():
@@ -174,6 +176,8 @@ class SpeechController:
             wav_data = self._synthesize_tts(normalized)
         except Exception:
             log.exception("状態通知のTTSに失敗しました")
+            return
+        if self.is_muted() or (should_cancel is not None and should_cancel()):
             return
         try:
             self._wake_dashboard_display()

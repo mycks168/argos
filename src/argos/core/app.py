@@ -33,6 +33,7 @@ from argos.core.auth_coordinator import AuthCoordinator
 from argos.core.notice_speaker import BUSY_STATUS_CODES, CONVERSATION_STATUS_CODES, NoticeSpeaker
 from argos.core.periodic_monitor import PeriodicMonitor
 from argos.core.speech_controller import SpeechController
+from argos.core.slot_announcer import SlotAnnouncer
 from argos.core.status_controller import StatusController
 from argos.services.agent.background_text import background_text
 from argos.hardware.audio import (
@@ -433,6 +434,7 @@ class ArgosApp:
             shutdown=self._shutdown,
             muted=initial_muted,
         )
+        self._slot_announcer = SlotAnnouncer(self._announce_slot_switch)
         self._backchannel = BackchannelPlayer(
             synthesize=self._speech.synthesize_for_notice,
             play=self._audio.play_wav,
@@ -981,13 +983,13 @@ class ArgosApp:
 
     def _on_double_click(self) -> None:
         """ダブルクリックでエージェントスロットを切り替える。"""
+        self._slot_announcer.cancel()
         self._audio.cancel()
         name = self._agent.next_slot()
         self._sync_agent_display()
         self._set_ready_or_locked()
         log.info("エージェントスロット切替: %s", name)
-        self._speech.speak_status(f"{name}に切り替えました")
-        self._start_pending_slot_response()
+        self._slot_announcer.request(name)
 
     def _on_previous_slot(self) -> None:
         """PTT巡回対象のうち前の会話スロットへ切り替える。"""
@@ -1002,13 +1004,23 @@ class ArgosApp:
             0,
         )
         previous = candidates[(current_index - 1) % len(candidates)]
+        self._slot_announcer.cancel()
         self._audio.cancel()
         name = self._agent.select_slot(previous.name, previous.provider)
         self._sync_agent_display()
         self._set_ready_or_locked()
         log.info("エージェントスロット逆順切替: %s", name)
-        self._speech.speak_status(f"{name}に切り替えました")
-        self._start_pending_slot_response()
+        self._slot_announcer.request(name)
+
+    def _announce_slot_switch(self, name: str, should_cancel: Callable[[], bool]) -> None:
+        """最後に選んだスロットだけを案内し、取り消されていなければ未読応答を読む。"""
+        def cancelled() -> bool:
+            """次の操作または終了で案内を無効にする。"""
+            return should_cancel() or self._shutdown.is_set()
+
+        self._speech.speak_status(f"{name}に切り替えました", should_cancel=cancelled)
+        if not cancelled():
+            self._start_pending_slot_response()
 
     def _is_ptt_recording(self) -> bool:
         """PTTの録音中、またはウェイクワード録音をPTTで継続中ならTrueを返す。"""
@@ -1316,6 +1328,7 @@ class ArgosApp:
 
     def _cancel_active_audio(self) -> int:
         """再生中と未再生の読み上げチャンクを無効化し、新しい世代を返す。"""
+        self._slot_announcer.cancel()
         generation = self._status.invalidate()
         self._audio.cancel()
         return generation
@@ -1375,6 +1388,8 @@ class ArgosApp:
 
     def _complete_terminal_slot_switch(self) -> None:
         """端末からの切替後に表示状態と未読応答を現在スロットへ同期する。"""
+        self._slot_announcer.cancel()
+        self._audio.cancel()
         self._sync_agent_display()
         self._set_ready_or_locked()
         self._start_pending_slot_response()
