@@ -238,6 +238,19 @@ uv run python ${ARGOS_SKILLS_DIR:-/opt/argos/skills}/dashboard-overlay/scripts/g
 
 ## 雨雲レーダー（高解像度降水ナウキャスト）の表示
 
+天気・気温・降水確率の依頼は雨雲レーダーではなく、`weather_forecast` を使う。
+
+## 天気予報の表示
+
+`uv run argos-tool run weather_forecast --args '{"period":"tomorrow","place":"名古屋市"}'`
+
+`place` 省略時は現在地、`period` は `today`（既定）・`tomorrow`・`week`。
+現在地を取れないときは雨雲レーダーと共通の既定地点を使う。`ARGOS_DASHBOARD_RAIN_RADAR_DEFAULT` → `config.yaml` の `dashboard.rain_radar_default` → 東京の順。表示した地点名を伝える。明示した地名が見つからない場合は既定地点で代用しない。
+中央に天気・最高最低気温・降水確率を表で表示する。Open-Meteoの予報で、気象庁の公式予報ではない。
+取得日時を表示し、自動更新はしない。更新するときはもう一度実行する。
+
+## 雨雲レーダーの実行方法
+
 気象庁の高解像度降水ナウキャスト（直近30分の実況〜最大60分先の予測、5分刻み）を地図上へ重ねてアニメーション表示します。
 
 ```bash

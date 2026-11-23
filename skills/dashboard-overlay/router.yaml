@@ -11,7 +11,7 @@ tools:
     reply: {by: slot, center: 中央の表示を消したよ。, right: 右の表示を消したよ。, all: 表示を全部消したよ。}
     examples: [中央の表示を消して, 表示を全部消して]
   - name: rain_radar
-    description: 気象庁の雨雲レーダー（実況と60分先までの予測）をARGOSダッシュボードの中央に表示する
+    description: 雨雲の動き・雨雲レーダーを表示する。今日や明日の天気予報にはweather_forecastを使う
     params:
       place:
         type: string
@@ -21,3 +21,21 @@ tools:
     command: ["{python}", "{skill_dir}/scripts/show_rain_radar.py", "--target-slot", "center", "--query={place}"]
     reply: 雨雲レーダーを出したよ。
     examples: [雨雲レーダー見せて, 東京駅の雨雲見せて]
+  - name: weather_forecast
+    description: 今日・明日・週間の天気予報（天気・気温・降水確率）を表示する。雨雲レーダーとは別
+    params:
+      place:
+        type: string
+        required: false
+        max_length: 30
+        description: 発話にある地名。省略時は現在地
+      period:
+        type: enum
+        required: false
+        choices: [today, tomorrow, week]
+        description: today=今日（省略時）、tomorrow=明日、week=週間
+    command: ["{python}", "{skill_dir}/scripts/show_weather_forecast.py", "--query={place}", "--period={period}"]
+    reply: "{stdout}"
+    timeout_seconds: 20
+    safety: display
+    examples: [天気予報出して, 明日の天気を見せて, 名古屋の週間天気を出して]
