@@ -238,6 +238,8 @@ Runner起動時に状態ディレクトリへ `running`/`queued` のジョブが
 
 ツール置き場：
 
+天気予報は `dashboard-overlay` の `weather_forecast` を使う。雨雲の実況・短時間予測を出す `rain_radar` と分離し、それぞれの説明にも区別を記す。`place`（任意の地名）と `period`（today/tomorrow/week、既定today）を受け、現在地または国土地理院の住所検索で得た座標からOpen-Meteoの7日間の日別予報を取得する（[API仕様](https://open-meteo.com/en/docs)）。天気コード・最高最低気温・時間別降水確率の1日最大値をMarkdown表で中央に表示し、取得日時・日本時間・出典を付ける。欠測は「—」。地名省略時に現在地を取得できなければ、雨雲レーダーの `default_location()` を共用し、環境変数 `ARGOS_DASHBOARD_RAIN_RADAR_DEFAULT` → 設定 `dashboard.rain_radar_default` → 東京の順で取得する（`ARGOS_CONFIG_FILE` も共通）。設定地点名を画面・返事に使い、現在地と偽らない。明示地名の検索失敗は代替せずエージェントへ渡す。接続先は固定HTTPS、API取得8秒、ツール全体20秒。ダッシュボードへの表示は既存Bearer認証を使う。キャッシュ・自動更新なし。Open-Meteo無料APIの非商用条件に留意し、商用配布時は契約・提供元を見直す。
+
 - ツールは、各スキルのフォルダの `router.yaml` と、`~/.config/argos/router-tools/*.yaml` に書く（`router.tool_dirs`、`ARGOS_ROUTER_TOOL_DIRS` はセミコロン区切りで、指定すれば既定の場所の代わりに使う）。1つのフォルダで、エージェント向けの `SKILL.md` と、高速振り分け向けの `router.yaml` を並べる。
 - 発話のたびに定義ファイルの一覧・更新時刻・大きさを確かめ、変わっていたら読み直す。ツールを足しても ARGOS の再起動は要らない。
 - 書き間違いのあるファイルは、そのファイルだけ読み飛ばし、理由をログと `argos-tool list` に出す。同じ名前のツールは、先に読んだほうを使う。
