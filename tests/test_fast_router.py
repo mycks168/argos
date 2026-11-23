@@ -1,4 +1,4 @@
-"""高速振り分け（ollama の tools API）と argos-tool コマンドのテスト。"""
+"""高速振り分け（ollama の JSON 分類）と argos-tool コマンドのテスト。"""
 
 from __future__ import annotations
 
@@ -60,17 +60,19 @@ def _registry(tmp_path) -> ToolRegistry:
 
 
 def _call(name, arguments):
-    """ollama が返す tool_calls の形を作る。"""
-    return {"message": {"tool_calls": [{"function": {"name": name, "arguments": arguments}}]}}
+    """ollama が返す分類 JSON の形を作る。"""
+    return {"message": {"content": json.dumps({"kind": "direct_command", "tool": name, "args": arguments})}}
 
 
 def test_decide_tool_and_request_body(tmp_path):
-    """ツールと引数を返し、ollama へは tools・think:false・temperature 0 で問い合わせる。"""
+    """問い合わせ一回の JSON 分類でツールと引数を選び、tools は渡さない。"""
     sent = {}
+    calls = []
 
     def post(url, json=None, timeout=None):
         """送った内容を記録して、ツール呼び出しを返す。"""
         sent.update(url=url, body=json, timeout=timeout)
+        calls.append(url)
         return FakeResponse(_call("map_zoom", {"direction": "in"}))
 
     router = FastRouter(_registry(tmp_path), url="http://clove:11434/", model="gemma4:e4b",
@@ -82,22 +84,46 @@ def test_decide_tool_and_request_body(tmp_path):
     assert sent["timeout"] == 0.5
     body = sent["body"]
     assert body["model"] == "gemma4:e4b" and body["think"] is False and body["stream"] is False
-    assert body["options"] == {"temperature": 0}
-    assert body["messages"] == [{"role": "system", "content": ROUTER_SYSTEM_PROMPT},
-                                {"role": "user", "content": "地図拡大して"}]
-    assert {tool["function"]["name"] for tool in body["tools"]} == {"map_zoom", "map_navigate"}
+    assert body["options"] == {"temperature": 0, "num_predict": 96}
+    assert body["keep_alive"] == "30m" and len(calls) == 1
+    assert body["messages"][0]["content"].startswith(ROUTER_SYSTEM_PROMPT)
+    assert "- map_zoom: 地図を拡大または縮小する | 引数: direction(必須:in/out)" in body["messages"][0]["content"]
+    assert body["messages"][1] == {"role": "user", "content": "地図拡大して"}
+    assert "tools" not in body
+    assert body["format"]["properties"]["tool"]["enum"] == ["none", "map_zoom", "map_navigate"]
+    assert body["format"]["properties"]["kind"]["enum"] == ["agent", "direct_command"]
+    assert set(body["format"]["required"]) == {"kind", "tool", "args"}
     assert router.spec("map_navigate").safety == "confirm"
 
 
 @pytest.mark.parametrize(
     ("response", "reason"),
     [
-        ({"message": {"content": ""}}, "agent"),
+        ({"message": {"content": ""}}, "bad_json"),
         (_call("unknown", {}), "unknown_tool"),
-        (_call("map_zoom", "not json"), "bad_args"),
-        (_call("map_zoom", json.dumps({"direction": "up"})), "invalid_args"),
+        (_call("map_zoom", "not json"), "bad_response"),
+        (_call("map_zoom", {"direction": "up"}), "invalid_args"),
         (_call("map_navigate", {}), "invalid_args"),
-        (_call("map_zoom", ["in"]), "unknown_tool"),
+        (_call("map_zoom", ["in"]), "bad_response"),
+        (_call("map_zoom", {"direction": "in", "unexpected": "x"}), "invalid_args"),
+        (_call("none", {}), "agent"),
+        (_call("none", {"direction": "in"}), "bad_response"),
+        (_call(["map_zoom"], {}), "unknown_tool"),
+        (None, "bad_response"),
+        ([], "bad_response"),
+        ({}, "bad_response"),
+        ({"message": []}, "bad_response"),
+        ({"message": {"content": {}}}, "bad_response"),
+        ({"message": {"content": "[]"}}, "bad_response"),
+        ({"message": {"content": "null"}}, "bad_response"),
+        ({"message": {"content": "{}"}}, "bad_response"),
+        ({"message": {"content": '{"kind":"maybe","tool":"none","args":{}}'}}, "bad_response"),
+        ({"message": {"content": '{"kind":"agent","tool":"map_zoom","args":{}}'}}, "bad_response"),
+        ({"message": {"content": '{"kind":"agent","tool":"none","args":null}'}}, "bad_response"),
+        ({"message": {"content": '{"kind":"agent","tool":"none","args":{},"extra":true}'}}, "bad_response"),
+        (dict(_call("map_zoom", {"direction": "in"}), done_reason="length"), "truncated"),
+        (dict(_call("map_zoom", {"direction": "in"}), done=False), "bad_response"),
+        ({"message": {"tool_calls": [{"function": {"name": "map_zoom", "arguments": {"direction": "in"}}}]}}, "bad_response"),
     ],
 )
 def test_decide_falls_back_to_agent(tmp_path, response, reason):
@@ -108,11 +134,67 @@ def test_decide_falls_back_to_agent(tmp_path, response, reason):
     assert decision.reason.startswith(reason)
 
 
-def test_decide_accepts_json_string_arguments(tmp_path):
-    """引数が JSON 文字列で返ってきても読む。"""
+def test_decide_rejects_json_string_arguments(tmp_path):
+    """args はオブジェクトだけ受け付け、二重エンコードされた文字列は委譲する。"""
     router = FastRouter(_registry(tmp_path), url="http://x", model="m",
                         post=lambda *a, **k: FakeResponse(_call("map_zoom", json.dumps({"direction": "out"}))))
-    assert router.decide("広域にして").args == {"direction": "out"}
+    assert router.decide("広域にして").reason == "bad_response"
+
+
+def test_decide_delegates_without_executing_or_retrying(tmp_path, monkeypatch):
+    """委譲の応答を受けたら再推論もツール実行もせず、呼び出し側に返す。"""
+    registry = _registry(tmp_path)
+    calls = []
+
+    def post(*args, **kwargs):
+        """モデルによる委譲応答を返す。"""
+        calls.append(kwargs)
+        return FakeResponse({"message": {"content": '{"kind":"agent","tool":"none","args":{}}'}})
+
+    def run(*args, **kwargs):
+        """分類器からの実行を禁止する。"""
+        raise AssertionError("分類器はツールを実行してはいけません")
+
+    monkeypatch.setattr(registry, "run", run)
+    router = FastRouter(registry, url="http://x", model="m", post=post)
+    assert router.decide("状況の説明").reason == "agent"
+    assert len(calls) == 1
+
+
+def test_catalog_updates_with_optional_and_parameterless_tools(tmp_path):
+    """定義追加を次の問い合わせへ反映し、任意引数と引数なしも説明できる。"""
+    registry = _registry(tmp_path)
+    requests_sent = []
+
+    def post(*args, **kwargs):
+        """問い合わせを保存し、分類は委譲する。"""
+        requests_sent.append(kwargs["json"])
+        return FakeResponse({"message": {"content": '{"kind":"agent","tool":"none","args":{}}'}})
+
+    router = FastRouter(registry, url="http://x", model="m", post=post)
+    router.decide("最初の発話")
+    path = tmp_path / "extra.yaml"
+    path.write_text('''tools:
+  - name: timer_start
+    description: タイマーを開始する
+    params:
+      minutes: {type: integer, required: false, description: 分}
+      label: {type: string, required: false, description: 名前}
+    command: [unused]
+    reply: 未実行
+  - name: timer_list
+    description: タイマーの残り時間を確認する
+    command: [unused]
+    reply: 未実行
+''', encoding="utf-8")
+    path.chmod(0o644)
+    router.decide("次の発話")
+    first, second = requests_sent
+    assert "timer_start" not in first["format"]["properties"]["tool"]["enum"]
+    assert "timer_start" in second["format"]["properties"]["tool"]["enum"]
+    catalog = second["messages"][0]["content"]
+    assert "minutes(任意:integer) 分" in catalog and "label(任意:string) 名前" in catalog
+    assert "- timer_list: タイマーの残り時間を確認する" in catalog.splitlines()
 
 
 @pytest.mark.parametrize(
