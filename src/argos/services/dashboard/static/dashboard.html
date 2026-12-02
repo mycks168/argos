@@ -45,6 +45,17 @@
       --status-font-size: 24px;
       --date-font-size: 18px;
     }
+    body[data-font-size="xlarge"] {
+      --agent-name-font-size: 26px;
+      --clock-font-size: 46px;
+      --control-font-size: 15px;
+      --message-font-size: 28px;
+      --notice-text-font-size: 20px;
+      --notice-title-font-size: 22px;
+      --slot-font-size: 16px;
+      --status-font-size: 28px;
+      --date-font-size: 21px;
+    }
     *, *::before, *::after { box-sizing: border-box; cursor: none !important; }
     body { margin: 0; min-height: 100vh; background: #070b0f; cursor: none; overflow: hidden; }
     body::before,
@@ -1164,6 +1175,7 @@
             <button class="font-size-button" type="button" data-font-size-option="small" aria-pressed="false">小</button>
             <button class="font-size-button" type="button" data-font-size-option="medium" aria-pressed="true">中</button>
             <button class="font-size-button" type="button" data-font-size-option="large" aria-pressed="false">大</button>
+            <button class="font-size-button" type="button" data-font-size-option="xlarge" aria-pressed="false">特大</button>
           </div>
         </div>
         <div class="settings-row">
@@ -1353,7 +1365,7 @@
     const defaultFontSize = __ARGOS_DASHBOARD_DEFAULT_FONT_SIZE__;
     const fontSizeStorageKey = "argos-dashboard-font-size";
     const spNotificationSeenAtStorageKey = "argos-sp-notification-seen-at";
-    const fontSizeOptions = new Set(["small", "medium", "large"]);
+    const fontSizeOptions = new Set(["small", "medium", "large", "xlarge"]);
     let previousMessages = "";
     const consoleView = new ArgosTmuxEmbed.ConsoleView(messages, dashboardToken, {
       onVoice: () => voiceInputButton.click(),
