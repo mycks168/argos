@@ -110,6 +110,7 @@ SETTING_FIELDS: tuple[dict[str, Any], ...] = (
             {"value": "small", "label": "小"},
             {"value": "medium", "label": "中（おすすめ）"},
             {"value": "large", "label": "大"},
+            {"value": "xlarge", "label": "特大"},
         ],
         "default": "medium",
     },
