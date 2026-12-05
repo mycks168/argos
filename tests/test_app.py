@@ -250,6 +250,26 @@ class FakeKokoro:
         return f"kokoro:{text}".encode()
 
 
+@pytest.fixture(autouse=True)
+def cleanup_slot_announcers(monkeypatch):
+    """テストが予約した非同期案内を終了時に取り消し、次のテストへ持ち越さない。"""
+    from argos.core.slot_announcer import SlotAnnouncer
+
+    announcers = []
+    def create(*args, **kwargs):
+        """作成した案内係を後片付け用に保存する。"""
+        announcer = SlotAnnouncer(*args, **kwargs)
+        announcers.append(announcer)
+        return announcer
+    monkeypatch.setattr("argos.core.app.SlotAnnouncer", create)
+    yield
+    for announcer in announcers:
+        announcer.cancel()
+        worker = announcer._worker
+        if worker is not None and hasattr(worker, "join"):
+            worker.join(timeout=2)
+
+
 def _patch_app(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("argos.core.app.Recorder", FakeRecorder)
     monkeypatch.setattr("argos.core.app.AudioPlayer", FakeAudio)
@@ -460,6 +480,87 @@ def test_double_click_updates_agent_and_clears_listening_status(monkeypatch):
     assert snapshot["agent"]["provider"] == "antigravity"
     assert snapshot["status"]["code"] == "ready"
     assert snapshot["status"]["label"] == "待機中"
+
+
+def test_slot_switch_during_synthesis_discards_old_announcement(monkeypatch):
+    """合成待ちでも次のボタンを処理でき、古い合成音声は再生しない。"""
+    import threading
+
+    _patch_app(monkeypatch)
+    app = ArgosApp(dataclasses_replace(_settings(), dry_run=False))
+    app._slot_announcer._delay = 0
+    started, release, done = (threading.Event() for _ in range(3))
+    names = iter(["最初", "最後"])
+    def next_slot():
+        """順に別のスロットへ切り替える。"""
+        app._agent.current_name = next(names)
+        return app._agent.current_name
+    def synthesize(text):
+        """最初の音声合成だけ保留する。"""
+        if "最初" in text:
+            started.set()
+            assert release.wait(2)
+        return text.encode()
+    played = []
+    def play(wav):
+        """再生された音声を記録する。"""
+        played.append(wav.decode())
+        done.set()
+        return True
+    monkeypatch.setattr(app._agent, "next_slot", next_slot)
+    monkeypatch.setattr(app._speech, "_synthesize_tts", synthesize)
+    monkeypatch.setattr(app._audio, "play_wav", play)
+    app._on_double_click()
+    assert started.wait(1)
+    app._on_double_click()
+    assert app._agent.current_name == "最後"
+    release.set()
+    assert done.wait(2)
+    assert len(played) == 1 and "最後" in played[0]
+
+
+def test_slot_switch_interrupts_playing_announcement(monkeypatch):
+    """すでに話し始めた案内も次の切替操作で中断する。"""
+    import threading
+
+    _patch_app(monkeypatch)
+    app = ArgosApp(dataclasses_replace(_settings(), dry_run=False))
+    app._slot_announcer._delay = 0
+    started, interrupted, done = (threading.Event() for _ in range(3))
+    played = []
+    def play(wav):
+        """最初の再生をキャンセルされるまで保留する。"""
+        played.append(wav)
+        if len(played) == 1:
+            started.set()
+            assert interrupted.wait(2)
+            return False
+        done.set()
+        return True
+    def cancel():
+        """再生開始後のキャンセルだけを記録する。"""
+        if started.is_set():
+            interrupted.set()
+    monkeypatch.setattr(app._speech, "_synthesize_tts", lambda text: text.encode())
+    monkeypatch.setattr(app._audio, "play_wav", play)
+    monkeypatch.setattr(app._audio, "cancel", cancel)
+    app._on_double_click()
+    assert started.wait(1)
+    app._on_double_click()
+    assert interrupted.is_set() and done.wait(2)
+    assert len(played) == 2
+
+
+def test_slot_announcement_cancelled_before_speech_and_shutdown(monkeypatch):
+    """取り消し済み、または停止中の案内と未読応答を開始しない。"""
+    _patch_app(monkeypatch)
+    app = ArgosApp(_settings())
+    pending = []
+    monkeypatch.setattr(app, "_start_pending_slot_response", lambda: pending.append(True))
+    app._announce_slot_switch("古い", lambda: True)
+    app._shutdown.set()
+    app._announce_slot_switch("停止中", lambda: False)
+    assert not pending
 
 
 def test_bluetooth_previous_slot_uses_ptt_cycle_order(monkeypatch):
@@ -1521,6 +1622,9 @@ def test_ptt_and_status_methods(monkeypatch, capsys):
     assert app._recorder.started
     assert app._recorder.cancelled
     assert app._audio.cancelled
+    worker = app._slot_announcer._worker
+    if worker is not None:
+        worker.join(timeout=1)
     assert "次に切り替えました" in capsys.readouterr().out
 
 

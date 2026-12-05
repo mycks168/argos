@@ -66,7 +66,7 @@ DEFAULT_CAMERA_SNAPSHOT_PATH = Path("/tmp/argos/camera-latest.jpg")
 DEFAULT_UPLOAD_DIR = Path("/tmp/argos/uploads")
 DEFAULT_UPLOAD_MAX_BYTES = 5 * 1024 * 1024
 DEFAULT_UPLOAD_KEEP = 50
-FONT_SIZE_OPTIONS = {"small", "medium", "large"}
+FONT_SIZE_OPTIONS = {"small", "medium", "large", "xlarge"}
 # 閲覧認証で使うCookie名。値には閲覧キーそのものを保持する。
 VIEW_KEY_COOKIE = "argos_view_key"
 LAYOUT_COOKIE = "argos_layout"
