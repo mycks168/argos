@@ -225,6 +225,22 @@ def test_notice_speech_settings_from_yaml(tmp_path):
     assert values["ARGOS_NOTICE_PHRASE_DIR"] == "/tmp/p"
 
 
+def test_android_control_section_is_passed_to_skill(tmp_path):
+    """android の受け口の設定は、android-control スキルが読む環境変数になる。"""
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        """
+android:
+  url: http://galaxy.example:8790
+  token_file: ~/.config/argos/android-control.token
+""",
+        encoding="utf-8",
+    )
+    values = load_yaml_environment(path)
+    assert values["ARGOS_ANDROID_URL"] == "http://galaxy.example:8790"
+    assert values["ARGOS_ANDROID_TOKEN_FILE"] == "~/.config/argos/android-control.token"
+
+
 def test_android_notice_lists_are_passed_as_json(tmp_path):
     """notice.androidのappsとmuteは、JSONにして渡し、旧env値からの変換でも配列に戻す。"""
     path = tmp_path / "config.yaml"

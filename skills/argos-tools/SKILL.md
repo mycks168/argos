@@ -13,8 +13,8 @@ cd /opt/argos
 # 使えるツールと引数の一覧（引数名の後ろの ? は省略可）
 uv run argos-tool list
 # 実行する（引数はJSON）。結果はJSONで返る（ok, reply, stdout, stderr）
-uv run argos-tool run map_zoom --args '{"direction": "in"}'
-uv run argos-tool run map_navigate --args '{"destination": "熊本駅"}'
+uv run argos-tool run timer_list --args '{}'
+uv run argos-tool run car_navigate --args '{"destination": "熊本駅"}'
 ```
 
 - 一覧に「（実行前に利用者へ確認）」とあるツールは、実行してよいか利用者に確かめてから実行する。

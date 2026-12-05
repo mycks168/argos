@@ -47,6 +47,7 @@ SECTION_PREFIXES = {
     "notice.android": "ARGOS_NOTICE_ANDROID_",
     "window_layout": "ARGOS_WINDOW_LAYOUT_",
     "router": "ARGOS_ROUTER_",
+    "android": "ARGOS_ANDROID_",
 }
 
 LIST_MAPPINGS = {

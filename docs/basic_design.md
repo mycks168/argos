@@ -259,7 +259,7 @@ Runner起動時に状態ディレクトリへ `running`/`queued` のジョブが
 
 - 実行は `subprocess.run`（シェルなし）で、終了コード0を成功とする。引数は型・長さ・範囲・選択肢を検証し、知らない引数と制御文字ははじく。`uv run` は起動に約1秒かかるため使わず、`{python}` で直接動かす。
 - ツールが増えると判断が遅くなる（入力1トークン約0.12ms、出力1トークン約9ms。1ツール60トークンなら50個で約+360ms）。説明と例は短くする。増えすぎたら、分類を選んでからツールを選ぶ2段階にする。
-- 同梱の定義：`waydroid-google-maps`（`map_zoom`・`map_overview`・`map_tracking`・`map_navigate`（confirm））、`argos-screen-layout`（`screen_layout`）、`dashboard-overlay`（`dashboard_clear`・`rain_radar`）、`timer`（`timer_start`・`timer_list`・`timer_cancel`）。
+- 同梱の定義：`argos-screen-layout`（`screen_layout`）、`dashboard-overlay`（`dashboard_clear`・`rain_radar`）、`timer`（`timer_start`・`timer_list`・`timer_cancel`）、`android-control`（`car_navigate`（confirm）・`car_show_place`・`car_route_overview`・`car_stop_navigation`（confirm）・`car_show_screen`・`car_media`・`car_route_search`・`car_add_stop`（confirm））。
 
 タイマー（`skills/timer`）：
 
@@ -270,6 +270,15 @@ Runner起動時に状態ディレクトリへ `running`/`queued` のジョブが
 - 画面：動いているタイマーを、ダッシュボードの右側に `/static/timers.html?t=<JSON>`（名前 `l`・終わる時刻のミリ秒 `e`・長さの秒 `s` の配列）で出す。ページは終わる順にリングを並べ、ブラウザの中で残り時間を数える（サーバーへは問い合わせない）。色は残り30秒で琥珀、10秒で赤、0で点滅。始める・止める・終わるたびに出し直し、2回目以降は `replace_top` で差し替える。全部なくなったら閉じる。1つ用の既存の `timer.html` とは別のページ。
 - 時間になったら、通知イベント（題名「〇〇のタイマーが終わったよ」、本文「3分たちました。」、`priority: high`、`sound: "alarm"`・`speak: true`）を1回送る。実測では、終わる時刻から通知が届くまで約0.9秒。外部通知の処理で、再生中の音声が終わるのを待って専用音を鳴らし、そのあとに終了を1回読み上げる。汎用の通知読み上げは重ねない。
 - ダッシュボードの場所とトークンは、環境変数、なければ `ARGOS_CONFIG_FILE`、なければ ARGOS のフォルダの `config.yaml` から読む（systemd から呼ばれるときは ARGOS の環境変数がないため）。
+
+車のGalaxyの操作（`skills/android-control`）：
+
+- 車のGalaxyで動く argos-android の受け口（`POST <android.url>/api/command`、`Authorization: Bearer <android.token_file の中身>`）へ JSON の指示を送る。指示は `navigate`（`destination`・`waypoints`）・`show_place`（`query`）・`route_overview`・`stop_navigation`・`show_dashboard`・`show_map`・`open_spotify`（`uri`）・`media`（`action`）。応答は `{"ok", "reason"}` で、できなかったときは `reason` を読み上げる文に含める。仕様は argos-android の基本設計（IF-06）。
+- `scripts/android_control.py` のサブコマンドで操作する。標準出力の最後の行が読み上げる文、失敗は終了コード1。受け口の設定がない・つながらないときも、その旨を読み上げる文にする。
+- ナビの目的地・経由地を `~/.local/state/argos/android-trip.json` に残し、ルート全体の表示（目的地の省略時）とルート沿いの検索に使う。ナビの終了で消す。
+- ルート沿いの検索（`along-route <種類>`）：現在地（ダッシュボードの `/api/location`）→経由地→目的地の道路沿いの経路を OSRM（`location.osrm_url`）で引く。地名は国土地理院の住所検索で座標にする（「緯度,経度」はそのまま）。経路を500m間隔・先の50kmまで間引いた折れ線から500m以内の施設を Overpass（`around`）で探し、最も近い経路上の点で道のりを決めて、現在地より先のものを近い順に3件答える。名前のない施設は読み上げられないため除き、支店名があれば添える。
+- 答えた候補（名前・座標・何番目の経由地の手前か）を状態に残し、`add-stop <番号>` で経由地に入れてナビを始め直す。経由地は Google マップが別の店舗に解決しないよう座標で渡す。
+- 公開の Overpass は、`Accept` のない要求やツール名だけの User-Agent を 406 で拒むため、`Accept: */*` とアプリ名の User-Agent を付ける。混んでいると30秒を超えるため、待ち時間は45秒、ツールの制限は90秒。
 
 `argos-tool`（エージェント向け）：
 
