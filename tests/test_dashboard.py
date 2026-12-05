@@ -316,6 +316,7 @@ def test_dashboard_server_serves_html_snapshot_and_authenticated_events(tmp_path
         assert 'data-font-size-option="small"' in html
         assert 'data-font-size-option="medium"' in html
         assert 'data-font-size-option="large"' in html
+        assert 'data-font-size-option="xlarge"' in html
         assert 'const fontSizeStorageKey = "argos-dashboard-font-size";' in html
         assert "const defaultFontSize = \"small\";" in html
         assert "applyFontSize(localStorage.getItem(fontSizeStorageKey) || defaultFontSize)" in html

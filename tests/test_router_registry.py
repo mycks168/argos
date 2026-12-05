@@ -238,6 +238,10 @@ def test_default_dirs_and_bundled_definitions():
     radar = tools["rain_radar"]
     assert radar.build_argv(radar.validate_args({}))[-1] == "center"  # 地名がなければ --query を渡さない
     assert radar.build_argv(radar.validate_args({"place": "テスト駅"}))[-1] == "--query=テスト駅"
+    weather = tools["weather_forecast"]
+    assert weather.safety == "display"
+    assert weather.build_argv(weather.validate_args({}))[-1].endswith("show_weather_forecast.py")
+    assert weather.build_argv(weather.validate_args({"place": "名古屋", "period": "tomorrow"}))[-2:] == ["--query=名古屋", "--period=tomorrow"]
 
 
 def test_stdout_placeholder_only_in_reply(tmp_path):
