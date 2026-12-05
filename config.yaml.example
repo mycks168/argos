@@ -181,6 +181,11 @@ location:
   remote:
     url: http://localhost:8080/gps
     timeout_seconds: 2
+android:
+  # 車のGalaxy（argos-android）の受け口。android-control スキルがナビ・地図・音楽の指示を送る。空なら使わない。
+  url: ''
+  # 受け口のトークンを書いたファイル。アプリの設定画面の「受け口のトークンをコピー」で取れる。
+  token_file: ~/.config/argos/android-control.token
 acknowledgement:
   url: http://127.0.0.1:23032
   token: ''
