@@ -1,11 +1,11 @@
 ---
 name: android-control
-description: 車のGalaxy（argos-android）のGoogleマップ・Spotify・メディアを操作し、ナビ中のルート沿いの施設を探して経由地にする。ドライバーが「〇〇までナビして」「〇〇を地図で見せて」「ルート全体見せて」「案内をやめて」「ダッシュボードを見せて」「地図に戻して」「途中のガソリンスタンドを探して」「2番に寄って」「次の曲」などと言ったときに使う。
+description: 車のスマホ（argos-android）のGoogleマップ・Spotify・メディアを操作し、ナビ中のルート沿いの施設を探して経由地にする。ドライバーが「〇〇までナビして」「〇〇を地図で見せて」「ルート全体見せて」「案内をやめて」「ダッシュボードを見せて」「地図に戻して」「途中のガソリンスタンドを探して」「2番に寄って」「次の曲」などと言ったときに使う。
 ---
 
-# 車のGalaxyの操作（android-control）
+# 車のスマホの操作（android-control）
 
-車のGalaxyで動く argos-android の受け口へ指示を送る。高速振り分けやエージェントからは、`argos-tool` の `car_*` ツールでも使える。
+車のスマホで動く argos-android の受け口へ指示を送る。高速振り分けやエージェントからは、`argos-tool` の `car_*` ツールでも使える。
 
 ```bash
 cd /opt/argos
@@ -44,7 +44,7 @@ python $S add-stop 2                         # 直前に答えた候補の2番�
 
 ## 設定
 
-- `config.yaml` の `android.url`（`ARGOS_ANDROID_URL`）: 受け口の URL。例: `http://<GalaxyのTailscale IP>:8790`
+- `config.yaml` の `android.url`（`ARGOS_ANDROID_URL`）: 受け口の URL。例: `http://<スマホのTailscale IP>:8790`
 - `android.token_file`（`ARGOS_ANDROID_TOKEN_FILE`、既定 `~/.config/argos/android-control.token`）: 受け口のトークン。アプリの設定画面の「受け口のトークンをコピー」で取れる。
 - 目的地・経由地・候補は `~/.local/state/argos/android-trip.json` に残る。
 - 受け口が開いているのは、アプリが位置を記録している間だけ。

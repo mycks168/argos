@@ -196,13 +196,13 @@ def test_load_router_settings(monkeypatch):
 
     monkeypatch.setenv("ARGOS_ROUTER_ENABLED", "true")
     monkeypatch.setenv("ARGOS_ROUTER_MODE", "Active")
-    monkeypatch.setenv("ARGOS_ROUTER_URL", "http://clove:11434")
+    monkeypatch.setenv("ARGOS_ROUTER_URL", "http://ollama-host:11434")
     monkeypatch.setenv("ARGOS_ROUTER_TIMEOUT_SECONDS", "99")
     monkeypatch.setenv("ARGOS_ROUTER_TOOL_DIRS", "~/a; /b")
     monkeypatch.setenv("ARGOS_ROUTER_HISTORY_LIMIT", "100")
     settings = load_settings()
     assert settings.router_enabled and settings.router_mode == "active"
-    assert settings.router_url == "http://clove:11434"
+    assert settings.router_url == "http://ollama-host:11434"
     assert settings.router_timeout_seconds == 5.0
     assert settings.router_tool_dirs == ("~/a", "/b")
     assert settings.router_history_limit == 20

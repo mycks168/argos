@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+from pathlib import Path
 
 import pytest
 import requests
@@ -10,6 +12,7 @@ import requests
 from argos.router.fast_router import ROUTER_SYSTEM_PROMPT, FastRouter
 from argos.router.registry import ToolRegistry
 from argos.tools import argos_tool
+from argos.yaml_config import project_config_path
 
 TOOLS = """
 tools:
@@ -75,12 +78,12 @@ def test_decide_tool_and_request_body(tmp_path):
         calls.append(url)
         return FakeResponse(_call("map_zoom", {"direction": "in"}))
 
-    router = FastRouter(_registry(tmp_path), url="http://clove:11434/", model="gemma4:e4b",
+    router = FastRouter(_registry(tmp_path), url="http://ollama-host:11434/", model="gemma4:e4b",
                         timeout_seconds=0.5, post=post)
     decision = router.decide("地図拡大して")
     assert (decision.tool, decision.args, decision.reason) == ("map_zoom", {"direction": "in"}, "tool")
     assert decision.elapsed_ms >= 0
-    assert sent["url"] == "http://clove:11434/api/chat"
+    assert sent["url"] == "http://ollama-host:11434/api/chat"
     assert sent["timeout"] == 0.5
     body = sent["body"]
     assert body["model"] == "gemma4:e4b" and body["think"] is False and body["stream"] is False
@@ -222,6 +225,12 @@ def test_decide_without_tools_or_text(tmp_path):
     assert FastRouter(_registry(tmp_path), url="http://x", model="m", post=post).decide("  ").reason == "empty"
 
 
+@pytest.fixture(autouse=True)
+def _isolated_environment(tmp_path, monkeypatch):
+    """argos-tool が手元の config.yaml を読んで、テストのプロセスの環境変数を変えないようにする。"""
+    monkeypatch.setattr(os, "environ", {**os.environ, "ARGOS_CONFIG_FILE": str(tmp_path / "missing.yaml")})
+
+
 def test_argos_tool_list_and_run(tmp_path, monkeypatch, capsys):
     """argos-tool で一覧を出し、同じ検証でツールを実行する。"""
     registry = _registry(tmp_path)
@@ -259,3 +268,33 @@ def test_argos_tool_list_empty(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(argos_tool, "ToolRegistry", lambda: ToolRegistry((tmp_path,)))
     assert argos_tool.main(["list"]) == 0
     assert "使えるツールはありません" in capsys.readouterr().out
+
+
+def test_argos_tool_passes_config_yaml_to_tools(tmp_path, monkeypatch, capsys):
+    """argos-tool は config.yaml の設定を環境変数にしてからツールを動かす。実プロセスの環境変数は上書きしない。"""
+    config = tmp_path / "config.yaml"
+    config.write_text("android:\n  url: http://100.64.0.10:8790\nlocation:\n  osrm_url: http://from-yaml\n", encoding="utf-8")
+    monkeypatch.setattr(os, "environ", {"ARGOS_CONFIG_FILE": str(config), "OSRM_URL": "http://from-process"})
+    monkeypatch.setattr(argos_tool, "ToolRegistry", lambda: ToolRegistry((tmp_path / "none",)))
+
+    assert argos_tool.main(["list"]) == 0
+    capsys.readouterr()
+    assert os.environ["ARGOS_ANDROID_URL"] == "http://100.64.0.10:8790"
+    assert os.environ["OSRM_URL"] == "http://from-process"
+
+
+def test_argos_tool_reports_broken_config_yaml(tmp_path, monkeypatch, capsys):
+    """config.yaml が読めなければ、どのファイルかが分かる誤りとして返す。"""
+    config = tmp_path / "config.yaml"
+    config.write_text("- not a mapping\n", encoding="utf-8")
+    monkeypatch.setattr(os, "environ", {"ARGOS_CONFIG_FILE": str(config)})
+
+    assert argos_tool.main(["list"]) == 2
+    assert str(config) in json.loads(capsys.readouterr().out)["error"]
+
+
+def test_project_config_path_does_not_depend_on_working_directory(tmp_path, monkeypatch):
+    """ARGOS_CONFIG_FILE がなければ、作業フォルダではなく ARGOS のフォルダの config.yaml を使う。"""
+    monkeypatch.delenv("ARGOS_CONFIG_FILE", raising=False)
+    monkeypatch.chdir(tmp_path)
+    assert project_config_path() == Path(argos_tool.__file__).resolve().parents[3] / "config.yaml"

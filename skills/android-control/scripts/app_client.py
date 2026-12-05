@@ -1,4 +1,4 @@
-"""車の Galaxy で動く argos-android の受け口（IF-06）へ指示を送る。"""
+"""車のスマホ で動く argos-android の受け口（IF-06）へ指示を送る。"""
 
 from __future__ import annotations
 

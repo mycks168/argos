@@ -278,9 +278,9 @@ Runner起動時に状態ディレクトリへ `running`/`queued` のジョブが
 - 時間になったら、通知イベント（題名「〇〇のタイマーが終わったよ」、本文「3分たちました。」、`priority: high`、`sound: "alarm"`・`speak: true`）を1回送る。実測では、終わる時刻から通知が届くまで約0.9秒。外部通知の処理で、再生中の音声が終わるのを待って専用音を鳴らし、そのあとに終了を1回読み上げる。汎用の通知読み上げは重ねない。
 - ダッシュボードの場所とトークンは、環境変数、なければ `ARGOS_CONFIG_FILE`、なければ ARGOS のフォルダの `config.yaml` から読む（systemd から呼ばれるときは ARGOS の環境変数がないため）。
 
-車のGalaxyの操作（`skills/android-control`）：
+車のスマホの操作（`skills/android-control`）：
 
-- 車のGalaxyで動く argos-android の受け口（`POST <android.url>/api/command`、`Authorization: Bearer <android.token_file の中身>`）へ JSON の指示を送る。指示は `navigate`（`destination`・`waypoints`）・`show_place`（`query`）・`route_overview`・`stop_navigation`・`show_dashboard`・`show_map`・`open_spotify`（`uri`）・`media`（`action`）。応答は `{"ok", "reason"}` で、できなかったときは `reason` を読み上げる文に含める。仕様は argos-android の基本設計（IF-06）。
+- 車のスマホで動く argos-android の受け口（`POST <android.url>/api/command`、`Authorization: Bearer <android.token_file の中身>`）へ JSON の指示を送る。指示は `navigate`（`destination`・`waypoints`）・`show_place`（`query`）・`route_overview`・`stop_navigation`・`show_dashboard`・`show_map`・`open_spotify`（`uri`）・`media`（`action`）。応答は `{"ok", "reason"}` で、できなかったときは `reason` を読み上げる文に含める。仕様は argos-android の基本設計（IF-06）。
 - `scripts/android_control.py` のサブコマンドで操作する。標準出力の最後の行が読み上げる文、失敗は終了コード1。受け口の設定がない・つながらないときも、その旨を読み上げる文にする。
 - ナビの目的地・経由地を `~/.local/state/argos/android-trip.json` に残し、ルート全体の表示（目的地の省略時）とルート沿いの検索に使う。ナビの終了で消す。
 - ルート沿いの検索（`along-route <種類>`）：現在地（ダッシュボードの `/api/location`）→経由地→目的地の道路沿いの経路を OSRM（`location.osrm_url`）で引く。地名は国土地理院の住所検索で座標にする（「緯度,経度」はそのまま）。経路を500m間隔・先の50kmまで間引いた折れ線から500m以内の施設を Overpass（`around`）で探し、最も近い経路上の点で道のりを決めて、現在地より先のものを近い順に3件答える。名前のない施設は読み上げられないため除き、支店名があれば添える。
@@ -290,6 +290,7 @@ Runner起動時に状態ディレクトリへ `running`/`queued` のジョブが
 `argos-tool`（エージェント向け）：
 
 - 高速振り分けと同じツール置き場を、同じ検証・同じ実行で使うコマンド。呼ばれるたびに定義を読む。
+- ツールを動かす前に、ARGOS 本体と同じく `config.yaml` の設定を環境変数にする（実プロセスの環境変数は上書きしない）。設定ファイルは `ARGOS_CONFIG_FILE`、なければ ARGOS のフォルダの `config.yaml`。エージェントの作業フォルダは ARGOS のフォルダとは限らないため、作業フォルダの `config.yaml` は使わない。読めなければ、ファイルの場所を添えた誤り（終了コード2）にする。
   - `argos-tool list`（`--json`）：使えるツール・引数・確認が要るか・読み飛ばした定義。
   - `argos-tool run <名前> --args '<JSON>'`（`--undo`）：結果を `{"ok", "reply", "returncode", "stdout", "stderr"}` のJSONで返す。終了コードは成功0、ツールの失敗1、定義・引数の誤り2。
 - エージェントには `skills/argos-tools/SKILL.md` で、「ツールで片付きそうなら、まず `argos-tool list` を見て `argos-tool run` で実行する。確認が要るツールは利用者に確かめる」と伝える。

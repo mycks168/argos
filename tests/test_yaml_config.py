@@ -231,13 +231,13 @@ def test_android_control_section_is_passed_to_skill(tmp_path):
     path.write_text(
         """
 android:
-  url: http://galaxy.example:8790
+  url: http://phone.example:8790
   token_file: ~/.config/argos/android-control.token
 """,
         encoding="utf-8",
     )
     values = load_yaml_environment(path)
-    assert values["ARGOS_ANDROID_URL"] == "http://galaxy.example:8790"
+    assert values["ARGOS_ANDROID_URL"] == "http://phone.example:8790"
     assert values["ARGOS_ANDROID_TOKEN_FILE"] == "~/.config/argos/android-control.token"
 
 

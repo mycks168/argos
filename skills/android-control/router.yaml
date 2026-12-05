@@ -3,7 +3,7 @@
 # 文字列の引数は "--" の後ろに置き、"-" で始まる値がオプションと取り違えられないようにする。
 tools:
   - name: car_navigate
-    description: 車のGalaxyのGoogleマップで、目的地までのナビを始める
+    description: 車のスマホのGoogleマップで、目的地までのナビを始める
     safety: confirm
     params:
       destination:
@@ -14,7 +14,7 @@ tools:
     reply: "{stdout}"
     examples: [箱根湯本駅までナビして]
   - name: car_show_place
-    description: 車のGalaxyのGoogleマップで、場所を検索して表示する（ナビは始めない）
+    description: 車のスマホのGoogleマップで、場所を検索して表示する（ナビは始めない）
     params:
       query:
         type: string
@@ -24,7 +24,7 @@ tools:
     reply: "{stdout}"
     examples: [箱根湯本駅を地図で見せて]
   - name: car_route_overview
-    description: 車のGalaxyのGoogleマップで、目的地までのルート全体を表示する。目的地がなければナビ中の目的地
+    description: 車のスマホのGoogleマップで、目的地までのルート全体を表示する。目的地がなければナビ中の目的地
     params:
       destination:
         type: string
@@ -35,13 +35,13 @@ tools:
     reply: "{stdout}"
     examples: [ルート全体見せて]
   - name: car_stop_navigation
-    description: 車のGalaxyのGoogleマップのナビを終える
+    description: 車のスマホのGoogleマップのナビを終える
     safety: confirm
     command: ["{python}", "{skill_dir}/scripts/android_control.py", "stop"]
     reply: "{stdout}"
     examples: [案内をやめて]
   - name: car_show_screen
-    description: 車のGalaxyの画面を、ARGOSのダッシュボードかGoogleマップに切り替える。ナビは続く
+    description: 車のスマホの画面を、ARGOSのダッシュボードかGoogleマップに切り替える。ナビは続く
     params:
       screen:
         type: enum
@@ -51,7 +51,7 @@ tools:
     reply: "{stdout}"
     examples: [ダッシュボードを見せて, 地図に戻して]
   - name: car_media
-    description: 車のGalaxyで再生中の音楽を操作する
+    description: 車のスマホで再生中の音楽を操作する
     params:
       action:
         type: enum
