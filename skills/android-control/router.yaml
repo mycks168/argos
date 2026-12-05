@@ -1,0 +1,85 @@
+# 高速振り分け（argos.router）とエージェントの argos-tool が使うツール定義。
+# 書き方は docs/basic_design.md の「ツール置き場」を参照。保存すれば再起動なしで反映される。
+# 文字列の引数は "--" の後ろに置き、"-" で始まる値がオプションと取り違えられないようにする。
+tools:
+  - name: car_navigate
+    description: 車のGalaxyのGoogleマップで、目的地までのナビを始める
+    safety: confirm
+    params:
+      destination:
+        type: string
+        max_length: 60
+        description: 発話に出てきた目的地の名前
+    command: ["{python}", "{skill_dir}/scripts/android_control.py", "navigate", "--", "{destination}"]
+    reply: "{stdout}"
+    examples: [箱根湯本駅までナビして]
+  - name: car_show_place
+    description: 車のGalaxyのGoogleマップで、場所を検索して表示する（ナビは始めない）
+    params:
+      query:
+        type: string
+        max_length: 60
+        description: 表示する場所の名前
+    command: ["{python}", "{skill_dir}/scripts/android_control.py", "place", "--", "{query}"]
+    reply: "{stdout}"
+    examples: [箱根湯本駅を地図で見せて]
+  - name: car_route_overview
+    description: 車のGalaxyのGoogleマップで、目的地までのルート全体を表示する。目的地がなければナビ中の目的地
+    params:
+      destination:
+        type: string
+        required: false
+        max_length: 60
+        description: 目的地。言われたときだけ
+    command: ["{python}", "{skill_dir}/scripts/android_control.py", "overview", "--", "{destination}"]
+    reply: "{stdout}"
+    examples: [ルート全体見せて]
+  - name: car_stop_navigation
+    description: 車のGalaxyのGoogleマップのナビを終える
+    safety: confirm
+    command: ["{python}", "{skill_dir}/scripts/android_control.py", "stop"]
+    reply: "{stdout}"
+    examples: [案内をやめて]
+  - name: car_show_screen
+    description: 車のGalaxyの画面を、ARGOSのダッシュボードかGoogleマップに切り替える。ナビは続く
+    params:
+      screen:
+        type: enum
+        choices: [dashboard, map]
+        description: dashboard=ダッシュボード、map=地図
+    command: ["{python}", "{skill_dir}/scripts/android_control.py", "{screen}"]
+    reply: "{stdout}"
+    examples: [ダッシュボードを見せて, 地図に戻して]
+  - name: car_media
+    description: 車のGalaxyで再生中の音楽を操作する
+    params:
+      action:
+        type: enum
+        choices: [play, pause, next, previous]
+        description: play=再生、pause=一時停止、next=次の曲、previous=前の曲
+    command: ["{python}", "{skill_dir}/scripts/android_control.py", "media", "{action}"]
+    reply: "{stdout}"
+    examples: [音楽止めて, 次の曲]
+  - name: car_route_search
+    description: ナビ中のルート沿い（500m以内、現在地より先）の施設を、近い順に3件まで番号つきで答える
+    params:
+      category:
+        type: enum
+        choices: [fuel, convenience, restaurant, cafe, toilets, rest_area]
+        description: fuel=ガソリンスタンド、convenience=コンビニ、restaurant=飲食店、cafe=カフェ、toilets=トイレ、rest_area=道の駅・SA・PA
+    command: ["{python}", "{skill_dir}/scripts/android_control.py", "along-route", "{category}"]
+    reply: "{stdout}"
+    timeout_seconds: 90
+    examples: [途中のガソリンスタンドを探して, ルート沿いにコンビニある？]
+  - name: car_add_stop
+    description: 直前に答えたルート沿いの候補を、番号で選んで経由地にし、ナビを始め直す
+    safety: confirm
+    params:
+      number:
+        type: integer
+        minimum: 1
+        maximum: 3
+        description: 候補の番号
+    command: ["{python}", "{skill_dir}/scripts/android_control.py", "add-stop", "{number}"]
+    reply: "{stdout}"
+    examples: [2番に寄って]
