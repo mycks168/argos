@@ -293,7 +293,7 @@ Runner起動時に状態ディレクトリへ `running`/`queued` のジョブが
   | `params` | 引数。`type` は `string`（`max_length`、既定40・最大200）、`integer`（`minimum`・`maximum`）、`enum`（`choices`）。`required`（既定 true）、`description` |
   | `command` | 実行するコマンドの配列。シェルは通さない。`{引数名}` と、`{python}`（ARGOSの仮想環境のPython）、`{skill_dir}`（定義ファイルのフォルダ）、`{argos_root}` を置き換える。値のない任意引数を含む要素は省く |
   | `reply` | 成功したときに読み上げる文。`{引数名}` を置き換える。`{by: <enum引数>, <値>: <文>, default: <文>}` で値ごとに変えられる。`{stdout}` はコマンドの標準出力の最後の空でない行（残り時間など毎回変わる返事に使う。`reply` の中だけで使える） |
-  | `safety` | `display`（既定。表示の操作など、誤ってもすぐ戻せるもの）か `confirm` |
+  | `safety` | `display`（既定。表示の操作など、誤ってもすぐ戻せるもの）か `confirm`。確認の要否はここだけで決め、スキルの `SKILL.md` には書かない（2か所に書くと食い違うため。エージェントは `argos-tool list` の表示に従って確かめる） |
   | `timeout_seconds` | 0より大きく120以下（既定15） |
   | `undo` | 元に戻すコマンド（任意）。`argos-tool run --undo` で使う |
   | `env`・`cwd` | 追加の環境変数（文字列）と、作業フォルダ（既定は定義ファイルのフォルダ） |
