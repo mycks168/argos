@@ -24,6 +24,28 @@ def run(capsys: Capture, environ: Environ, *argv: str) -> tuple[int, str]:
     return code, capsys.readouterr().out.strip().splitlines()[-1]
 
 
+def test_settings_come_from_the_shared_config(monkeypatch: pytest.MonkeyPatch, capsys: Capture,
+                                             fake_app: FakeApp, environ: Environ) -> None:
+    """環境を渡されなければ、ARGOS 共通の設定（config.yaml と環境変数）で操作する。"""
+    monkeypatch.setattr(android_control, "project_environment", lambda: environ)
+    assert android_control.main(["map"]) == 0
+    assert fake_app.received == [{"command": "show_map"}]
+    capsys.readouterr()
+
+
+def test_unreadable_config_is_reported_without_operating(monkeypatch: pytest.MonkeyPatch, capsys: Capture,
+                                                        fake_app: FakeApp) -> None:
+    """設定ファイルを読めなければ、操作せずにその旨を読み上げる文にする。"""
+    def broken() -> Environ:
+        """設定ファイルを読めない場合。"""
+        raise ValueError("/opt/argos/config.yaml: 読めません")
+
+    monkeypatch.setattr(android_control, "project_environment", broken)
+    assert android_control.main(["map"]) == 1
+    assert "config.yaml" in capsys.readouterr().out
+    assert not fake_app.received
+
+
 def saved(environ: dict[str, str]) -> Trip:
     """保存されたナビの状態。"""
     return trip_state.load(Path(environ["ARGOS_ANDROID_STATE_PATH"]))

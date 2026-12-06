@@ -29,8 +29,9 @@ import uuid
 from pathlib import Path
 from typing import Any, Iterator
 
+from argos.yaml_config import project_environment
+
 # このスクリプトは <ARGOS>/skills/timer/scripts/ にある。
-ARGOS_ROOT = Path(__file__).resolve().parents[3]
 STATE_PATH = Path(os.environ.get("ARGOS_TIMER_STATE", "~/.local/state/argos-timer/timers.json")).expanduser()
 UNIT_PREFIX = "argos-timer-"
 MAX_SECONDS = 24 * 60 * 60
@@ -143,18 +144,11 @@ def unschedule(timer_id: str) -> None:
 
 def _dashboard() -> tuple[str, str]:
     """イベントAPIのURLとトークンを、環境変数、なければ ARGOS の config.yaml から読む。"""
-    values: dict[str, str] = {}
-    try:
-        from argos.yaml_config import load_yaml_environment
-
-        config = os.environ.get("ARGOS_CONFIG_FILE") or str(ARGOS_ROOT / "config.yaml")
-        values = load_yaml_environment(Path(config).expanduser())
-    except Exception:
-        values = {}
+    values = project_environment()
 
     def get(name: str, default: str = "") -> str:
-        """環境変数を優先して設定値を返す。"""
-        return os.environ.get(name) or values.get(name) or default
+        """設定値を返す。なければ既定値。"""
+        return values.get(name) or default
 
     host = get("ARGOS_DASHBOARD_HOST", "127.0.0.1")
     if host in ("0.0.0.0", "::", ""):

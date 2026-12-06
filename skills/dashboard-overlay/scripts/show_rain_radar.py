@@ -5,11 +5,12 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import urllib.parse
 import urllib.request
 from pathlib import Path
+
+from argos.yaml_config import project_environment
 
 sys.path.append(str(Path(__file__).parent))
 import send_overlay  # noqa: E402
@@ -18,8 +19,6 @@ import send_overlay  # noqa: E402
 # 既存の地図（map.html・nav.html）と同じ東京の座標にそろえる。利用者の地域はソースに書かない。
 FALLBACK_LOCATION = (35.6895, 139.6917, "東京")
 DEFAULT_ENV = "ARGOS_DASHBOARD_RAIN_RADAR_DEFAULT"
-# このスクリプトは <ARGOS>/skills/dashboard-overlay/scripts/ にある。
-ARGOS_ROOT = Path(__file__).resolve().parents[3]
 
 
 def parse_default_location(value: str) -> tuple[float, float, str] | None:
@@ -39,16 +38,11 @@ def parse_default_location(value: str) -> tuple[float, float, str] | None:
 
 def default_location() -> tuple[float, float, str]:
     """現在地が取れないときの地点。環境変数 → config.yaml の dashboard.rain_radar_default → 東京 の順。"""
-    value = os.environ.get(DEFAULT_ENV, "")
-    if not value:
-        try:
-            from argos.yaml_config import load_yaml_environment
-
-            # 作業フォルダに関係なく読めるよう、ARGOS_CONFIG_FILE がなければ ARGOS のフォルダの config.yaml を読む。
-            config = os.environ.get("ARGOS_CONFIG_FILE") or str(ARGOS_ROOT / "config.yaml")
-            value = load_yaml_environment(Path(config).expanduser()).get(DEFAULT_ENV, "")
-        except Exception:
-            value = ""
+    try:
+        value = project_environment().get(DEFAULT_ENV, "")
+    except ValueError:
+        # 既定の地点は表示の補助なので、設定を読めなくても東京で表示を続ける。
+        value = ""
     return parse_default_location(value) or FALLBACK_LOCATION
 GSI_GEOCODE_URL = "https://msearch.gsi.go.jp/address-search/AddressSearch"
 
@@ -127,10 +121,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="送信せずペイロードのみ出力する")
     args = parser.parse_args(argv)
 
-    env_vars = send_overlay.load_env_vars()
-    host = os.environ.get("ARGOS_DASHBOARD_HOST") or env_vars.get("ARGOS_DASHBOARD_HOST", "127.0.0.1")
-    port = os.environ.get("ARGOS_DASHBOARD_PORT") or env_vars.get("ARGOS_DASHBOARD_PORT", "8765")
-    token = os.environ.get("ARGOS_DASHBOARD_TOKEN") or env_vars.get("ARGOS_DASHBOARD_TOKEN", "")
+    env_vars = project_environment()
+    host = env_vars.get("ARGOS_DASHBOARD_HOST", "127.0.0.1")
+    port = env_vars.get("ARGOS_DASHBOARD_PORT", "8765")
+    token = env_vars.get("ARGOS_DASHBOARD_TOKEN", "")
 
     lat, lng, resolved_label = resolve_radar_target(
         lat=args.lat,

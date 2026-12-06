@@ -4,21 +4,8 @@ from unittest.mock import patch, MagicMock
 from scripts import update_typhoon_image
 
 
-def test_load_env_vars(tmp_path):
-    env_file = tmp_path / ".env"
-    env_file.write_text(
-        "ARGOS_DASHBOARD_HOST=192.168.1.100\nARGOS_DASHBOARD_PORT=9999\n# comment\nOTHER_VAR=test",
-        encoding="utf-8",
-    )
-    with patch.dict("os.environ", {"ARGOS_ENV_FILE": str(env_file)}):
-        vars_dict = update_typhoon_image.load_env_vars()
-    assert vars_dict["ARGOS_DASHBOARD_HOST"] == "192.168.1.100"
-    assert vars_dict["ARGOS_DASHBOARD_PORT"] == "9999"
-
-
 def test_get_static_dir_uses_env():
-    with patch.dict("os.environ", {"ARGOS_DASHBOARD_STATIC_DIR": "/tmp/argos-static"}):
-        assert update_typhoon_image.get_static_dir({}) == Path("/tmp/argos-static")
+    assert update_typhoon_image.get_static_dir({"ARGOS_DASHBOARD_STATIC_DIR": "/tmp/argos-static"}) == Path("/tmp/argos-static")
 
 
 def test_get_image_url_wide():
@@ -91,7 +78,7 @@ def test_send_overlay_event():
         assert "typhoon.jpg" in body["url"]
 
 
-@patch("scripts.update_typhoon_image.load_env_vars", return_value={})
+@patch("scripts.update_typhoon_image.project_environment", return_value={})
 @patch("scripts.update_typhoon_image.get_image_url", return_value="http://example.com/typhoon_2608-large.jpg")
 @patch("scripts.update_typhoon_image.download_image")
 @patch("scripts.update_typhoon_image.send_overlay_event", return_value='{"status": "ok"}')
@@ -106,7 +93,7 @@ def test_main_success_detail(mock_send, mock_download, mock_get_url, mock_load_e
     assert kwargs["title"] == "台風第8号情報"
 
 
-@patch("scripts.update_typhoon_image.load_env_vars", return_value={})
+@patch("scripts.update_typhoon_image.project_environment", return_value={})
 @patch("scripts.update_typhoon_image.get_image_url", return_value="http://example.com/typhoon_99-large.jpg")
 @patch("scripts.update_typhoon_image.download_image")
 @patch("scripts.update_typhoon_image.send_overlay_event", return_value='{"status": "ok"}')
@@ -120,7 +107,7 @@ def test_main_success_detail_short_id(mock_send, mock_download, mock_get_url, mo
     assert kwargs["title"] == "台風99情報"
 
 
-@patch("scripts.update_typhoon_image.load_env_vars", return_value={})
+@patch("scripts.update_typhoon_image.project_environment", return_value={})
 @patch("scripts.update_typhoon_image.get_image_url", return_value="http://example.com/img.jpg")
 @patch("scripts.update_typhoon_image.download_image")
 @patch("scripts.update_typhoon_image.send_overlay_event", return_value='{"status": "ok"}')
@@ -134,7 +121,7 @@ def test_main_success_near(mock_send, mock_download, mock_get_url, mock_load_env
     assert kwargs["title"] == "台風情報（日本近海）"
 
 
-@patch("scripts.update_typhoon_image.load_env_vars", return_value={})
+@patch("scripts.update_typhoon_image.project_environment", return_value={})
 @patch("scripts.update_typhoon_image.get_image_url", return_value="http://example.com/img.jpg")
 @patch("scripts.update_typhoon_image.download_image")
 @patch("scripts.update_typhoon_image.send_overlay_event", return_value='{"status": "ok"}')
@@ -148,7 +135,7 @@ def test_main_success_wide(mock_send, mock_download, mock_get_url, mock_load_env
     assert kwargs["title"] == "台風情報（広域）"
 
 
-@patch("scripts.update_typhoon_image.load_env_vars", return_value={})
+@patch("scripts.update_typhoon_image.project_environment", return_value={})
 @patch("scripts.update_typhoon_image.get_image_url", return_value="http://example.com/img_failed.jpg")
 @patch("scripts.update_typhoon_image.download_image", side_effect=[Exception("failed first"), b"success retry"])
 @patch("scripts.update_typhoon_image.send_overlay_event", return_value='{"status": "ok"}')
@@ -158,7 +145,7 @@ def test_main_download_retry_success(mock_send, mock_download, mock_get_url, moc
     assert mock_download.call_count == 2
 
 
-@patch("scripts.update_typhoon_image.load_env_vars", return_value={})
+@patch("scripts.update_typhoon_image.project_environment", return_value={})
 @patch("scripts.update_typhoon_image.get_image_url", return_value="http://example.com/img_failed.jpg")
 @patch("scripts.update_typhoon_image.download_image", side_effect=Exception("always fails"))
 def test_main_download_fail(mock_download, mock_get_url, mock_load_env):
@@ -166,7 +153,7 @@ def test_main_download_fail(mock_download, mock_get_url, mock_load_env):
     assert ret == 1
 
 
-@patch("scripts.update_typhoon_image.load_env_vars", return_value={})
+@patch("scripts.update_typhoon_image.project_environment", return_value={})
 @patch("scripts.update_typhoon_image.get_image_url", return_value="http://example.com/img.jpg")
 @patch("scripts.update_typhoon_image.download_image")
 @patch("scripts.update_typhoon_image.send_overlay_event", side_effect=Exception("API error"))

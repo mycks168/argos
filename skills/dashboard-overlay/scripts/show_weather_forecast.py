@@ -6,13 +6,14 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import os
 import sys
 import urllib.parse
 import urllib.request
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
+
+from argos.yaml_config import project_environment
 
 sys.path.insert(0, str(Path(__file__).parent))
 import send_overlay
@@ -106,10 +107,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--target-slot", choices=("center", "right"), default="center")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
-    env = send_overlay.load_env_vars()
-    host = os.environ.get("ARGOS_DASHBOARD_HOST") or env.get("ARGOS_DASHBOARD_HOST", "127.0.0.1")
-    port = os.environ.get("ARGOS_DASHBOARD_PORT") or env.get("ARGOS_DASHBOARD_PORT", "8765")
-    token = os.environ.get("ARGOS_DASHBOARD_TOKEN") or env.get("ARGOS_DASHBOARD_TOKEN", "")
+    env = project_environment()
+    host = env.get("ARGOS_DASHBOARD_HOST", "127.0.0.1")
+    port = env.get("ARGOS_DASHBOARD_PORT", "8765")
+    token = env.get("ARGOS_DASHBOARD_TOKEN", "")
     try:
         if not args.dry_run and not token:
             raise ValueError("ARGOS_DASHBOARD_TOKEN が設定されていません。")

@@ -105,6 +105,25 @@ def project_config_path() -> Path:
     return Path(__file__).resolve().parents[2] / "config.yaml"
 
 
+def project_environment() -> dict[str, str]:
+    """ARGOS のフォルダの config.yaml の設定に、空でない環境変数を重ねて返す。
+
+    スキルのスクリプトとエージェント向けのコマンドは、ARGOS 本体・argos-tool・systemd・エージェントの
+    どこから呼ばれても同じ設定で動くよう、設定をこれで得る。空の環境変数は、古い .env の空欄が
+    config.yaml の設定を打ち消さないよう無視する。
+
+    Raises:
+        ValueError: 設定ファイルを読めないとき。ファイルの場所を含める。
+    """
+    config_path = project_config_path()
+    try:
+        values = load_yaml_environment(config_path)
+    except ValueError as exc:
+        raise ValueError(f"{config_path}: {exc}") from exc
+    values.update({name: value for name, value in os.environ.items() if value.strip()})
+    return values
+
+
 def load_yaml_environment(path: Path | None = None) -> dict[str, str]:
     """YAML設定を既存環境変数名の辞書へ変換する。"""
     config_path = path or default_config_path()

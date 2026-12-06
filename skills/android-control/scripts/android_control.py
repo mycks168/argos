@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -19,6 +18,8 @@ import trip_state
 from app_client import AppCommand, EndpointError
 from route_search import SearchError
 from trip_state import Trip
+
+from argos.yaml_config import project_environment
 
 SEARCH_RADIUS_M = 500
 SEARCH_LIMIT = 3
@@ -214,8 +215,8 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
     """操作して、読み上げる文を出す。"""
     args = build_parser().parse_args(argv)
     try:
-        outcome = args.handler(args, Context(os.environ if environ is None else environ))
-    except (EndpointError, SearchError) as failure:
+        outcome = args.handler(args, Context(project_environment() if environ is None else environ))
+    except (EndpointError, SearchError, ValueError) as failure:
         outcome = Outcome(False, str(failure))
     print(outcome.speech)
     if not outcome.ok:

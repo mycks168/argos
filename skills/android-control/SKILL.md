@@ -5,7 +5,7 @@ description: 車のスマホ（argos-android）のGoogleマップ・Spotify・�
 
 # 車のスマホの操作（android-control）
 
-車のスマホで動く argos-android の受け口へ指示を送る。高速振り分けやエージェントからは、`argos-tool` の `car_*` ツールでも使える。
+車のスマホで動く argos-android の受け口へ指示を送る。操作は `argos-tool` の `car_*` ツールで行う（一覧は `argos-tool list`）。
 
 ```bash
 cd /opt/argos
@@ -14,20 +14,14 @@ uv run argos-tool run car_route_search --args '{"category": "fuel"}'
 uv run argos-tool run car_add_stop --args '{"number": 2}'
 ```
 
-スクリプトを直接使うとき:
+ツールにない操作だけ、スクリプトを ARGOS の Python で直接使う。設定は ARGOS の `config.yaml` から読むため、作業フォルダはどこでもよい。
 
 ```bash
+P=/opt/argos/.venv/bin/python
 S=/opt/argos/skills/android-control/scripts/android_control.py
-python $S navigate -- 箱根湯本駅              # ナビを始める（--waypoint 経由地 を前に置けば経由地つき）
-python $S place -- 箱根湯本駅                 # 場所を表示する（ナビは始めない）
-python $S overview                           # ナビ中の目的地までのルート全体を表示する（-- 目的地 で指定も可）
-python $S stop                               # ナビを終える
-python $S dashboard                          # ダッシュボードを前面に出す（ナビは続く）
-python $S map                                # Googleマップを前面に戻す
-python $S spotify spotify:playlist:<id>      # Spotify で開く
-python $S media next                         # play / pause / play_pause / next / previous
-python $S along-route fuel                   # ルート沿いの施設を探す
-python $S add-stop 2                         # 直前に答えた候補の2番を経由地にしてナビし直す
+$P $S navigate --waypoint 小田原駅 -- 箱根湯本駅  # 経由地つきでナビを始める（--waypoint は順に複数）
+$P $S spotify spotify:playlist:<id>                 # Spotify で開く
+$P $S media play_pause                              # 再生と一時停止を切り替える
 ```
 
 ## ルート沿いの施設
@@ -35,7 +29,7 @@ python $S add-stop 2                         # 直前に答えた候補の2番�
 - ナビ中の目的地・経由地までの道路沿い（OSRM）で、ルートから500m以内・現在地より先にある施設を、道のりの近い順に3件まで答える。探すのは先の50kmまで。
 - 種類: `fuel`（ガソリンスタンド）、`convenience`（コンビニ）、`restaurant`（飲食店）、`cafe`（カフェ）、`toilets`（トイレ）、`rest_area`（道の駅・SA・PA）。
 - 現在地は ARGOS の `/api/location`（car-logger から取る）、目的地の座標は国土地理院の住所検索、施設は OpenStreetMap（Overpass）。混んでいると答えまで数十秒かかる。
-- 答えた候補は番号つきで覚えておく。利用者が番号で選んだら `add-stop` で経由地にする。経由地は、ルート上の位置に合う順番に入る。
+- 答えた候補は番号つきで覚えておく。利用者が番号で選んだら `car_add_stop` で経由地にする。経由地は、ルート上の位置に合う順番に入る。
 
 ## 返事
 

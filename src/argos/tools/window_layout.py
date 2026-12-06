@@ -12,12 +12,11 @@ import time
 import urllib.request
 import xml.etree.ElementTree as ET
 
-from argos.yaml_config import load_yaml_environment
+from argos.yaml_config import project_environment
 
 # 実機で動作を確認したアプリだけを登録する。増やすときはウィンドウの出現・全画面・分割を確認してから足す。
 ANDROID_APPS = {"maps": "com.google.android.apps.maps"}
 APP_SETTING = "ARGOS_WINDOW_LAYOUT_ANDROID_APP"
-PROJECT_CONFIG = Path(__file__).resolve().parents[3] / "config.yaml"
 STYLE_SETTING = "ARGOS_WINDOW_LAYOUT_STYLE"
 RATIO_SETTING = "ARGOS_WINDOW_LAYOUT_SPLIT_RATIO"
 PANEL_HEIGHT_SETTING = "ARGOS_WINDOW_LAYOUT_PANEL_HEIGHT"
@@ -239,11 +238,7 @@ def setting(name):
 
     古い.envの空欄がconfig.yamlの設定を打ち消さないよう、空の環境変数は無視する。
     """
-    value = os.environ.get(name, "").strip()
-    if not value:
-        config = Path(os.environ.get("ARGOS_CONFIG_FILE") or PROJECT_CONFIG).expanduser()
-        value = load_yaml_environment(config).get(name, "").strip()
-    return value
+    return project_environment().get(name, "").strip()
 
 
 def configured_package():

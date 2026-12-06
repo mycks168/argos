@@ -3,64 +3,25 @@
 
 import argparse
 import json
-import os
 import re
-import urllib.request
 import urllib.parse
+import urllib.request
 from pathlib import Path
+
+from argos.yaml_config import project_environment
 
 DEFAULT_IMAGE_URL = "https://static.tenki.jp/static-images/typhoon-detail/recent/japan_near-large.jpg"
 FALLBACK_HTML_URL = "https://tenki.jp/bousai/typhoon/"
 SAVE_FILENAME = "typhoon.jpg"
 
 
-def find_env_file():
-    """実行環境に合わせてARGOSの.envファイルを探す。"""
-    explicit_path = os.environ.get("ARGOS_ENV_FILE")
-    candidates = []
-    if explicit_path:
-        candidates.append(Path(explicit_path).expanduser())
-    candidates.append(Path.cwd() / ".env")
-    candidates.extend(parent / ".env" for parent in Path(__file__).resolve().parents)
-    candidates.append(Path("/opt/argos/.env"))
-
-    seen = set()
-    for candidate in candidates:
-        resolved = candidate.resolve(strict=False)
-        if resolved in seen:
-            continue
-        seen.add(resolved)
-        if candidate.is_file():
-            return candidate
-    return None
-
-
-def load_env_vars():
-    """ARGOSの.envファイルから設定値をロードする。"""
-    env_path = find_env_file()
-    env_vars = {}
-    if env_path:
-        try:
-            with open(env_path, "r", encoding="utf-8") as f:
-                for line in f:
-                    line = line.strip()
-                    if not line or line.startswith("#"):
-                        continue
-                    if "=" in line:
-                        key, val = line.split("=", 1)
-                        env_vars[key.strip()] = val.strip()
-        except Exception:
-            pass
-    return env_vars
-
-
 def get_static_dir(env_vars):
     """台風画像の保存先staticディレクトリを決定する。"""
-    static_dir = os.environ.get("ARGOS_DASHBOARD_STATIC_DIR") or env_vars.get("ARGOS_DASHBOARD_STATIC_DIR")
+    static_dir = env_vars.get("ARGOS_DASHBOARD_STATIC_DIR")
     if static_dir:
         return Path(static_dir).expanduser()
 
-    argos_home = os.environ.get("ARGOS_HOME") or env_vars.get("ARGOS_HOME") or "/opt/argos"
+    argos_home = env_vars.get("ARGOS_HOME") or "/opt/argos"
     return Path(argos_home).expanduser() / "src" / "argos" / "services" / "dashboard" / "static"
 
 
@@ -154,10 +115,10 @@ def main(argv=None):
     parser.add_argument("--dry-run", action="store_true", help="HTTP送信せずダウンロードだけ実行")
     args = parser.parse_args(argv)
 
-    env_vars = load_env_vars()
-    dashboard_token = os.environ.get("ARGOS_DASHBOARD_TOKEN") or env_vars.get("ARGOS_DASHBOARD_TOKEN")
-    dashboard_host = os.environ.get("ARGOS_DASHBOARD_HOST") or env_vars.get("ARGOS_DASHBOARD_HOST") or "127.0.0.1"
-    dashboard_port = os.environ.get("ARGOS_DASHBOARD_PORT") or env_vars.get("ARGOS_DASHBOARD_PORT") or "8765"
+    env_vars = project_environment()
+    dashboard_token = env_vars.get("ARGOS_DASHBOARD_TOKEN")
+    dashboard_host = env_vars.get("ARGOS_DASHBOARD_HOST") or "127.0.0.1"
+    dashboard_port = env_vars.get("ARGOS_DASHBOARD_PORT") or "8765"
     dashboard_url = f"http://{dashboard_host}:{dashboard_port}/api/events"
 
     # 1. 画像URLの決定
