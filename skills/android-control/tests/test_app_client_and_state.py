@@ -48,7 +48,7 @@ def test_load_endpoint_requires_url_and_token(tmp_path: Path) -> None:
     """URL・トークンのファイル・トークンの中身がなければ設定の不足とする。"""
     with pytest.raises(EndpointError, match="URL"):
         app_client.load_endpoint({})
-    missing = {"ARGOS_ANDROID_URL": "http://galaxy:8790", "ARGOS_ANDROID_TOKEN_FILE": str(tmp_path / "none")}
+    missing = {"ARGOS_ANDROID_URL": "http://phone:8790", "ARGOS_ANDROID_TOKEN_FILE": str(tmp_path / "none")}
     with pytest.raises(EndpointError, match="読めません"):
         app_client.load_endpoint(missing)
     empty = tmp_path / "empty"

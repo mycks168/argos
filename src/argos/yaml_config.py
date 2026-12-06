@@ -94,6 +94,17 @@ def default_config_path() -> Path:
     return Path(os.environ.get("ARGOS_CONFIG_FILE", "config.yaml")).expanduser()
 
 
+def project_config_path() -> Path:
+    """環境変数、なければ ARGOS のフォルダ（src/argos の2つ上）の設定ファイルを返す。
+
+    エージェントが呼ぶコマンドは、作業フォルダが ARGOS のフォルダとは限らないため、こちらを使う。
+    """
+    configured = os.environ.get("ARGOS_CONFIG_FILE")
+    if configured:
+        return Path(configured).expanduser()
+    return Path(__file__).resolve().parents[2] / "config.yaml"
+
+
 def load_yaml_environment(path: Path | None = None) -> dict[str, str]:
     """YAML設定を既存環境変数名の辞書へ変換する。"""
     config_path = path or default_config_path()

@@ -165,7 +165,7 @@ SECTION_LABELS = {
     "voicevox": "VOICEVOX",
     "conversation_history": "会話履歴",
     "conversation_memory": "会話メモリー",
-    "android": "車のGalaxy",
+    "android": "車のスマホ",
 }
 
 DESCRIPTION_BY_KEY = {
@@ -212,8 +212,8 @@ DESCRIPTION_BY_KEY = {
     "location.provider": "現在地をローカルGPSとリモートGPSのどちらから取得するか選びます。",
     "location.remote.url": "リモートGPSの現在地JSONを取得するURLです。",
     "location.remote.timeout_seconds": "リモートGPSの応答を待つ最大秒数です。",
-    "android.url": "車のGalaxy（argos-android）の受け口のURLです。例: http://<GalaxyのTailscale IP>:8790",
-    "android.token_file": "車のGalaxyの受け口のトークンを書いたファイルです。アプリの設定画面でコピーしたものを保存します。",
+    "android.url": "車のスマホ（argos-android）の受け口のURLです。例: http://<スマホのTailscale IP>:8790",
+    "android.token_file": "車のスマホの受け口のトークンを書いたファイルです。アプリの設定画面でコピーしたものを保存します。",
     "wakeword.aliases": "音声認識で「アルゴス」と同じ呼びかけとして扱う表記です。",
     "wakeword.enabled": "「アルゴス」の呼びかけを常時待ち受けます。",
     "wakeword.model_dir": "ウェイクワード判定モデルを置くディレクトリです。",

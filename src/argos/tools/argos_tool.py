@@ -6,15 +6,19 @@
     argos-tool list            使えるツールの一覧
     argos-tool list --json     一覧をJSONで
     argos-tool run <名前> --args '{"destination": "博多駅"}'
+
+ツールの子プロセスには、ARGOS 本体と同じく config.yaml の設定を環境変数で渡す。
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 
 from argos.router.registry import ToolError, ToolRegistry
+from argos.yaml_config import apply_yaml_environment, project_config_path
 
 
 def _describe(registry: ToolRegistry) -> str:
@@ -44,6 +48,12 @@ def main(argv: list[str] | None = None) -> int:
     run_parser.add_argument("--args", default="{}", help="引数のJSON（例: '{\"level\": 14}'）")
     run_parser.add_argument("--undo", action="store_true", help="元に戻すコマンドを実行する")
     options = parser.parse_args(argv)
+    config_path = project_config_path()
+    try:
+        apply_yaml_environment(config_path, set(os.environ))
+    except ValueError as exc:
+        print(json.dumps({"ok": False, "error": f"{config_path}: {exc}"}, ensure_ascii=False))
+        return 2
     registry = ToolRegistry()
 
     if options.command == "list":
