@@ -35,6 +35,8 @@ from argos.core.periodic_monitor import PeriodicMonitor
 from argos.core.speech_controller import SpeechController
 from argos.core.slot_announcer import SlotAnnouncer
 from argos.core.status_controller import StatusController
+from argos.core.terminal_stream_turn import TerminalStreamPorts, TerminalStreamTurn, TurnEvent
+from argos.core.terminal_turn_ids import TerminalTurnIds
 from argos.services.agent.background_text import background_text
 from argos.hardware.audio import (
     AudioInputStream,
@@ -372,6 +374,8 @@ class ArgosApp:
         self._dashboard_state.restore_histories(self._conversation_store.load_histories())
         self._terminal_progress_audio_assets: OrderedDict[str, bytes] = OrderedDict()
         self._terminal_progress_audio_lock = threading.Lock()
+        # 端末の発話のうち、エージェントへ渡したもの。送り直しで二重に渡さないため。
+        self._terminal_turn_ids = TerminalTurnIds()
         self._sync_agent_display()
         self._dashboard_server = self._create_dashboard_server(settings)
         self._greeting = GreetingManager(settings.greeting_state_path) if settings.greeting_enabled else None
@@ -1491,12 +1495,16 @@ class ArgosApp:
         slot_key: str,
         target_slot: tuple[str, str],
         want_audio: bool,
+        first_reply: Callable[[], str | None] | None = None,
     ) -> Generator[dict[str, object], None, tuple[Iterator[str], TerminalAgentStreamState | None]]:
-        """Web音声ターンだけ進捗音声を先行させ、後続の回答差分列を返す。"""
+        """Web音声ターンだけ進捗音声を先行させ、後続の回答差分列を返す。
+
+        first_reply を渡すと（端末のストリーミング）、stt-gateway が作った最初の返事を開始の声かけに使う。
+        """
         target_name, target_provider = target_slot
         if not want_audio or not self._settings.agent_progress_voice:
             return self._terminal_agent_stream(prompt, target_name, target_provider), None
-        start_phrase = _select_progress_start_phrase(
+        start_phrase = (first_reply() if first_reply is not None else None) or _select_progress_start_phrase(
             prompt,
             self._acknowledgement,
             self._settings.agent_progress_start_phrases,
@@ -1516,6 +1524,7 @@ class ArgosApp:
         want_audio: bool = True,
         slot_name: str = "",
         slot_provider: str = "",
+        first_reply: Callable[[], str | None] | None = None,
     ) -> Iterator[dict[str, object]]:
         """端末ターンを処理し、SSE用イベントを順に生成する。
 
@@ -1608,6 +1617,7 @@ class ArgosApp:
                         slot_key,
                         (target_name, target_provider),
                         want_audio,
+                        first_reply,
                     )
                 else:
                     deltas, stream_state = iter(agent_stream), None
@@ -1659,6 +1669,37 @@ class ArgosApp:
             self._status.finish(token)
             if tmp_path:
                 self._remove_recording_file(tmp_path)
+
+    def _terminal_stream_ports(self, slot_name: str, slot_provider: str) -> TerminalStreamPorts:
+        """端末のストリーミングの発話に、ARGOS 本体の機能を渡す。"""
+        token = self._status.current_generation()
+        stt_stream = self._stt_stream
+
+        def open_stt(on_backchannel: Callable[[str, int], None]) -> SttStreamUtterance | None:
+            if stt_stream is None:
+                return None
+            try:
+                return stt_stream.open(self._settings.audio_sample_rate, on_backchannel=on_backchannel)
+            except Exception:
+                log.exception("端末の発話を stt-gateway へ送り始められませんでした")
+                return None
+
+        def run_turn(transcript: str, first_reply: Callable[[], str | None] | None) -> Iterator[TurnEvent]:
+            return self._terminal_process_turn(
+                text=transcript, slot_name=slot_name, slot_provider=slot_provider, first_reply=first_reply
+            )
+
+        # 端末でも話している最中の画面の消灯を解除する。
+        self._dashboard_state.wake_display()
+        return TerminalStreamPorts(
+            open_stt=open_stt,
+            backchannel_audio=self._backchannel.audio_for_terminal,
+            run_turn=run_turn,
+            claim_turn=self._terminal_turn_ids.claim,
+            show_status=lambda code, label: self._status.set(token, code, label),
+            finish_status=lambda: self._status.finish(token),
+            ack_timeout_seconds=self._settings.stt_gateway_ack_timeout_seconds,
+        )
 
     def _acknowledge_terminal_stream(self, stream_state: TerminalAgentStreamState | None) -> None:
         """done送信後に再開されたRunnerジョブだけを配信済みにする。"""
@@ -1862,7 +1903,9 @@ class ArgosApp:
         if self._stt_stream is None:
             return None
         try:
-            stream = self._stt_stream.open(sample_rate, on_backchannel=self._backchannel.submit)
+            stream = self._stt_stream.open(
+                sample_rate, on_backchannel=lambda text, _offset_ms: self._backchannel.submit(text)
+            )
         except Exception:
             log.exception("stt-gateway へのストリーミング送信を始められませんでした")
             stream = None
@@ -2399,6 +2442,17 @@ class _TerminalGateway:
     def progress_audio(self, asset_id: str) -> bytes | None:
         """ブラウザがURL参照した進捗音声を返す。"""
         return self._app._terminal_progress_audio(asset_id)
+
+    def open_stream_turn(
+        self, turn_id: str, slot: tuple[str, str], send_event: Callable[[TurnEvent], object]
+    ) -> TerminalStreamTurn:
+        """端末のストリーミングの発話を作る。slot は (name, provider)、省略は空文字。"""
+        slot_name, slot_provider = slot
+        return TerminalStreamTurn(self._app._terminal_stream_ports(slot_name, slot_provider), turn_id, send_event)
+
+    def claim_turn_id(self, turn_id: str) -> bool:
+        """送り直しの発話 ID を受け取り済みにする。受け取り済みならFalseを返す。"""
+        return self._app._terminal_turn_ids.claim(turn_id)
 
     def process_turn(
         self,

@@ -140,7 +140,10 @@ def test_ptt_press_streams_recording(monkeypatch):
     app._on_ptt_press()
 
     assert app._stt_stream.opened[0][0] == 16000
-    assert app._stt_stream.opened[0][1] == app._backchannel.submit
+    submitted: list[str] = []
+    monkeypatch.setattr(app._backchannel, "submit", submitted.append)
+    app._stt_stream.opened[0][1]("うん", 1200)
+    assert submitted == ["うん"]
     app._recorder.on_audio(b"\x01\x00")
     assert utterance.fed == [(b"\x01\x00", True)]
 

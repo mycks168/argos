@@ -200,3 +200,14 @@ def test_submit_never_skips_when_rate_is_zero():
     harness = Harness(skip_rate=0.0, chance=chance)
     assert harness.player.submit("うん")
     assert harness.played_event.wait(5)
+
+
+def test_audio_for_terminal_returns_audio_without_playing():
+    """端末へ送る相槌は、母艦では鳴らさず、母艦の録音中かどうかにかかわらず音声を返す。"""
+    harness = Harness(can_play=False)
+    audio = harness.player.audio_for_terminal(" うん ")
+    assert audio is not None and int(_samples(audio)[0]) == 5000
+    assert harness.played == []
+    assert harness.player.audio_for_terminal("") is None
+    assert Harness(volume=0).player.audio_for_terminal("うん") is None
+    assert Harness(skip_rate=0.5, chance=lambda: 0.1).player.audio_for_terminal("うん") is None

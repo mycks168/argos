@@ -100,6 +100,19 @@ class BackchannelPlayer:
         ).start()
         return True
 
+    def audio_for_terminal(self, text: str) -> bytes | None:
+        """端末で鳴らす相槌の音声を返す。鳴らさないとき（空・音量0・ときどき見送る）は None。
+
+        母艦では鳴らさないため、母艦の録音中かどうか（can_play）は見ない。
+        """
+        text = text.strip()
+        if not text or not self.enabled:
+            return None
+        if self._skip_rate > 0 and self._chance() < self._skip_rate:
+            log.info("ときどき相槌を見送るため、端末へ送りません: %s", text)
+            return None
+        return self._audio_for(text)
+
     def prewarm(
         self, phrases: Iterable[str] = DEFAULT_BACKCHANNEL_PHRASES, speakers: Iterable[int] | None = None
     ) -> None:
