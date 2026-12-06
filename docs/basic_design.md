@@ -272,7 +272,7 @@ Runner起動時に状態ディレクトリへ `running`/`queued` のジョブが
   - `active`：ツールで片付いたら、エージェントを呼ばずに実行し、ツールの `reply` を読み上げてダッシュボードに出す。stt-gateway の最初の返事は使わず接続を閉じる。
 - 有効にするのは `router.enabled: true`（`ARGOS_ROUTER_ENABLED`、既定 false）のときだけ。`dry_run` では作らない。ollama は認証なしでLANに公開されている前提のため、信頼できるLAN内のホストだけを指定する。
 - ツールで片付かなかったとき（判断できない、`safety: confirm` のツール、実行の失敗）は、**元の発話をそのままエージェントへ渡す**。エージェントは振り分けがあることを知らないため、振り分けについての補足は付けない。エージェントは同じツールを `argos-tool` で使える（下記）。
-  - `safety: confirm`（ナビ開始など、誤ると困るもの）は、確認の流れを作るまで高速振り分けでは実行せず、エージェントへ渡す。
+  - `safety: confirm`（誤ると取り返しがつかないもの）は、確認の流れを作るまで高速振り分けでは実行せず、エージェントへ渡す。
 - ARGOSだけで済ませた会話は、エージェントの会話履歴に残らない。そこで、次にエージェントへ頼むとき、依頼の前に時刻付きの会話履歴として付ける（新しいものから `router.history_limit` 件、既定5、0なら付けない）。付けたら消し、次の依頼へは持ち越さない。
   - 形：`（前の会話：\n- 11月22日 9:41（5分前） 利用者「地図拡大して」 ARGOS「地図を拡大したよ。」\n）\n` に続けて元の依頼。何分前かがあると、前の話の続きかどうかをエージェントが判断しやすい。現在時刻は付けない。
 
@@ -293,7 +293,7 @@ Runner起動時に状態ディレクトリへ `running`/`queued` のジョブが
   | `params` | 引数。`type` は `string`（`max_length`、既定40・最大200）、`integer`（`minimum`・`maximum`）、`enum`（`choices`）。`required`（既定 true）、`description` |
   | `command` | 実行するコマンドの配列。シェルは通さない。`{引数名}` と、`{python}`（ARGOSの仮想環境のPython）、`{skill_dir}`（定義ファイルのフォルダ）、`{argos_root}` を置き換える。値のない任意引数を含む要素は省く |
   | `reply` | 成功したときに読み上げる文。`{引数名}` を置き換える。`{by: <enum引数>, <値>: <文>, default: <文>}` で値ごとに変えられる。`{stdout}` はコマンドの標準出力の最後の空でない行（残り時間など毎回変わる返事に使う。`reply` の中だけで使える） |
-  | `safety` | `display`（既定。表示の操作など、誤ってもすぐ戻せるもの）か `confirm` |
+  | `safety` | `display`（既定。表示の操作など、誤ってもすぐ戻せるもの）か `confirm`。確認の要否はここだけで決め、スキルの `SKILL.md` には書かない（2か所に書くと食い違うため。エージェントは `argos-tool list` の表示に従って確かめる） |
   | `timeout_seconds` | 0より大きく120以下（既定15） |
   | `undo` | 元に戻すコマンド（任意）。`argos-tool run --undo` で使う |
   | `env`・`cwd` | 追加の環境変数（文字列）と、作業フォルダ（既定は定義ファイルのフォルダ） |
@@ -301,7 +301,7 @@ Runner起動時に状態ディレクトリへ `running`/`queued` のジョブが
 
 - 実行は `subprocess.run`（シェルなし）で、終了コード0を成功とする。引数は型・長さ・範囲・選択肢を検証し、知らない引数と制御文字ははじく。`uv run` は起動に約1秒かかるため使わず、`{python}` で直接動かす。
 - ツールが増えると判断が遅くなる（入力1トークン約0.12ms、出力1トークン約9ms。1ツール60トークンなら50個で約+360ms）。説明と例は短くする。増えすぎたら、分類を選んでからツールを選ぶ2段階にする。
-- 同梱の定義：`argos-screen-layout`（`screen_layout`）、`dashboard-overlay`（`dashboard_clear`・`rain_radar`）、`timer`（`timer_start`・`timer_list`・`timer_cancel`）、`android-control`（`car_navigate`（confirm）・`car_show_place`・`car_route_overview`・`car_stop_navigation`（confirm）・`car_show_screen`・`car_media`・`car_route_search`・`car_add_stop`（confirm））。
+- 同梱の定義：`argos-screen-layout`（`screen_layout`）、`dashboard-overlay`（`dashboard_clear`・`rain_radar`）、`timer`（`timer_start`・`timer_list`・`timer_cancel`）、`android-control`（`car_navigate`・`car_show_place`・`car_route_overview`・`car_stop_navigation`・`car_show_screen`・`car_media`・`car_route_search`・`car_add_stop`）。
 
 タイマー（`skills/timer`）：
 
