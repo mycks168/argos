@@ -926,7 +926,7 @@ def _create_handler(
             try:
                 turn_events = self._terminal_events(handler, (wav_bytes, text_input), want_audio, (slot_name, slot_provider))
                 for event in turn_events:
-                    if wants_opus and event.get("event") == "audio" and event.get("format") == "wav":
+                    if wants_opus:
                         event = _encode_audio_event_to_opus(event)
                     name = str(event.get("event", "message"))
                     body = json.dumps(event, ensure_ascii=False).encode("utf-8")
@@ -963,7 +963,13 @@ def _accepts_text_only(accept: str) -> bool:
 
 
 def _encode_audio_event_to_opus(event: dict[str, Any]) -> dict[str, Any]:
-    """audioイベントのWAVペイロードをOgg Opusへ変換する。失敗時はWAVのまま返す。"""
+    """audioイベントのWAVペイロードをOgg Opusへ変換する。失敗時はWAVのまま返す。
+
+    音声を持たないイベント（text・progress・done など）は変換せずにそのまま返す。
+    変換するたびにffmpegを起動するため、音声のないイベントを渡すと失敗のうえ時間もかかる。
+    """
+    if event.get("event") != "audio" or event.get("format") != "wav":
+        return event
     try:
         wav = base64.b64decode(str(event.get("data", "")))
         opus = encode_wav_to_opus(wav)

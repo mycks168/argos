@@ -4,7 +4,6 @@
 tools:
   - name: car_navigate
     description: 車のスマホのGoogleマップで、目的地までのナビを始める
-    safety: confirm
     params:
       destination:
         type: string
@@ -36,7 +35,6 @@ tools:
     examples: [ルート全体見せて]
   - name: car_stop_navigation
     description: 車のスマホのGoogleマップのナビを終える
-    safety: confirm
     command: ["{python}", "{skill_dir}/scripts/android_control.py", "stop"]
     reply: "{stdout}"
     examples: [案内をやめて]
@@ -73,7 +71,6 @@ tools:
     examples: [途中のガソリンスタンドを探して, ルート沿いにコンビニある？]
   - name: car_add_stop
     description: 直前に答えたルート沿いの候補を、番号で選んで経由地にし、ナビを始め直す
-    safety: confirm
     params:
       number:
         type: integer

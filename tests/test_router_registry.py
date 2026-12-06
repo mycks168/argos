@@ -234,7 +234,7 @@ def test_default_dirs_and_bundled_definitions():
     tools = registry.tools()
     assert {"car_navigate", "car_route_search", "screen_layout", "dashboard_clear", "rain_radar"} <= set(tools)
     assert registry.errors == {}
-    assert tools["car_navigate"].safety == "confirm"
+    assert tools["car_navigate"].safety == "display"  # 運転中に確認を挟まない
     radar = tools["rain_radar"]
     assert radar.build_argv(radar.validate_args({}))[-1] == "center"  # 地名がなければ --query を渡さない
     assert radar.build_argv(radar.validate_args({"place": "テスト駅"}))[-1] == "--query=テスト駅"

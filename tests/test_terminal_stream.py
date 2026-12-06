@@ -95,9 +95,13 @@ def _start(**fields) -> str:
 
 def test_stream_relays_packets_and_returns_turn_events(monkeypatch):
     """押している間のパケットを渡し、相槌と端末ターンのイベントを返す。opus を求めたら音声を変換する。"""
-    monkeypatch.setattr(
-        "argos.services.dashboard.server._encode_audio_event_to_opus", lambda event: {**event, "format": "opus"}
-    )
+    encoded: list[bytes] = []
+
+    def fake_encode(wav: bytes) -> bytes:
+        encoded.append(wav)
+        return b"ogg"
+
+    monkeypatch.setattr("argos.services.dashboard.server.encode_wav_to_opus", fake_encode)
     handler = StreamHandler()
     server, base_url = _start_server(handler)
     try:
@@ -111,6 +115,7 @@ def test_stream_relays_packets_and_returns_turn_events(monkeypatch):
         server.stop()
     assert [event["event"] for event in events] == ["backchannel", "started", "transcript", "audio", "done"]
     assert events[3]["format"] == "opus"
+    assert len(encoded) == 1  # 音声のないイベントは変換に回さない
     turn_id, slot, turn = handler.turns[0]
     assert (turn_id, slot) == (TURN_ID, ("作業", "codex"))
     assert turn.packets == [b"\x01" * 40, b"\x02" * 40]
@@ -369,3 +374,20 @@ def test_turn_ids_remember_recent_ids():
     assert ids.claim("a") and ids.claim("b") and not ids.claim("a")
     assert ids.claim("c")
     assert ids.claim("a")
+
+
+def test_only_wav_audio_events_are_encoded_to_opus(monkeypatch):
+    """音声を持たないイベントは ffmpeg に渡さず、そのまま返す。"""
+    from argos.services.dashboard.server import _encode_audio_event_to_opus
+
+    def must_not_encode(wav: bytes) -> bytes:
+        raise AssertionError("音声のないイベントを変換しようとしました")
+
+    monkeypatch.setattr("argos.services.dashboard.server.encode_wav_to_opus", must_not_encode)
+    for event in (
+        {"event": "text", "delta": "やあ"},
+        {"event": "progress", "text": "見てみるね", "format": "wav", "url": "/api/terminal/progress-audio/x.wav"},
+        {"event": "audio", "format": "opus", "data": "b2dn"},
+        {"event": "done", "text": "どうも"},
+    ):
+        assert _encode_audio_event_to_opus(event) is event
