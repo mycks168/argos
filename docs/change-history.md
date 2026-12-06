@@ -36,3 +36,13 @@
 
 - Google の Places API（Search Along Route）で候補を探す案。精度は高いが、API キーと課金が要る。
 - ルート全体（先の上限なし）を検索する案。遠くの候補は寄り道に向かず、Overpass への要求も長く遅くなる。
+
+## 2026-12-06 車のスマホの操作で確認を挟まない
+
+- `car_navigate`・`car_stop_navigation`・`car_add_stop` の `safety: confirm` を外した。「ナビ出して」のたびに「出していい？」と聞かれ、運転中に答える手間が増えるだけだったため。どれも間違えてもすぐ言い直せる。
+- エージェントが読む `skills/android-control/SKILL.md` から「確かめてから実行する」を消した。ツール定義の `safety` だけ外しても、エージェントは SKILL.md に従って聞き返していた。確認の要否はツール定義の `safety` だけで決め、各スキルの SKILL.md には書かないことにした（汎用の `skills/argos-tools/SKILL.md` が `argos-tool list` の表示に従って確かめる）。
+
+### 却下した案
+
+- ナビ開始だけ確認を外す案。終了と経由地の追加も、同じく言い直せば戻せるため。
+- SKILL.md の文を「確かめずにすぐ実行する」に書き換える案。確認の要否を書く場所が `safety` と SKILL.md の 2 か所のままになり、片方だけ直す見落としがまた起きるため。
