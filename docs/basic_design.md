@@ -78,6 +78,41 @@ location:
 `STT_GATEWAY_URL` が空の場合は stt-gateway を使わず、faster-whisper でローカル文字起こしを行う。`STT_GATEWAY_URL` が設定済みでも、stt-gateway でエラーが起きた場合はダッシュボードに `stt-gateway` エラーを通知し、その録音を faster-whisper で文字起こしする。faster-whisper が未導入（`uv sync --extra whisper` をしていない）なら、試さずに飛ばし、stt-gateway の失敗（または未設定）と、ローカルも未導入であることをまとめた1つのエラー（`文字起こし` エラー）にする。フォールバックが使えないのに、`stt-gateway` エラーと `faster-whisper が未導入です` エラーを2つ並べない。
 文字起こし結果が空文字だった場合は発話をエージェントへ送らず、ログに録音ファイルパスとRMSを出し、ダッシュボード通知に「音声を認識できませんでした。」を表示する。
 
+#### 端末からのストリーミング（WebSocket `/api/terminal/stream`）
+
+車の argos-android の PTT でも、母艦のマイクと同じように、話している最中の相槌と、stt-gateway が作る最初の返事を使えるようにする。`POST /api/terminal/turn` は録音を離してからまとめて受け取るため、どちらも使えない。
+
+- 母艦のダッシュボードのサーバー（`ThreadingHTTPServer`）で、`Upgrade: websocket` の要求だけを WebSocket に切り替える。切り替えは `websockets` の sans-I/O の `ServerProtocol` で行い、別のポートや別のサーバーは立てない。Tailscale Serve（HTTPS）の後ろでも、そのまま通る。
+- 認証は `Authorization: Bearer <ARGOS_DASHBOARD_TOKEN>`。ブラウザの WebSocket はヘッダーを付けられないが、今はアプリだけが使うため、URL のクエリでトークンを受け取ることはしない。認証できなければ、切り替えずに 401 を返す。
+- 1 回の PTT で 1 本の接続を張り、返事を返し終えたら閉じる。
+
+端末から送るもの:
+
+| 種類 | 形式 | 内容 |
+|---|---|---|
+| 発話の開始 | テキスト（JSON） | `{"type": "start", "turn_id": "...", "name": "...", "provider": "...", "audio": "opus"}`。`turn_id` は端末が発話ごとに作る ID（1〜64 文字の英数字と `-`）。`name` と `provider` は省略できる（`POST /api/terminal/turn` のクエリと同じ規則）。`audio` は返事の音声の形式で、`opus` なら `X-Argos-Audio: opus` と同じ。省略時は WAV |
+| 音声 | バイナリ | Opus の生パケット 1 つ（モノラル、20ms）。母艦は作り直さず、そのまま stt-gateway へ送る |
+| 発話の終了 | テキスト（JSON） | `{"type": "end"}` |
+| 取り消し | テキスト（JSON） | `{"type": "cancel"}`。エージェントへは何も渡さずに閉じる |
+
+母艦から返すもの（テキストの JSON。`event` と中身は `POST /api/terminal/turn` の SSE と同じ。違うものだけ書く）:
+
+| `event` | 内容 |
+|---|---|
+| `started` | `{"backchannel": true}`。stt-gateway が受け付けた。`backchannel` は相槌を出せるか |
+| `backchannel` | `{"text": "うん", "offset_ms": 2340, "format": "wav", "data": "<base64>"}`。話している最中の相槌。`offset_ms` は stt-gateway が返す、発話の先頭からの音声上の位置。端末は、自分が録っている位置より遅れすぎた相槌を鳴らさない。母艦のスピーカーでは鳴らさない |
+| `transcript`・`progress`・`text`・`audio`・`done`・`error` | SSE と同じ。`progress` の最初の 1 回は、stt-gateway が作った最初の返事（`ack`）を使う。届かなければ、これまでの決まった文言にする |
+| `error`（`code: "stt_unavailable"`） | stt-gateway につながらない・文字起こしを得られない。`transcript` より前にだけ送る。端末は録音を `POST /api/terminal/turn` で送り直す |
+
+- `start` を受けたら、母艦の状態を「録音中」（`listening`）にする。母艦の画面や、ほかの Web の画面にも出る。`end` で「文字起こし中」に、その後はこれまでの端末ターンと同じに進む。
+- stt-gateway へは、母艦のマイクと同じ `start` の指定（`ack`・`backchannel` の文言・間隔）を送る。相槌を見送る割合（`stt.backchannel_skip_rate`）と音量（`stt.backchannel_volume`）も、母艦のマイクと同じ値を使う。相槌の音声は母艦で合成し（文言と話者ごとに使い回す）、端末へ送る。
+- `transcript` の後は、`POST /api/terminal/turn` に文字を送ったときと同じ処理（本人確認・スロットへの記録・エージェント・TTS）に入る。
+- 接続が切れたら、stt-gateway への発話も閉じ、母艦の状態を元に戻す。エージェントへは何も渡さない。`end` から 30 秒たっても `transcript` が届かなければ、`error`（`stt_unavailable`）を返して閉じる。
+- `STT_GATEWAY_STREAM` が無効、または `STT_GATEWAY_URL` が空のときは、`start` を受けた直後に `error`（`stt_unavailable`）を返す。
+- LTE で回線が止まっても、WebSocket（TCP）なのでパケットが抜けたり入れ替わったりはしない。遅れて届くだけなので、母艦はそのまま stt-gateway へ流す。
+- 時間切れ: 接続から 10 秒以内に `start` が来なければ閉じる。`start` から `end` までの間に 30 秒何も届かなければ、発話を閉じて母艦の状態を元に戻す（家の画面が「録音中」のまま残らないようにする）。
+- 送り直しの重複を防ぐ: `transcript` を返す時点で、その `turn_id` を「受け取り済み」として覚える（直近 200 件）。端末が送り直しの `POST /api/terminal/turn` にヘッダー `X-Argos-Turn-Id` で同じ ID を付けたとき、受け取り済みなら処理せず `409 Conflict` を返す（ID は英数字とハイフンで 64 文字まで。形が違えば `400`）。逆に、先に送り直しで受け取った ID が後からストリーミングで文字起こしまで進んだときは、エージェントへ渡さず `error`（`code: "duplicate"`）で閉じる。
+
 #### ストリーミング（WebSocket `/stream`）
 
 `STT_GATEWAY_STREAM=true`（`stt.stream: true`）のときは、PTTとウェイクワードの録音を、録りながら stt-gateway の WebSocket `/stream` へ送る。話している最中の相槌（`backchannel`）と、文字起こしの後の最初の返事（`ack`）を受け取るため。`/stream` の仕様は stt-gateway の基本設計（2.4）に従う。端末（PiZero・ブラウザ）からの音声ターンは、WAVがまとめて届くため対象外で、従来どおり `POST /transcribe` を使う。
@@ -565,6 +600,7 @@ Raspberry Pi Zero 2 W に PiSugar HAT（LCD・PTTボタン・スピーカー）�
   - `audio`：応答を句読点で分割し文単位でTTS合成したWAV。`{"seq": 0, "format": "wav", "data": "<base64>"}`。端末は `seq` 順にキュー再生する。テキスト差分が先行し音声が遅れて届くため、LCD表示が音声より先行する。リクエストヘッダー `X-Argos-Audio: opus` を付けると、各チャンクをOgg Opusへ変換して `{"format": "opus", ...}` で返す（変換失敗時はWAVのまま返すフォールバック付き）。
   - `done`：ターン完了。`{"text": "<応答全文>"}`。
   - `error`：処理失敗。`{"message": "..."}`。スロットが処理中（`RunnerSlotBusyError`）の場合もこの種別で通知する。
+- `GET /api/terminal/stream`（WebSocket）：押している間の音声を受け取りながら stt-gateway の `/stream` へ流し、話している最中の相槌・文字起こし・最初の返事と、その後のエージェントの返事を返す。今は argos-android の PTT だけが使う。Web の🎤ボタンとページの PTT キーは、これまでどおり `POST /api/terminal/turn` を使う。詳しくは下の「端末からのストリーミング」。
 - `GET /api/terminal/slots`：エージェントスロット一覧と現在スロットを返す。`{"slots": [{"name": ..., "provider": ..., "active": bool}], "current": {"name": ..., "provider": ...}}`。
 - `GET /api/terminal/history?name=<name>&provider=<provider>`：指定スロットの会話履歴を返す。ARGOS間のリモートスロット切替時に使用する。
 - `GET /api/terminal/progress-audio/<SHA-256>.wav`：`progress`イベントが参照する短いWAVを返す。Bearer認証を必須とし、`Cache-Control: private, max-age=31536000, immutable`と内容ハッシュのETagを付ける。同じ文言と話者から同じ音声が生成された場合は同じURLになり、ブラウザごとの初回取得後は再送しない。サーバーは直近64音声だけをメモリ参照用に保持し、TTS合成結果自体は既存のディスクキャッシュを使う。

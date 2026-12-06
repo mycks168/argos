@@ -291,7 +291,7 @@ def test_backchannel_only_while_recording_and_after_live_start():
     received: list[str] = []
     got = threading.Event()
 
-    def on_backchannel(text):
+    def on_backchannel(text, _offset_ms):
         """受け取った相槌を記録する。"""
         received.append(text)
         got.set()
@@ -323,7 +323,7 @@ def test_backchannel_only_while_recording_and_after_live_start():
 def test_backchannel_callback_errors_are_logged():
     """相槌の呼び出し先が失敗しても、受信は続ける。"""
 
-    def on_backchannel(text):
+    def on_backchannel(text, _offset_ms):
         """失敗する呼び出し先。"""
         raise RuntimeError("boom")
 
@@ -483,7 +483,7 @@ def test_backchannel_too_early_is_not_delivered():
     received: list[str] = []
     got = threading.Event()
 
-    def on_backchannel(text):
+    def on_backchannel(text, _offset_ms):
         """受け取った相槌を記録する。"""
         received.append(text)
         got.set()
@@ -531,3 +531,29 @@ def test_build_start_options_silence_ms():
     timed = build_start_options(**base, backchannel_silence_ms=120)
     assert timed["backchannel"]["silence_ms"] == 120
     assert not {"threshold", "timing", "phrases_by_kind"} & set(timed["backchannel"])
+
+
+def test_terminal_packets_are_sent_as_is_and_backchannel_has_offset():
+    """端末の Opus パケットは作り直さずに送り、相槌は音声上の位置を添えて渡す。"""
+    received: list[tuple[str, int]] = []
+    got = threading.Event()
+
+    def on_backchannel(text, offset_ms):
+        """受け取った相槌と位置を記録する。"""
+        received.append((text, offset_ms))
+        got.set()
+
+    ws = FakeWebSocket(on_end=_reply())
+    utterance, _ = _utterance(ws, on_backchannel=on_backchannel)
+    packets = [bytes([index]) * 40 for index in range(5)]
+    for packet in packets:
+        utterance.feed_packet(packet, 20)
+    utterance.feed_packet(b"", 20)
+    ws.push({"type": "backchannel", "utterance_id": 1, "text": "うん", "offset_ms": 60, "probability": 0.9})
+    assert got.wait(5)
+    assert utterance.finish(timeout=5) == "今日の天気は"
+    utterance.feed_packet(b"late", 20)
+    utterance.close()
+    assert received == [("うん", 60)]
+    assert [message for message in ws.sent if isinstance(message, bytes)] == packets
+    assert utterance.debug_summary()["audio_ms"] == 100

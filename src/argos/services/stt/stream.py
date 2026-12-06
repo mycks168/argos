@@ -30,6 +30,10 @@ CONNECT_TIMEOUT_SECONDS = 3.0
 FATAL_ERROR_CODES = frozenset({"transcribe_failed", "utterance_too_long", "unsupported_language", "invalid_state"})
 _END = object()
 
+
+class _OpusPacket(bytes):
+    """端末が作った Opus の生パケット。作り直さずにそのまま送る。"""
+
 # 最初の返事（ack）の作り方。ARGOS では ack の後にエージェントの本回答が続くため、
 # 内容を受け止める（言葉を繰り返す・聞き返す）と本回答と同じ受け止めが 2 回続いて不自然になる。
 # 一方で中身のない「つなぎ」の一言だけにすると、gemma4:e4b では「なるほどね。」に偏り
@@ -227,7 +231,7 @@ class SttStreamUtterance:
         language: str,
         sample_rate: int,
         bitrate: int,
-        on_backchannel: Callable[[str], None] | None = None,
+        on_backchannel: Callable[[str, int], object] | None = None,
         connect: Callable[..., Any] | None = None,
         encoder_factory: Callable[[int, int], OpusPacketEncoder] = OpusPacketEncoder,
         start_options: dict[str, Any] | None = None,
@@ -303,6 +307,18 @@ class SttStreamUtterance:
             self._live_from_ms = self._fed_ms
         self._fed_ms += (len(pcm) // 2) * 1000.0 / self._sample_rate
         self._queue.put(pcm)
+
+    def feed_packet(self, packet: bytes, duration_ms: float) -> None:
+        """端末が作った Opus の生パケットを、作り直さずに送信待ちに積む。
+
+        端末は押している間の音だけを送るため、すべて発話の音声（live）として扱う。
+        """
+        if not packet or self._ended or self._closed:
+            return
+        if self._live_from_ms is None:
+            self._live_from_ms = self._fed_ms
+        self._fed_ms += duration_ms
+        self._queue.put(_OpusPacket(packet))
 
     def finish(self, timeout: float = TRANSCRIPT_TIMEOUT_SECONDS) -> str:
         """発話の終わりを送り、文字起こし結果を返す。得られなければ SttStreamError を送出する。"""
@@ -396,6 +412,9 @@ class SttStreamUtterance:
                 item = self._queue.get()
                 if item is _END:
                     break
+                if isinstance(item, _OpusPacket):
+                    ws.send(bytes(item))
+                    continue
                 for packet in encoder.encode(item):  # type: ignore[arg-type]
                     ws.send(packet)
             if self._closed:
@@ -503,7 +522,7 @@ class SttStreamUtterance:
         if result != "delivered" or self._on_backchannel is None:
             return
         try:
-            self._on_backchannel(text)
+            self._on_backchannel(text, round(offset_ms))
         except Exception:
             log.exception("相槌の処理に失敗しました")
 
@@ -531,7 +550,7 @@ class SttStreamClient:
         self._start_options = start_options
         self._backchannel_start_delay_ms = backchannel_start_delay_ms
 
-    def open(self, sample_rate: int, on_backchannel: Callable[[str], None] | None = None) -> SttStreamUtterance:
+    def open(self, sample_rate: int, on_backchannel: Callable[[str, int], object] | None = None) -> SttStreamUtterance:
         """新しい発話の送受信を始める。"""
         utterance = SttStreamUtterance(
             url=self._url,

@@ -35,7 +35,9 @@ from argos.services.dashboard.settings_config import (
     save_settings_form,
 )
 from argos.services.dashboard.state import DashboardState
+from argos.services.dashboard.terminal_stream_endpoint import is_valid_turn_id, serve_terminal_stream
 from argos.services.dashboard.tls import ensure_self_signed_certificate
+from argos.services.dashboard.websocket_channel import ServerWebSocket
 from argos.services.http_base import JsonRequestHandler, bearer_header_matches
 from argos.services.agent.console_protocol import parse_console_command
 from argos.services.opus_codec import (
@@ -346,6 +348,8 @@ def _create_handler(
                 self._handle_console({
                     "action": "read", "connection_id": query.get("connection_id", [""])[0], "offset": offset,
                 })
+            elif path == "/api/terminal/stream":
+                self._serve_terminal_stream(terminal_handler)
             elif path == "/api/terminal/slots":
                 if not self._require_token():
                     return
@@ -582,6 +586,34 @@ def _create_handler(
             else:
                 self.send_error(HTTPStatus.UNAUTHORIZED, "Unauthorized")
             return False
+
+        def _serve_terminal_stream(self, handler: Any) -> None:
+            """端末からのストリーミングを、この接続を WebSocket に切り替えて受ける。"""
+            if not self._require_token():
+                return
+            if handler is None or not callable(getattr(handler, "open_stream_turn", None)):
+                self._send_json({"error": "端末のストリーミングは無効です"}, HTTPStatus.SERVICE_UNAVAILABLE)
+                return
+            # 切り替えた後は HTTP として使わない。
+            self.close_connection = True
+            channel = ServerWebSocket.accept(self.rfile, self.connection, self.path, self.headers.items())
+            log.info("dashboard websocket: %s %s", self.path, "accepted" if channel else "rejected")
+            if channel is not None:
+                serve_terminal_stream(channel, handler, _encode_audio_event_to_opus)
+
+        def _claims_new_turn(self, handler: Any) -> bool:
+            """送り直しの発話 ID が受け取り済みなら 409 を返して False を返す。ID が無ければ True。"""
+            turn_id = self.headers.get("X-Argos-Turn-Id", "").strip()
+            if not turn_id:
+                return True
+            if not is_valid_turn_id(turn_id):
+                self._send_json({"error": "X-Argos-Turn-Id が不正です"}, HTTPStatus.BAD_REQUEST)
+                return False
+            claim = getattr(handler, "claim_turn_id", None)
+            if callable(claim) and not claim(turn_id):
+                self._send_json({"error": "この発話は受け取り済みです"}, HTTPStatus.CONFLICT)
+                return False
+            return True
 
         def _require_token(self) -> bool:
             """更新系APIのBearer認証を検証する。"""
@@ -884,6 +916,8 @@ def _create_handler(
                 self._send_json({"error": "対応していない入力形式です"}, HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
                 return
             if not self._validate_terminal_input(handler, text_input):
+                return
+            if not self._claims_new_turn(handler):
                 return
             # X-Argos-Audio: opus のとき、応答音声チャンクをOpusへ変換して返す。
             wants_opus = want_audio and self.headers.get("X-Argos-Audio", "").strip().lower() == "opus"
