@@ -36,3 +36,7 @@
 
 - Google の Places API（Search Along Route）で候補を探す案。精度は高いが、API キーと課金が要る。
 - ルート全体（先の上限なし）を検索する案。遠くの候補は寄り道に向かず、Overpass への要求も長く遅くなる。
+
+## 2026-12-06 ストリーミングで音声のないイベントを Opus に変換しない
+
+- `/api/terminal/stream` で `audio: opus` を求められたとき、返事のすべてのイベント（`text`・`progress`・`done` など）を Opus の変換に通していた。音声のないイベントでは空のデータを ffmpeg に渡して毎回失敗し、イベントごとに ffmpeg を起動する時間もかかっていた。変換の関数が `audio`（WAV）のイベントだけを変換するようにし、`POST /api/terminal/turn` と同じ規則を 1 か所にまとめた。
