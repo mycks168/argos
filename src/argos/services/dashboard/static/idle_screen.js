@@ -24,6 +24,18 @@
     catch { return null; }
   }
 
+  /** Androidアプリ（argos-android）との待機の知らせ（IF-08）の版。 */
+  const hostProtocolVersion = 1;
+  const msPerSecond = 1000;
+
+  /** アプリから届いた知らせを読む。形が不正なら null にして無視させる。 */
+  function parseHostMessage(data) {
+    try {
+      const message = JSON.parse(data);
+      return message && typeof message.type === "string" ? message : null;
+    } catch { return null; }
+  }
+
   /** 音声入力・応答中に待機画面へ移らないための共通判定。 */
   function isActiveStatus(code) { return activeStatuses.has(code); }
 
@@ -47,6 +59,10 @@
       this.clockTimer = null;
       this.frame = null;
       this.state = null;
+      this.timeoutMs = options.timeoutMs;
+      this.hostMode = false;
+      this.host = options.host === undefined ? global.ArgosHost : options.host;
+      if (this.host) this.connectHost();
       ["pointerdown", "touchstart", "keydown", "wheel"].forEach(name => {
         global.addEventListener(name, () => this.reset(), {passive: true});
       });
@@ -55,6 +71,33 @@
       });
       this.root.addEventListener("click", () => this.reset());
       this.reset();
+    }
+
+    /**
+     * Androidアプリの中で開かれたときは、待機画面をアプリに任せ、判定の結果だけを知らせる。
+     * アプリは圏外でも出せる車向けの待機画面を持つため。config を受けるまでは自分の待機画面を使う。
+     */
+    connectHost() {
+      this.host.addEventListener("message", event => this.onHostMessage(event.data));
+      this.postToHost({type:"hello", version:hostProtocolVersion});
+    }
+
+    /** config で待ち時間を受けて判定だけに切り替え、resumed で待ち時間を数え直す。 */
+    onHostMessage(data) {
+      const message = parseHostMessage(data);
+      if (message?.type === "config" && Number.isInteger(message.idle_seconds) && message.idle_seconds > 0) {
+        this.hostMode = true;
+        this.timeoutMs = message.idle_seconds * msPerSecond;
+        this.reset({notifyHost:false});
+      } else if (message?.type === "resumed") {
+        this.reset({notifyHost:false});
+      }
+    }
+
+    /** アプリへ知らせる。アプリ側が受けられなくても、会話画面は使い続けられるようにする。 */
+    postToHost(message) {
+      try { this.host.postMessage(JSON.stringify(message)); }
+      catch { /* 知らせが届かなくても、会話と操作は続けられる。 */ }
     }
 
     /** 定期更新そのものではなく、活動の発生で会話画面へ戻す。 */
@@ -87,9 +130,10 @@
 
     /** 表示専用にし、クリックやキー入力はARGOSへの復帰に使う。 */
     show() {
-      if (this.active || !(this.options.timeoutMs > 0)) return;
+      if (this.active || !(this.timeoutMs > 0)) return;
       if (this.isBusy()) { this.reset(); return; }
       this.active = true;
+      if (this.hostMode) { this.postToHost({type:"idle"}); return; }
       this.root.hidden = false;
       this.root.setAttribute("aria-hidden", "false");
       this.previousFocus = document.activeElement;
@@ -138,8 +182,9 @@
       this.frame = null;
     }
 
-    /** 操作直後の入力先を復元し、無操作時間を数え直す。 */
-    reset() {
+    /** 操作直後の入力先を復元し、無操作時間を数え直す。アプリの待機中なら、動きがあったことを知らせる。 */
+    reset({notifyHost = true} = {}) {
+      if (this.active && this.hostMode && notifyHost) this.postToHost({type:"active"});
       global.clearTimeout(this.timer);
       global.clearInterval(this.clockTimer);
       this.removeFrame();
@@ -147,7 +192,7 @@
       this.root.setAttribute("aria-hidden", "true");
       if (this.active && document.activeElement === this.root) this.previousFocus?.focus({preventScroll: true});
       this.active = false;
-      if (this.options.timeoutMs > 0) this.timer = global.setTimeout(() => this.show(), this.options.timeoutMs);
+      if (this.timeoutMs > 0) this.timer = global.setTimeout(() => this.show(), this.timeoutMs);
     }
   }
 

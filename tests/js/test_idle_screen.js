@@ -215,3 +215,75 @@ test("処理中の更新でも復帰し、ブラウザ向けのAPIも公開す�
   vm.runInNewContext(fs.readFileSync(filename, "utf8"), context, {filename});
   assert.equal(typeof context.window.ArgosIdleScreen.Screen, "function");
 });
+
+/** アプリ（argos-android）が渡す ArgosHost の代わり。送った知らせを覚える。 */
+function fakeHost() {
+  const host = {sent:[], listeners:[],
+    addEventListener(name, callback) {if (name === "message") this.listeners.push(callback);},
+    postMessage(json) {this.sent.push(JSON.parse(json));},
+    receive(data) {this.listeners.forEach(callback => callback({data}));},
+  };
+  return host;
+}
+
+test("アプリの中では hello を送り、config 後は自分の待機画面を出さず idle と active を知らせる", () => {
+  const env = environment();
+  const host = fakeHost();
+  const screen = new Screen({url:"https://display.test", timeoutMs:600000, host});
+  assert.deepEqual(host.sent, [{type:"hello", version:1}]);
+  env.tick(screen.timer);
+  assert.equal(screen.root.hidden, false);
+  host.receive(JSON.stringify({type:"config", idle_seconds:60}));
+  assert.equal(screen.root.hidden, true);
+  assert.equal(screen.frame, null);
+  assert.equal(host.sent.length, 1);
+  assert.equal(env.timers.get(screen.timer).delay, 60000);
+  env.tick(screen.timer);
+  assert.equal(screen.root.hidden, true);
+  assert.equal(screen.frame, null);
+  assert.deepEqual(host.sent.at(-1), {type:"idle"});
+  screen.update({display_activity:{sequence:1}});
+  screen.update({display_activity:{sequence:2}});
+  assert.deepEqual(host.sent.at(-1), {type:"active"});
+  assert.equal(screen.active, false);
+  assert.equal(env.timers.get(screen.timer).delay, 60000);
+});
+
+test("resumed では知らせを返さずに数え直し、不正な知らせは無視する", () => {
+  const env = environment();
+  const host = fakeHost();
+  const screen = new Screen({url:"", timeoutMs:600000, host});
+  host.receive(JSON.stringify({type:"config", idle_seconds:30}));
+  env.tick(screen.timer);
+  const sentBeforeResume = host.sent.length;
+  const idleTimer = screen.timer;
+  host.receive(JSON.stringify({type:"resumed"}));
+  assert.equal(host.sent.length, sentBeforeResume);
+  assert.equal(screen.active, false);
+  assert.notEqual(screen.timer, idleTimer);
+  for (const data of ["not json", "null", JSON.stringify({type:1}), JSON.stringify({type:"config", idle_seconds:0}),
+    JSON.stringify({type:"config", idle_seconds:"60"}), JSON.stringify({type:"other"})]) {
+    host.receive(data);
+  }
+  assert.equal(env.timers.get(screen.timer).delay, 30000);
+});
+
+test("ブラウザの ArgosHost を使い、送れなくても会話画面は動く。なければ従来どおり", () => {
+  const env = environment();
+  global.ArgosHost = {addEventListener() {}, postMessage() {throw new Error("閉じたページ");}};
+  try {
+    const screen = new Screen({url:"", timeoutMs:120});
+    assert.equal(screen.host, global.ArgosHost);
+    screen.onHostMessage(JSON.stringify({type:"config", idle_seconds:5}));
+    env.tick(screen.timer);
+    assert.equal(screen.active, true);
+    screen.reset();
+    assert.equal(screen.active, false);
+  } finally {
+    delete global.ArgosHost;
+  }
+  const plain = new Screen({url:"", timeoutMs:120, host:null});
+  assert.equal(plain.host, null);
+  env.tick(plain.timer);
+  assert.equal(plain.root.hidden, false);
+});
