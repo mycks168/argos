@@ -426,13 +426,14 @@ def _create_handler(
                     return
                 self._handle_upload()
                 return
-            if path == "/api/terminal/slots/next":
+            if path in {"/api/terminal/slots/next", "/api/terminal/slots/previous"}:
                 if not self._require_token():
                     return
                 if terminal_handler is None:
                     self._send_json({"error": "端末APIは無効です"}, HTTPStatus.SERVICE_UNAVAILABLE)
                     return
-                self._send_json(terminal_handler.next_slot())
+                is_next = path.endswith("/next")
+                self._send_json(terminal_handler.next_slot() if is_next else terminal_handler.previous_slot())
                 return
             if path == "/api/terminal/slots/select":
                 if not self._require_token():

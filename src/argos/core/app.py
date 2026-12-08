@@ -25,6 +25,7 @@ from argos.config import (
     DEFAULT_AGENT_PROGRESS_START_PHRASES,
     DEFAULT_AGENT_PROGRESS_WAIT_PHRASES,
     DEFAULT_WAKEWORD_ALIASES,
+    AgentSlot,
     Settings,
     resolve_agent_slot_model,
 )
@@ -995,19 +996,25 @@ class ArgosApp:
         log.info("エージェントスロット切替: %s", name)
         self._slot_announcer.request(name)
 
-    def _on_previous_slot(self) -> None:
-        """PTT巡回対象のうち前の会話スロットへ切り替える。"""
+    def _previous_cycle_slot(self) -> AgentSlot | None:
+        """PTT巡回対象のうち、現在の前の会話スロットを返す。スロットがなければNone。"""
         candidates = [slot for slot in self._settings.agent_slots if slot.ptt_cycle]
         if not candidates:
             candidates = list(self._settings.agent_slots)
         if not candidates:
-            return
+            return None
         current = (self._agent.current_name, self._agent.current_provider)
         current_index = next(
             (index for index, slot in enumerate(candidates) if (slot.name, slot.provider) == current),
             0,
         )
-        previous = candidates[(current_index - 1) % len(candidates)]
+        return candidates[(current_index - 1) % len(candidates)]
+
+    def _on_previous_slot(self) -> None:
+        """PTT巡回対象のうち前の会話スロットへ切り替える。"""
+        previous = self._previous_cycle_slot()
+        if previous is None:
+            return
         self._slot_announcer.cancel()
         self._audio.cancel()
         name = self._agent.select_slot(previous.name, previous.provider)
@@ -1374,6 +1381,16 @@ class ArgosApp:
         self._complete_terminal_slot_switch()
         log.info("端末操作でエージェントスロット切替: %s", name)
         return self._terminal_list_slots()
+
+    def _terminal_previous_slot(self) -> dict[str, object]:
+        """端末の前スロット操作に対応して、PTT巡回対象のうち前のスロットへ切り替える。
+
+        次スロットと同じく母艦側では読み上げず、切替後の現在スロットを返す。
+        """
+        previous = self._previous_cycle_slot()
+        if previous is None:
+            return self._terminal_list_slots()
+        return self._terminal_select_slot(previous.name, previous.provider)
 
     def _terminal_select_slot(self, name: str, provider: str) -> dict[str, object]:
         """端末操作で指定されたエージェントスロットへ切り替える。"""
@@ -2430,6 +2447,10 @@ class _TerminalGateway:
     def next_slot(self) -> dict[str, object]:
         """次のエージェントスロットへ巡回切替し、切替後の状態を返す。"""
         return self._app._terminal_next_slot()
+
+    def previous_slot(self) -> dict[str, object]:
+        """前のエージェントスロットへ巡回切替し、切替後の状態を返す。"""
+        return self._app._terminal_previous_slot()
 
     def select_slot(self, name: str, provider: str) -> dict[str, object]:
         """指定されたエージェントスロットへ切り替え、切替後の状態を返す。"""
