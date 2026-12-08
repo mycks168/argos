@@ -2,13 +2,14 @@
 """名前で場所を検索し、ARGOSダッシュボードにプロットするスクリプト。"""
 
 import argparse
-import sys
-import json
-import os
 import csv
-import urllib.request
+import json
+import sys
 import urllib.parse
+import urllib.request
 from pathlib import Path
+
+from argos.yaml_config import project_environment
 
 # 同一ディレクトリの send_overlay をインポートするため sys.path を調整
 sys.path.append(str(Path(__file__).parent))
@@ -127,9 +128,9 @@ def main(argv=None):
     # 必要なら現在地を取得
     cur_lat, cur_lng = None, None
     if args.current_location:
-        env_vars = send_overlay.load_env_vars()
-        dashboard_host = os.environ.get("ARGOS_DASHBOARD_HOST") or env_vars.get("ARGOS_DASHBOARD_HOST") or "127.0.0.1"
-        dashboard_port = os.environ.get("ARGOS_DASHBOARD_PORT") or env_vars.get("ARGOS_DASHBOARD_PORT") or "8765"
+        env_vars = project_environment()
+        dashboard_host = env_vars.get("ARGOS_DASHBOARD_HOST") or "127.0.0.1"
+        dashboard_port = env_vars.get("ARGOS_DASHBOARD_PORT") or "8765"
         try:
             cur_lat, cur_lng = send_overlay.fetch_current_location(dashboard_host, dashboard_port)
         except Exception as e:

@@ -5,21 +5,8 @@ import pytest
 from scripts import generate_typhoon_html
 
 
-def test_load_env_vars(tmp_path):
-    env_file = tmp_path / ".env"
-    env_file.write_text(
-        "ARGOS_DASHBOARD_HOST=192.168.1.100\nARGOS_DASHBOARD_PORT=9999\n# comment\nOTHER_VAR=test",
-        encoding="utf-8",
-    )
-    with patch.dict("os.environ", {"ARGOS_ENV_FILE": str(env_file)}):
-        vars_dict = generate_typhoon_html.load_env_vars()
-    assert vars_dict["ARGOS_DASHBOARD_HOST"] == "192.168.1.100"
-    assert vars_dict["ARGOS_DASHBOARD_PORT"] == "9999"
-
-
 def test_get_save_path_uses_env():
-    with patch.dict("os.environ", {"ARGOS_DASHBOARD_STATIC_DIR": "/tmp/argos-static"}):
-        assert generate_typhoon_html.get_save_path({}) == Path("/tmp/argos-static/typhoon_map.html")
+    assert generate_typhoon_html.get_save_path({"ARGOS_DASHBOARD_STATIC_DIR": "/tmp/argos-static"}) == Path("/tmp/argos-static/typhoon_map.html")
 
 
 def test_fetch_latest_typhoon_id_success():
@@ -111,7 +98,7 @@ def test_send_overlay_event():
         assert body["url"] == "/static/typhoon_map.html"
 
 
-@patch("scripts.generate_typhoon_html.load_env_vars", return_value={})
+@patch("scripts.generate_typhoon_html.project_environment", return_value={})
 @patch("scripts.generate_typhoon_html.fetch_latest_typhoon_id", return_value="2608")
 @patch("scripts.generate_typhoon_html.parse_typhoon_points", return_value=[
     {"label": "実況", "lat": 27.58, "lon": 134.08, "is_current": True}
@@ -129,7 +116,7 @@ def test_main_success(mock_send, mock_write, mock_mkdir, mock_parse, mock_fetch_
     assert kwargs["title"] == "台風第8号予測マップ"
 
 
-@patch("scripts.generate_typhoon_html.load_env_vars", return_value={})
+@patch("scripts.generate_typhoon_html.project_environment", return_value={})
 @patch("scripts.generate_typhoon_html.fetch_latest_typhoon_id", return_value="2608")
 @patch("scripts.generate_typhoon_html.parse_typhoon_points", return_value=[])
 def test_main_parse_fail(mock_parse, mock_fetch_id, mock_load_env):
@@ -137,7 +124,7 @@ def test_main_parse_fail(mock_parse, mock_fetch_id, mock_load_env):
     assert ret == 1
 
 
-@patch("scripts.generate_typhoon_html.load_env_vars", return_value={})
+@patch("scripts.generate_typhoon_html.project_environment", return_value={})
 @patch("scripts.generate_typhoon_html.fetch_latest_typhoon_id", return_value="2608")
 @patch("scripts.generate_typhoon_html.parse_typhoon_points", return_value=[
     {"label": "実況", "lat": 27.58, "lon": 134.08, "is_current": True}

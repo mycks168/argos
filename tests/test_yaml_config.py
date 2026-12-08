@@ -1,11 +1,17 @@
 """config.yaml読込と旧.env移行のテスト。"""
 
 import json
+import re
 
 import pytest
 import yaml
 
-from argos.yaml_config import apply_yaml_environment, load_yaml_environment, write_yaml_from_environment
+from argos.yaml_config import (
+    apply_yaml_environment,
+    load_yaml_environment,
+    project_environment,
+    write_yaml_from_environment,
+)
 
 
 def test_input_devices_json_round_trip(tmp_path):
@@ -112,6 +118,34 @@ def test_process_environment_overrides_yaml(monkeypatch, tmp_path):
 
     assert __import__("os").environ["ARGOS_DASHBOARD_PORT"] == "8765"
     assert __import__("os").environ["ARGOS_DASHBOARD_HOST"] == "0.0.0.0"
+
+
+def test_project_environment_layers_non_empty_environment_over_yaml(monkeypatch, tmp_path):
+    """ARGOS のフォルダの設定に、空でない環境変数だけを重ねる。作業フォルダの config.yaml は読まない。"""
+    path = tmp_path / "settings.yaml"
+    path.write_text("dashboard:\n  port: 9999\n  host: 0.0.0.0\n  token: from-yaml\n", encoding="utf-8")
+    (tmp_path / "config.yaml").write_text("dashboard:\n  port: 1\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ARGOS_CONFIG_FILE", str(path))
+    monkeypatch.setenv("ARGOS_DASHBOARD_PORT", "8765")
+    monkeypatch.setenv("ARGOS_DASHBOARD_TOKEN", " ")
+    monkeypatch.delenv("ARGOS_DASHBOARD_HOST", raising=False)
+
+    values = project_environment()
+
+    assert values["ARGOS_DASHBOARD_PORT"] == "8765"
+    assert values["ARGOS_DASHBOARD_HOST"] == "0.0.0.0"
+    assert values["ARGOS_DASHBOARD_TOKEN"] == "from-yaml"
+
+
+def test_project_environment_names_the_broken_file(monkeypatch, tmp_path):
+    """設定ファイルを読めなければ、その場所を含む誤りにする。"""
+    path = tmp_path / "broken.yaml"
+    path.write_text("android: [", encoding="utf-8")
+    monkeypatch.setenv("ARGOS_CONFIG_FILE", str(path))
+
+    with pytest.raises(ValueError, match=re.escape(str(path))):
+        project_environment()
 
 
 def test_env_to_yaml_round_trip(tmp_path):

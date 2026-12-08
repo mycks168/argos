@@ -62,7 +62,7 @@ uv run python ${ARGOS_SKILLS_DIR:-/opt/argos/skills}/dashboard-overlay/scripts/s
 ```
 
 - `--route`: 目的地間（および現在地）の道路沿いのルートを描画する。
-- `--osrm-url`: OSRMサーバーのURL（省略時は環境変数または `.env` の `OSRM_URL` を使用）。
+- `--osrm-url`: OSRMサーバーのURL（省略時は ARGOS の設定の `OSRM_URL` を使用）。
 
 ## 共通ルール
 
@@ -70,7 +70,7 @@ uv run python ${ARGOS_SKILLS_DIR:-/opt/argos/skills}/dashboard-overlay/scripts/s
 - 中央に大きく出す場合は `--target-slot center` を使う。
 - まずpayloadだけ確認したい場合は `--dry-run` を付ける。
 - 右ペインの地図でラベルが邪魔な場合は `--label-mode popup` を使う。タップしたマーカーだけ名前を表示する。
-- ARGOSの接続先とBearer tokenは環境変数または `ARGOS_ENV_FILE`、カレントディレクトリ、スキル親ディレクトリ、または `/opt/argos/.env` の `ARGOS_DASHBOARD_HOST`、`ARGOS_DASHBOARD_PORT`、`ARGOS_DASHBOARD_TOKEN` から読む。
+- ARGOSの接続先とBearer tokenは、ARGOS の設定（`config.yaml` と環境変数）の `ARGOS_DASHBOARD_HOST`、`ARGOS_DASHBOARD_PORT`、`ARGOS_DASHBOARD_TOKEN` から読む。作業フォルダによらない。
 - ユーザーが「表示して」「出して」など地図やダッシュボードへの表示を求めた場合は、いちいち方針確認をせずに、即座に送信（表示）する。
 
 ## Markdownを表示

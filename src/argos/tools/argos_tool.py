@@ -18,7 +18,7 @@ import os
 import sys
 
 from argos.router.registry import ToolError, ToolRegistry
-from argos.yaml_config import apply_yaml_environment, project_config_path
+from argos.yaml_config import project_environment
 
 
 def _describe(registry: ToolRegistry) -> str:
@@ -48,11 +48,10 @@ def main(argv: list[str] | None = None) -> int:
     run_parser.add_argument("--args", default="{}", help="引数のJSON（例: '{\"level\": 14}'）")
     run_parser.add_argument("--undo", action="store_true", help="元に戻すコマンドを実行する")
     options = parser.parse_args(argv)
-    config_path = project_config_path()
     try:
-        apply_yaml_environment(config_path, set(os.environ))
+        os.environ.update(project_environment())
     except ValueError as exc:
-        print(json.dumps({"ok": False, "error": f"{config_path}: {exc}"}, ensure_ascii=False))
+        print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
         return 2
     registry = ToolRegistry()
 

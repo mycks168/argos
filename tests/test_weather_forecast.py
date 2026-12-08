@@ -9,14 +9,14 @@ import pytest
 
 
 @pytest.fixture
-def weather(monkeypatch):
-    """スキルのスクリプトを読み、外部への表示を止める。"""
+def weather(monkeypatch, tmp_path):
+    """スキルのスクリプトを読み、外部への表示を止める。手元の config.yaml は読ませない。"""
     path = Path(__file__).resolve().parents[1] / "skills/dashboard-overlay/scripts/show_weather_forecast.py"
     spec = importlib.util.spec_from_file_location("weather_forecast_test", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     monkeypatch.setenv("ARGOS_DASHBOARD_TOKEN", "test")
-    monkeypatch.setattr(module.send_overlay, "load_env_vars", lambda: {"ARGOS_DASHBOARD_TOKEN": "test"})
+    monkeypatch.setenv("ARGOS_CONFIG_FILE", str(tmp_path / "missing.yaml"))
     monkeypatch.setattr(module.send_overlay, "fetch_current_location", lambda *args: (35, 137))
     return module
 
@@ -86,7 +86,6 @@ def test_main(weather, forecast, monkeypatch, capsys):
     assert weather.main(["--query", "名古屋市", "--period", "tomorrow", "--dry-run"]) == 0
     assert len(sent) == 1 and "名古屋市" in capsys.readouterr().out
     monkeypatch.delenv("ARGOS_DASHBOARD_TOKEN", raising=False)
-    monkeypatch.setattr(weather.send_overlay, "load_env_vars", lambda: {})
     assert weather.main([]) == 1
 
 

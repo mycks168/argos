@@ -3,10 +3,11 @@
 
 import argparse
 import json
-import os
-import urllib.request
 import urllib.parse
+import urllib.request
 from pathlib import Path
+
+from argos.yaml_config import project_environment
 
 MAP_PRESETS = {
     "tsuruoka-roadstations": {
@@ -27,46 +28,6 @@ MAP_PRESETS = {
         ],
     },
 }
-
-
-def find_env_file():
-    """実行環境に合わせてARGOSの.envファイルを探す。"""
-    explicit_path = os.environ.get("ARGOS_ENV_FILE")
-    candidates = []
-    if explicit_path:
-        candidates.append(Path(explicit_path).expanduser())
-    candidates.append(Path.cwd() / ".env")
-    candidates.extend(parent / ".env" for parent in Path(__file__).resolve().parents)
-    candidates.append(Path("/opt/argos/.env"))
-
-    seen = set()
-    for candidate in candidates:
-        resolved = candidate.resolve(strict=False)
-        if resolved in seen:
-            continue
-        seen.add(resolved)
-        if candidate.is_file():
-            return candidate
-    return None
-
-
-def load_env_vars():
-    """ARGOSの.envファイルから設定値をロードする。"""
-    env_path = find_env_file()
-    env_vars = {}
-    if env_path:
-        try:
-            with open(env_path, "r", encoding="utf-8") as f:
-                for line in f:
-                    line = line.strip()
-                    if not line or line.startswith("#"):
-                        continue
-                    if "=" in line:
-                        key, val = line.split("=", 1)
-                        env_vars[key.strip()] = val.strip()
-        except Exception:
-            pass
-    return env_vars
 
 
 def fetch_current_location(dashboard_host, dashboard_port):
@@ -247,22 +208,22 @@ def main(argv=None):
     parser.set_defaults(follow_current=True)
     parser.add_argument("-p", "--point", action="append", help="複数目的地リスト（書式: lat,lng,title,color。colorは任意）。複数指定可能。")
     parser.add_argument("--route", action="store_true", help="目的地間（および現在地）の道路沿いのルートを描画する")
-    parser.add_argument("--osrm-url", help="OSRMサーバーのURL（デフォルトは.envのOSRM_URL）")
+    parser.add_argument("--osrm-url", help="OSRMサーバーのURL（デフォルトは設定の OSRM_URL）")
     parser.add_argument("--dry-run", action="store_true", help="HTTP送信せずpayload JSONだけ表示する")
     
     args = parser.parse_args(argv)
     
     # 環境変数の読み込み
-    env_vars = load_env_vars()
-    dashboard_token = os.environ.get("ARGOS_DASHBOARD_TOKEN") or env_vars.get("ARGOS_DASHBOARD_TOKEN")
+    env_vars = project_environment()
+    dashboard_token = env_vars.get("ARGOS_DASHBOARD_TOKEN")
     
     # OSRM_URLのデフォルト設定
     if not args.osrm_url:
-        args.osrm_url = os.environ.get("OSRM_URL") or env_vars.get("OSRM_URL")
+        args.osrm_url = env_vars.get("OSRM_URL")
     
     # デフォルトのURL設定
-    dashboard_host = os.environ.get("ARGOS_DASHBOARD_HOST") or env_vars.get("ARGOS_DASHBOARD_HOST") or "127.0.0.1"
-    dashboard_port = os.environ.get("ARGOS_DASHBOARD_PORT") or env_vars.get("ARGOS_DASHBOARD_PORT") or "8765"
+    dashboard_host = env_vars.get("ARGOS_DASHBOARD_HOST") or "127.0.0.1"
+    dashboard_port = env_vars.get("ARGOS_DASHBOARD_PORT") or "8765"
     dashboard_url = f"http://{dashboard_host}:{dashboard_port}/api/events"
     
     try:
