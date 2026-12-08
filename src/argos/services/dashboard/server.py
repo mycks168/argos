@@ -11,7 +11,7 @@ import ssl
 import subprocess
 import threading
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, dataclass
 from http import HTTPStatus
 from http.cookies import SimpleCookie
@@ -433,6 +433,9 @@ def _create_handler(
                     self._send_json({"error": "端末APIは無効です"}, HTTPStatus.SERVICE_UNAVAILABLE)
                     return
                 is_next = path.endswith("/next")
+                if _accepts_event_stream(self.headers.get("Accept", "")) and callable(getattr(terminal_handler, "switch_slot_events", None)):
+                    self._send_terminal_slot_switch(terminal_handler, is_next)
+                    return
                 self._send_json(terminal_handler.next_slot() if is_next else terminal_handler.previous_slot())
                 return
             if path == "/api/terminal/slots/select":
@@ -920,13 +923,30 @@ def _create_handler(
                 return
             if not self._claims_new_turn(handler):
                 return
-            # X-Argos-Audio: opus のとき、応答音声チャンクをOpusへ変換して返す。
-            wants_opus = want_audio and self.headers.get("X-Argos-Audio", "").strip().lower() == "opus"
             # 1ターン分の有限ストリームなので、返し終えたら接続を閉じてEOFを通知する。
             self._start_terminal_response()
+            self._write_terminal_events(
+                lambda: self._terminal_events(handler, (wav_bytes, text_input), want_audio, (slot_name, slot_provider)),
+                want_audio,
+                "端末ターン処理",
+            )
+
+        def _send_terminal_slot_switch(self, handler: Any, is_next: bool) -> None:
+            """端末からのスロット切替を行い、切替の案内と未読応答をSSEで返す。"""
+            want_audio = not _accepts_text_only(self.headers.get("Accept", ""))
+            self._start_terminal_response()
+            self._write_terminal_events(lambda: handler.switch_slot_events(is_next, want_audio), want_audio, "端末のスロット切替")
+
+        def _write_terminal_events(self, events: Callable[[], Iterable[dict[str, Any]]], want_audio: bool, purpose: str) -> None:
+            """端末向けのイベントを順にSSEで書き出す。途中の失敗はerrorイベントで知らせる。
+
+            イベントを作る処理（エージェント呼び出し・音声合成）も、応答ヘッダを送った後に動くため、
+            その失敗もここで受けてerrorイベントにする。
+            """
+            # X-Argos-Audio: opus のとき、応答音声チャンクをOpusへ変換して返す。
+            wants_opus = want_audio and self.headers.get("X-Argos-Audio", "").strip().lower() == "opus"
             try:
-                turn_events = self._terminal_events(handler, (wav_bytes, text_input), want_audio, (slot_name, slot_provider))
-                for event in turn_events:
+                for event in events():
                     if wants_opus:
                         event = _encode_audio_event_to_opus(event)
                     name = str(event.get("event", "message"))
@@ -936,7 +956,7 @@ def _create_handler(
             except (BrokenPipeError, ConnectionResetError):
                 return
             except Exception:
-                log.exception("端末ターン処理でエラーが発生しました")
+                log.exception("%sでエラーが発生しました", purpose)
                 try:
                     body = json.dumps({"event": "error", "message": "内部エラー"}, ensure_ascii=False).encode("utf-8")
                     self.wfile.write(b"event: error\ndata: " + body + b"\n\n")
@@ -945,6 +965,11 @@ def _create_handler(
                     return
 
     return DashboardHandler
+
+
+def _accepts_event_stream(accept: str) -> bool:
+    """AcceptヘッダがSSE（``text/event-stream``）を求めているか判定する。"""
+    return any(part.split(";")[0].strip().lower() == "text/event-stream" for part in accept.split(","))
 
 
 def _accepts_text_only(accept: str) -> bool:
