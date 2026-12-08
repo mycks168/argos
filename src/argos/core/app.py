@@ -1508,15 +1508,19 @@ class ArgosApp:
         self,
         stream_state: TerminalAgentStreamState,
         slot_key: str,
+        has_left_slot: Callable[[], bool],
     ) -> Generator[dict[str, object], None, str | None]:
-        """最初の応答差分まで待ち、長引く間はキャッシュ可能な進捗音声を返す。"""
+        """最初の応答差分まで待ち、長引く間はキャッシュ可能な進捗音声を返す。
+
+        端末が別のスロットへ切り替えた後は、元のスロットの進捗音声を端末で鳴らさない。
+        """
         timeout_seconds = max(0.0, self._settings.agent_progress_first_delay_seconds)
         while True:
             try:
                 item = stream_state.events.get(timeout=timeout_seconds)
             except queue.Empty:
                 phrase = _select_progress_wait_phrase(self._settings.agent_progress_wait_phrases)
-                progress_event = self._terminal_progress_event(phrase, slot_key)
+                progress_event = None if has_left_slot() else self._terminal_progress_event(phrase, slot_key)
                 if progress_event is not None:
                     yield progress_event
                 timeout_seconds = max(0.1, self._settings.agent_progress_interval_seconds)
@@ -1566,8 +1570,18 @@ class ArgosApp:
         if progress_event is not None:
             yield progress_event
         stream_state = self._start_terminal_agent_stream(prompt, target_name, target_provider)
-        first_delta = yield from self._wait_for_terminal_first_delta(stream_state, slot_key)
+        has_left_slot = self._terminal_slot_left_check(slot_key, bool(target_name))
+        first_delta = yield from self._wait_for_terminal_first_delta(stream_state, slot_key, has_left_slot)
         return self._terminal_queued_deltas(stream_state, first_delta), stream_state
+
+    def _terminal_slot_left_check(self, slot_key: str, is_explicit_slot: bool) -> Callable[[], bool]:
+        """端末の会話の途中で、利用者が別のスロットへ切り替えたかを判定する関数を返す。
+
+        スロットを指定した会話（グリッドの画面など）は、選択中のスロットと関係なく続けるため対象外にする。
+        """
+        if is_explicit_slot:
+            return lambda: False
+        return lambda: not self._is_current_slot_key(slot_key)
 
     def _terminal_process_turn(
         self,
@@ -1674,9 +1688,14 @@ class ArgosApp:
                     )
                 else:
                     deltas, stream_state = iter(agent_stream), None
+                deltas = iter(deltas)
+                has_left_slot = self._terminal_slot_left_check(slot_key, has_explicit_slot)
+                # 端末で鳴らせなかった部分があるか。あれば、返事を未読応答に回す。
+                is_cut = False
                 if want_audio:
                     # 応答テキストの差分と、文単位で合成したWAVを交互に返す。
-                    for kind, payload in self._speech.synthesize_response_stream(deltas, slot_key):
+                    # 利用者が別のスロットへ切り替えたら、合成をやめ、残りは下で文だけ受け取る。
+                    for kind, payload in self._speech.synthesize_response_stream(_until(deltas, has_left_slot), slot_key):
                         if kind == "text":
                             chunk = str(payload)
                             if not full_response:
@@ -1684,19 +1703,25 @@ class ArgosApp:
                             full_response += chunk
                             self._dashboard_state.append_message(dashboard_message_id, chunk)
                             yield {"event": "text", "delta": chunk}
+                        elif has_left_slot():
+                            is_cut = True
                         else:
                             encoded = base64.b64encode(payload).decode("ascii") if isinstance(payload, (bytes, bytearray)) else ""
                             yield {"event": "audio", "seq": seq, "format": "wav", "data": encoded}
                             seq += 1
-                else:
-                    # テキスト出力のみ。TTS合成を通さず応答差分だけを返す。
-                    for delta in deltas:
-                        if not delta:
-                            continue
-                        full_response += delta
-                        self._dashboard_state.append_message(dashboard_message_id, delta)
-                        yield {"event": "text", "delta": delta}
+                # テキスト出力のみの会話と、スロットを切り替えた後の残りは、TTS合成を通さず応答差分だけを返す。
+                for delta in deltas:
+                    if not delta:
+                        continue
+                    is_cut = is_cut or want_audio
+                    full_response += delta
+                    self._dashboard_state.append_message(dashboard_message_id, delta)
+                    yield {"event": "text", "delta": delta}
                 log.info("端末エージェント応答: %s", full_response[:300])
+                is_deferred = bool(full_response) and is_cut
+                if is_deferred:
+                    # 切り替えた先から戻ったときに、ARGOS 本体と同じく、未読応答として読み上げる。
+                    self._pending_slot_speech[slot_key] = full_response
                 if full_response and not self._is_current_slot_key(slot_key):
                     self._dashboard_state.set_slot_unread(slot_name, slot_provider, True)
                     self._dashboard_state.add_notification(
@@ -1704,7 +1729,11 @@ class ArgosApp:
                         "スロットを切り替えると回答を確認できます。",
                         source="ARGOS",
                     )
-                yield {"event": "done", "text": full_response}
+                done: dict[str, object] = {"event": "done", "text": full_response}
+                if is_deferred:
+                    # 端末は、鳴らさなかった返事の文を「ARGOS: …」として出さない。
+                    done["deferred"] = True
+                yield done
                 self._acknowledge_terminal_stream(stream_state)
             except RunnerSlotBusyError as exc:
                 log.info("端末ターンでエージェントスロットが処理中です: %s", exc)
@@ -2454,6 +2483,15 @@ class ArgosApp:
         self._auth_coord.stop_warning()
         if self._dashboard_server is not None:
             self._dashboard_server.stop()
+
+
+def _until(items: Iterator[str], should_stop: Callable[[], bool]) -> Iterator[str]:
+    """should_stop が真になるまで items を渡す。止めた後の残りは items から続けて取り出せる。"""
+    while not should_stop():
+        try:
+            yield next(items)
+        except StopIteration:
+            return
 
 
 class _TerminalGateway:
