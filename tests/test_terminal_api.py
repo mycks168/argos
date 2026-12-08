@@ -15,7 +15,7 @@ from urllib.request import Request, urlopen
 import pytest
 from test_app import _patch_app, _settings
 
-from argos.config import Settings
+from argos.config import AgentSlot, Settings
 from argos.core.app import ArgosApp, _TerminalGateway
 from argos.services.dashboard.server import DashboardServer
 from argos.services.dashboard.state import DashboardState
@@ -53,6 +53,9 @@ class FakeTerminalHandler:
 
     def next_slot(self):
         return {"slots": [{"name": "次", "provider": "antigravity", "active": True}], "current": {"name": "次", "provider": "antigravity"}}
+
+    def previous_slot(self):
+        return {"slots": [{"name": "前", "provider": "claude", "active": True}], "current": {"name": "前", "provider": "claude"}}
 
     def select_slot(self, name, provider):
         if name == "なし":
@@ -232,6 +235,18 @@ def test_terminal_next_slot_cycles():
         with _request(base_url + "/api/terminal/slots/next", method="POST", body=b"") as response:
             payload = json.loads(response.read())
         assert payload["current"]["name"] == "次"
+    finally:
+        server.stop()
+
+
+def test_terminal_previous_slot_cycles_backward():
+    """前スロットAPIは切替後のスロットを返す。"""
+    handler = FakeTerminalHandler([])
+    server, base_url = _start_server(handler)
+    try:
+        with _request(base_url + "/api/terminal/slots/previous", method="POST", body=b"") as response:
+            payload = json.loads(response.read())
+        assert payload["current"]["name"] == "前"
     finally:
         server.stop()
 
@@ -651,6 +666,38 @@ def test_app_terminal_list_and_next_slots(monkeypatch):
     assert switched["current"]["name"] == "次"
     selected = app._terminal_select_slot("作業", "codex")
     assert selected["current"]["name"] == "作業"
+
+
+def test_app_terminal_previous_slot_uses_ptt_cycle_order_without_announcing(monkeypatch):
+    """端末の前スロット操作は巡回対象の前を選び、母艦では読み上げない。"""
+    _patch_app(monkeypatch)
+    settings = Settings(
+        **{
+            **_settings().__dict__,
+            "agent_slots": (
+                AgentSlot("作業", "codex", "/tmp"),
+                AgentSlot("除外", "claude", "/tmp", ptt_cycle=False),
+                AgentSlot("前", "antigravity", "/tmp"),
+            ),
+        }
+    )
+    app = ArgosApp(settings)
+    announced = []
+    monkeypatch.setattr(app._slot_announcer, "request", announced.append)
+
+    switched = _TerminalGateway(app).previous_slot()
+
+    assert switched["current"]["name"] == "前"
+    assert announced == []
+
+
+def test_app_terminal_previous_slot_without_slots_returns_listing(monkeypatch):
+    """スロットがなければ切り替えずに一覧を返す。"""
+    _patch_app(monkeypatch)
+    app = ArgosApp(Settings(**{**_settings().__dict__, "agent_slots": ()}))
+    monkeypatch.setattr(app, "_terminal_list_slots", lambda: {"slots": []})
+
+    assert app._terminal_previous_slot() == {"slots": []}
 
 
 def test_terminal_slot_switch_resets_old_slot_status(monkeypatch):

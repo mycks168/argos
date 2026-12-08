@@ -584,6 +584,18 @@ def test_bluetooth_previous_slot_uses_ptt_cycle_order(monkeypatch):
     assert app._agent.current_provider == "antigravity"
 
 
+def test_previous_slot_without_slots_does_nothing(monkeypatch):
+    """スロットが1つもなければ、巻き戻しキーでは何もしない。"""
+    _patch_app(monkeypatch)
+    app = ArgosApp(Settings(**{**_settings().__dict__, "agent_slots": ()}))
+    announced = []
+    monkeypatch.setattr(app._slot_announcer, "request", announced.append)
+
+    app._on_previous_slot()
+
+    assert announced == []
+
+
 def test_bluetooth_short_press_uses_gpio_ptt_cancel_behavior(monkeypatch):
     """Bluetooth再生キーの短押しは送信せず録音を破棄する。"""
     _patch_app(monkeypatch)
