@@ -57,6 +57,13 @@ class FakeTerminalHandler:
     def previous_slot(self):
         return {"slots": [{"name": "前", "provider": "claude", "active": True}], "current": {"name": "前", "provider": "claude"}}
 
+    def switch_slot_events(self, is_next, want_audio):
+        """切替の案内をイベントで返し、受け取った引数を残す。"""
+        self.switch_request = (is_next, want_audio)
+        name = "次" if is_next else "前"
+        yield {"event": "slot", "text": f"{name}に切り替えました", "current": {"name": name}}
+        yield {"event": "done", "text": ""}
+
     def select_slot(self, name, provider):
         if name == "なし":
             raise ValueError("エージェントスロットが見つかりません")
@@ -247,6 +254,53 @@ def test_terminal_previous_slot_cycles_backward():
         with _request(base_url + "/api/terminal/slots/previous", method="POST", body=b"") as response:
             payload = json.loads(response.read())
         assert payload["current"]["name"] == "前"
+    finally:
+        server.stop()
+
+
+def test_terminal_slot_switch_streams_announcement_when_sse_is_accepted():
+    """SSEを求めた切替は、案内のイベントを返す。音声の要否はAcceptで決める。"""
+    handler = FakeTerminalHandler([])
+    server, base_url = _start_server(handler)
+    try:
+        with _request(base_url + "/api/terminal/slots/previous", method="POST", body=b"", accept="text/event-stream, audio/*") as response:
+            assert response.headers["Content-Type"].startswith("text/event-stream")
+            events = _read_sse_events(response)
+        assert [name for name, _ in events] == ["slot", "done"]
+        assert events[0][1]["text"] == "前に切り替えました"
+        assert handler.switch_request == (False, True)
+        with _request(base_url + "/api/terminal/slots/next", method="POST", body=b"", accept="text/event-stream") as response:
+            _read_sse_events(response)
+        assert handler.switch_request == (True, False)
+    finally:
+        server.stop()
+
+
+def test_terminal_slot_switch_returns_json_when_handler_cannot_stream():
+    """案内を返せない端末ハンドラでは、SSEを求められても従来のJSONを返す。"""
+    handler = FakeTerminalHandler([])
+    handler.switch_slot_events = None
+    server, base_url = _start_server(handler)
+    try:
+        with _request(base_url + "/api/terminal/slots/next", method="POST", body=b"", accept="text/event-stream") as response:
+            assert json.loads(response.read())["current"]["name"] == "次"
+    finally:
+        server.stop()
+
+
+def test_terminal_slot_switch_reports_failure_as_error_event():
+    """切替の途中で失敗したら、errorイベントで知らせる。"""
+    handler = FakeTerminalHandler([])
+
+    def failing(is_next, want_audio):
+        raise RuntimeError("合成できない")
+
+    handler.switch_slot_events = failing
+    server, base_url = _start_server(handler)
+    try:
+        with _request(base_url + "/api/terminal/slots/next", method="POST", body=b"", accept="text/event-stream") as response:
+            events = _read_sse_events(response)
+        assert events == [("error", {"event": "error", "message": "内部エラー"})]
     finally:
         server.stop()
 
@@ -689,6 +743,44 @@ def test_app_terminal_previous_slot_uses_ptt_cycle_order_without_announcing(monk
 
     assert switched["current"]["name"] == "前"
     assert announced == []
+
+
+def test_app_terminal_slot_switch_speaks_unread_response_on_terminal(monkeypatch):
+    """端末の切替は、案内と未読応答を端末向けの音声で返し、母艦では読まない。"""
+    _patch_app(monkeypatch)
+    app = ArgosApp(Settings(**{**_settings().__dict__, "dry_run": False}))
+    app._pending_slot_speech["antigravity\0次"] = "一文目。二文目です。"
+    app._dashboard_state.set_slot_unread("次", "antigravity", True)
+    started = []
+    monkeypatch.setattr(app, "_start_pending_slot_response", lambda: started.append(True))
+
+    events = list(_TerminalGateway(app).switch_slot_events(True, True))
+
+    assert [event["event"] for event in events] == ["slot", "audio", "text", "audio", "audio", "done"]
+    assert events[0]["text"] == "次に切り替えました"
+    assert events[0]["current"]["name"] == "次"
+    assert base64.b64decode(str(events[1]["data"])) == "正規化:次に切り替えました".encode()
+    assert base64.b64decode(str(events[3]["data"])) == "正規化:一文目。".encode()
+    assert events[-1] == {"event": "done", "text": "一文目。二文目です。"}
+    assert started == []
+    assert app._pending_slot_speech == {}
+    assert app._audio.played == []
+    assert not app._dashboard_state.has_unread_slot("次")
+
+
+def test_app_terminal_slot_switch_without_audio_returns_text_only(monkeypatch):
+    """音声を求めない切替は、案内と未読応答の文だけを返す。未読がなければ本文は空。"""
+    _patch_app(monkeypatch)
+    app = ArgosApp(Settings(**{**_settings().__dict__, "dry_run": False}))
+    app._pending_slot_speech["antigravity\0次"] = "未読です。"
+
+    events = list(app._terminal_switch_slot_events(True, False))
+
+    assert [event["event"] for event in events] == ["slot", "text", "done"]
+    assert events[1] == {"event": "text", "delta": "未読です。"}
+    previous = list(app._terminal_switch_slot_events(False, True))
+    assert [event["event"] for event in previous] == ["slot", "audio", "done"]
+    assert previous[-1] == {"event": "done", "text": ""}
 
 
 def test_app_terminal_previous_slot_without_slots_returns_listing(monkeypatch):

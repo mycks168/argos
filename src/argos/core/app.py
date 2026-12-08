@@ -1370,33 +1370,34 @@ class ArgosApp:
             "current": {"name": current_name, "provider": current_provider, "model": current_model},
         }
 
-    def _terminal_next_slot(self) -> dict[str, object]:
+    def _terminal_next_slot(self, *, speaks_on_terminal: bool = False) -> dict[str, object]:
         """PiZero端末のダブルクリックに対応して次のスロットへ巡回切替する。
 
         スロットは母艦・ダッシュボード・端末で共有するため、切替は目の前の端末にも
-        反映する。母艦側では読み上げず、表示だけ更新して切替後の現在スロットを返す。
+        反映する。母艦側では切替を案内せず、表示だけ更新して切替後の現在スロットを返す。
+        ``speaks_on_terminal`` が真なら、未読応答を母艦で読まずに残す（端末へ返すため）。
         """
         self._status.invalidate()
         name = self._agent.next_slot()
-        self._complete_terminal_slot_switch()
+        self._complete_terminal_slot_switch(speaks_on_terminal=speaks_on_terminal)
         log.info("端末操作でエージェントスロット切替: %s", name)
         return self._terminal_list_slots()
 
-    def _terminal_previous_slot(self) -> dict[str, object]:
+    def _terminal_previous_slot(self, *, speaks_on_terminal: bool = False) -> dict[str, object]:
         """端末の前スロット操作に対応して、PTT巡回対象のうち前のスロットへ切り替える。
 
-        次スロットと同じく母艦側では読み上げず、切替後の現在スロットを返す。
+        次スロットと同じく母艦側では切替を案内せず、切替後の現在スロットを返す。
         """
         previous = self._previous_cycle_slot()
         if previous is None:
             return self._terminal_list_slots()
-        return self._terminal_select_slot(previous.name, previous.provider)
+        return self._terminal_select_slot(previous.name, previous.provider, speaks_on_terminal=speaks_on_terminal)
 
-    def _terminal_select_slot(self, name: str, provider: str) -> dict[str, object]:
+    def _terminal_select_slot(self, name: str, provider: str, *, speaks_on_terminal: bool = False) -> dict[str, object]:
         """端末操作で指定されたエージェントスロットへ切り替える。"""
         selected = self._agent.select_slot(name.strip(), provider.strip())
         self._status.invalidate()
-        self._complete_terminal_slot_switch()
+        self._complete_terminal_slot_switch(speaks_on_terminal=speaks_on_terminal)
         log.info("端末操作でエージェントスロット選択: %s (%s)", selected, provider)
         return self._terminal_list_slots()
 
@@ -1407,13 +1408,48 @@ class ArgosApp:
             raise ValueError(f"エージェントスロットが見つかりません: {name} ({provider})")
         return {"messages": self._dashboard_state.slot_messages(name, provider)}
 
-    def _complete_terminal_slot_switch(self) -> None:
-        """端末からの切替後に表示状態と未読応答を現在スロットへ同期する。"""
+    def _complete_terminal_slot_switch(self, *, speaks_on_terminal: bool) -> None:
+        """端末からの切替後に表示状態と未読応答を現在スロットへ同期する。
+
+        端末が案内を受け取るときは、未読応答を母艦で読まずに残し、端末へ返す側に任せる。
+        """
         self._slot_announcer.cancel()
         self._audio.cancel()
         self._sync_agent_display()
         self._set_ready_or_locked()
-        self._start_pending_slot_response()
+        if not speaks_on_terminal:
+            self._start_pending_slot_response()
+
+    def _terminal_switch_slot_events(self, is_next: bool, want_audio: bool) -> Iterator[dict[str, object]]:
+        """端末からスロットを切り替え、切替の案内と未読応答を端末で鳴らすイベントとして返す。
+
+        ボタンを押した端末の利用者に聞かせるため、母艦のスピーカーでは鳴らさない。
+        """
+        switch = self._terminal_next_slot if is_next else self._terminal_previous_slot
+        listing = switch(speaks_on_terminal=True)
+        name = self._agent.current_name
+        slot_key = _app_slot_key(name, self._agent.current_provider)
+        announcement = f"{name}に切り替えました"
+        yield {"event": "slot", "text": announcement, **listing}
+        response = self._take_pending_slot_response()
+        if want_audio:
+            yield from self._terminal_slot_audio_events(announcement, response, slot_key)
+        elif response:
+            yield {"event": "text", "delta": response}
+        yield {"event": "done", "text": response}
+
+    def _terminal_slot_audio_events(self, announcement: str, response: str, slot_key: str) -> Iterator[dict[str, object]]:
+        """案内の音声に続けて、未読応答の本文と文ごとの音声を返す。"""
+        wav_data = self._speech.synthesize_status_audio(announcement, slot_key)
+        if wav_data is not None:
+            yield {"event": "audio", "format": "wav", "data": base64.b64encode(wav_data).decode("ascii")}
+        if not response:
+            return
+        for kind, payload in self._speech.synthesize_response_stream([response], slot_key):
+            if kind == "text":
+                yield {"event": "text", "delta": str(payload)}
+            elif isinstance(payload, (bytes, bytearray)):
+                yield {"event": "audio", "format": "wav", "data": base64.b64encode(payload).decode("ascii")}
 
     def _terminal_progress_event(self, text: str, slot_key: str) -> dict[str, object] | None:
         """短い進捗音声を内容ハッシュURLで参照できるSSEイベントにする。"""
@@ -2310,12 +2346,19 @@ class ArgosApp:
         """指定スロットが現在表示中ならTrueを返す。"""
         return slot_key == _app_slot_key(self._agent.current_name, self._agent.current_provider)
 
-    def _start_pending_slot_response(self) -> None:
-        """現在スロットの未読応答を、PTT処理を塞がないよう別スレッドで読み上げる。"""
+    def _take_pending_slot_response(self) -> str:
+        """現在スロットの未読応答を取り出し、未読表示を解除する。なければ空文字を返す。"""
         slot_key = _app_slot_key(self._agent.current_name, self._agent.current_provider)
         response = self._pending_slot_speech.pop(slot_key, "")
         if response:
             self._dashboard_state.set_slot_unread(self._agent.current_name, self._agent.current_provider, False)
+        return response
+
+    def _start_pending_slot_response(self) -> None:
+        """現在スロットの未読応答を、PTT処理を塞がないよう別スレッドで読み上げる。"""
+        slot_key = _app_slot_key(self._agent.current_name, self._agent.current_provider)
+        response = self._take_pending_slot_response()
+        if response:
             self._pending_speech_thread = threading.Thread(
                 target=self._speak_pending_slot_response,
                 args=(response, slot_key),
@@ -2451,6 +2494,10 @@ class _TerminalGateway:
     def previous_slot(self) -> dict[str, object]:
         """前のエージェントスロットへ巡回切替し、切替後の状態を返す。"""
         return self._app._terminal_previous_slot()
+
+    def switch_slot_events(self, is_next: bool, want_audio: bool) -> Iterator[dict[str, object]]:
+        """次か前のスロットへ切り替え、案内と未読応答を端末向けのイベントで返す。"""
+        return self._app._terminal_switch_slot_events(is_next, want_audio)
 
     def select_slot(self, name: str, provider: str) -> dict[str, object]:
         """指定されたエージェントスロットへ切り替え、切替後の状態を返す。"""
