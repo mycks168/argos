@@ -490,6 +490,73 @@ def test_app_terminal_process_turn_streams_wait_progress(monkeypatch):
     assert events[-1] == {"event": "done", "text": "応答"}
 
 
+def test_app_terminal_turn_defers_reply_when_slot_is_switched(monkeypatch):
+    """返事の途中で別のスロットへ切り替えたら、残りを端末で鳴らさず未読応答に回す。"""
+    _patch_app(monkeypatch)
+    # 進捗音声を止め、返事の差分を同じスレッドで受け取って、切り替えの時機を決める。
+    app = ArgosApp(Settings(**{**_settings().__dict__, "dry_run": False, "agent_progress_voice": False}))
+
+    def switching_response(_prompt):
+        """1文目を返した後、利用者がスロットを切り替える。"""
+        yield "一文目。"
+        app._agent.next_slot()
+        yield "二文目。"
+        yield "三文目。"
+
+    monkeypatch.setattr(app._agent, "ask_stream", switching_response)
+
+    events = list(app._terminal_process_turn(b"RIFFDATA"))
+
+    audio = [base64.b64decode(str(event["data"])) for event in events if event["event"] == "audio"]
+    assert audio == ["正規化:一文目。".encode()]
+    assert "".join(str(event["delta"]) for event in events if event["event"] == "text") == "一文目。二文目。三文目。"
+    assert events[-1] == {"event": "done", "text": "一文目。二文目。三文目。", "deferred": True}
+    assert app._pending_slot_speech["codex\0作業"] == "一文目。二文目。三文目。"
+    assert app._dashboard_state.has_unread_slot("作業")
+    assert app._audio.played == []
+
+
+def test_app_terminal_turn_skips_wait_progress_after_slot_switch(monkeypatch):
+    """考えている間に別のスロットへ切り替えたら、元のスロットの待機案内を鳴らさない。"""
+    _patch_app(monkeypatch)
+    settings = Settings(
+        **{
+            **_settings().__dict__,
+            "agent_progress_first_delay_seconds": 0.01,
+            "agent_progress_interval_seconds": 10.0,
+        }
+    )
+    app = ArgosApp(settings)
+    monkeypatch.setattr(app._acknowledgement, "select_phrase", lambda *_args: "開始案内")
+    monkeypatch.setattr(app._speech, "synthesize_status_audio", lambda text, _slot_key: text.encode())
+
+    def switched_while_thinking(_prompt):
+        """最初の待機案内の前に切り替えられ、返事は後から届く。"""
+        app._agent.next_slot()
+        time.sleep(0.03)
+        yield "応答"
+
+    monkeypatch.setattr(app._agent, "ask_stream", switched_while_thinking)
+
+    events = list(app._terminal_process_turn(b"RIFFDATA"))
+
+    assert [event["text"] for event in events if event["event"] == "progress"] == ["開始案内"]
+    assert not [event for event in events if event["event"] == "audio"]
+    assert events[-1] == {"event": "done", "text": "応答", "deferred": True}
+
+
+def test_app_terminal_turn_for_explicit_slot_ignores_slot_switch(monkeypatch):
+    """スロットを指定した会話は、選択中のスロットが変わっても最後まで鳴らす。"""
+    _patch_app(monkeypatch)
+    app = ArgosApp(_settings())
+
+    assert app._terminal_slot_left_check("codex\0作業", True)() is False
+    left = app._terminal_slot_left_check("codex\0作業", False)
+    assert left() is False
+    app._agent.next_slot()
+    assert left() is True
+
+
 def test_app_terminal_process_turn_acknowledges_runner_after_done(monkeypatch: pytest.MonkeyPatch) -> None:
     """別スレッドのRunnerジョブはdone送信後にだけ配信済みにする。"""
     _patch_app(monkeypatch)
