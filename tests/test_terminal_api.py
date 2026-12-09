@@ -2,6 +2,7 @@
 
 import base64
 import json
+import queue
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -63,6 +64,20 @@ class FakeTerminalHandler:
         name = "次" if is_next else "前"
         yield {"event": "slot", "text": f"{name}に切り替えました", "current": {"name": name}}
         yield {"event": "done", "text": ""}
+
+    def use_terminal_speech(self):
+        """通知を受け取れる端末からの操作を数える。"""
+        self.terminal_speech_uses = getattr(self, "terminal_speech_uses", 0) + 1
+
+    def subscribe_notices(self):
+        """用意した知らせを1件入れた受け口を返す。"""
+        self.notices = queue.Queue()
+        self.notices.put({"event": "notice", "text": "作業の応答が終わったよ。", "format": "wav", "data": "UklGRg=="})
+        return self.notices
+
+    def unsubscribe_notices(self, listener):
+        """外された受け口を残す。"""
+        self.unsubscribed = listener
 
     def select_slot(self, name, provider):
         if name == "なし":
@@ -301,6 +316,68 @@ def test_terminal_slot_switch_reports_failure_as_error_event():
         with _request(base_url + "/api/terminal/slots/next", method="POST", body=b"", accept="text/event-stream") as response:
             events = _read_sse_events(response)
         assert events == [("error", {"event": "error", "message": "内部エラー"})]
+    finally:
+        server.stop()
+
+
+def test_terminal_notices_stream_events_and_keepalive(monkeypatch):
+    """通知ストリームは、知らせと生存確認を送り、切れたら受け口を外す。"""
+    monkeypatch.setattr("argos.services.dashboard.server.NOTICE_KEEPALIVE_SECONDS", 0.05)
+    handler = FakeTerminalHandler([])
+    server, base_url = _start_server(handler)
+    try:
+        response = _request(base_url + "/api/terminal/notices", accept="text/event-stream")
+        lines = [response.readline().decode("utf-8").rstrip("\n") for _ in range(7)]
+        response.close()
+        assert lines[:2] == ["event: ready", "data: {}"]
+        assert lines[3] == "event: notice"
+        assert json.loads(lines[4][len("data: "):])["text"] == "作業の応答が終わったよ。"
+        assert lines[6] == ": keepalive"
+        deadline = time.monotonic() + 2
+        while not hasattr(handler, "unsubscribed") and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert handler.unsubscribed is handler.notices
+    finally:
+        server.stop()
+
+
+def test_terminal_notices_require_token_and_handler():
+    """通知ストリームはトークンが必要で、端末APIが無効なら503を返す。"""
+    handler = FakeTerminalHandler([])
+    server, base_url = _start_server(handler)
+    try:
+        with pytest.raises(HTTPError) as unauthorized:
+            _request(base_url + "/api/terminal/notices", token="")
+        assert unauthorized.value.code == 401
+    finally:
+        server.stop()
+    handler.subscribe_notices = None
+    server, base_url = _start_server(handler)
+    try:
+        with pytest.raises(HTTPError) as unavailable:
+            _request(base_url + "/api/terminal/notices")
+        assert unavailable.value.code == 503
+    finally:
+        server.stop()
+
+
+def test_notice_listener_header_routes_speech_to_terminal():
+    """X-Argos-Notice-Listener を付けた音声の操作だけ、鳴らす先を端末にする。"""
+    handler = FakeTerminalHandler([])
+    server, base_url = _start_server(handler)
+    try:
+        with _request(base_url + "/api/terminal/slots/next", method="POST", body=b"") as response:
+            response.read()
+        assert not hasattr(handler, "terminal_speech_uses")
+        request = Request(
+            base_url + "/api/terminal/slots/next",
+            data=b"",
+            method="POST",
+            headers={"Authorization": "Bearer secret", "X-Argos-Notice-Listener": "1"},
+        )
+        with urlopen(request, timeout=3) as response:
+            response.read()
+        assert handler.terminal_speech_uses == 1
     finally:
         server.stop()
 
@@ -848,6 +925,63 @@ def test_app_terminal_slot_switch_without_audio_returns_text_only(monkeypatch):
     previous = list(app._terminal_switch_slot_events(False, True))
     assert [event["event"] for event in previous] == ["slot", "audio", "done"]
     assert previous[-1] == {"event": "done", "text": ""}
+
+
+def test_app_plays_notice_where_speech_was_last_used(monkeypatch):
+    """通知は最後に音声で操作された側で鳴らし、端末がつながっていなければ鳴らさない。"""
+    _patch_app(monkeypatch)
+    app = ArgosApp(_settings())
+    played = []
+    monkeypatch.setattr(app._speech, "play_notice_audio", lambda wav, text="": played.append(text) or True)
+    gateway = _TerminalGateway(app)
+
+    assert app._play_notice(b"WAV", "母艦で") is True
+    gateway.use_terminal_speech()
+    assert app._play_notice(b"WAV", "誰もいない") is True
+    listener = gateway.subscribe_notices()
+    assert app._play_notice(b"WAV", "端末で") is True
+    app._on_double_click()
+    assert app._play_notice(b"WAV", "また母艦で") is True
+    gateway.unsubscribe_notices(listener)
+
+    assert played == ["母艦で", "また母艦で"]
+    notice = listener.get_nowait()
+    assert notice == {"event": "notice", "text": "端末で", "format": "wav", "data": base64.b64encode(b"WAV").decode()}
+    assert listener.empty()
+
+
+def test_app_marks_mothership_on_ptt_wakeword_and_previous_slot(monkeypatch):
+    """母艦のPTT・ウェイクワード・前スロットの操作で、鳴らす先を母艦へ戻す。"""
+    _patch_app(monkeypatch)
+    app = ArgosApp(_settings())
+    for operate in (app._on_ptt_press, app._on_wakeword_detected, app._on_previous_slot):
+        app._speech_route.use_terminal()
+        operate()
+        assert app._speech_route.is_terminal() is False
+
+
+def test_app_sends_late_response_to_terminal(monkeypatch):
+    """鳴らす先が端末なら、現在スロットへ後から届いた応答を端末へ送る。つながっていなければ未読に残す。"""
+    _patch_app(monkeypatch)
+    app = ArgosApp(Settings(**{**_settings().__dict__, "dry_run": False}))
+    gateway = _TerminalGateway(app)
+    gateway.use_terminal_speech()
+    app._pending_slot_speech["codex\0作業"] = "一文目。二文目です。"
+
+    app._start_pending_slot_response()
+    assert app._pending_slot_speech["codex\0作業"] == "一文目。二文目です。"
+    assert app._dashboard_state.has_unread_slot("作業")
+
+    listener = gateway.subscribe_notices()
+    app._start_pending_slot_response()
+    assert app._pending_speech_thread is not None
+    app._pending_speech_thread.join(timeout=1)
+    notices = [listener.get_nowait() for _ in range(2)]
+    assert [notice["text"] for notice in notices] == ["一文目。二文目です。", ""]
+    assert base64.b64decode(str(notices[1]["data"])) == "正規化:二文目です。".encode()
+    assert app._audio.played == []
+    assert app._pending_slot_speech == {}
+    assert not app._dashboard_state.has_unread_slot("作業")
 
 
 def test_app_terminal_previous_slot_without_slots_returns_listing(monkeypatch):

@@ -35,6 +35,7 @@ from argos.core.notice_speaker import BUSY_STATUS_CODES, CONVERSATION_STATUS_COD
 from argos.core.periodic_monitor import PeriodicMonitor
 from argos.core.speech_controller import SpeechController
 from argos.core.slot_announcer import SlotAnnouncer
+from argos.core.speech_route import SpeechRoute, TerminalNoticeHub
 from argos.core.status_controller import StatusController
 from argos.core.terminal_stream_turn import TerminalStreamPorts, TerminalStreamTurn, TurnEvent
 from argos.core.terminal_turn_ids import TerminalTurnIds
@@ -448,11 +449,14 @@ class ArgosApp:
             volume=settings.stt_gateway_backchannel_volume,
             skip_rate=settings.stt_gateway_backchannel_skip_rate,
         )
+        # 自分から鳴らす音（通知・後から届いた応答）は、最後に音声で操作された端末の1か所で鳴らす。
+        self._speech_route = SpeechRoute()
+        self._terminal_notices = TerminalNoticeHub()
         # 通知を声でも知らせる。運転中など、画面を見られないときに、気づけるようにする。
         self._notice_speaker = NoticeSpeaker(
             enabled=settings.notice_speak_enabled and not settings.dry_run,
             synthesize=self._speech.synthesize_for_notice,
-            play=self._speech.play_notice_audio,
+            play=self._play_notice,
             store=PhraseStore(Path(settings.notice_phrase_dir).expanduser()),
             speakers=self._speech.known_speaker_ids,
             current_speaker=self._speech.current_speaker_id,
@@ -937,6 +941,7 @@ class ArgosApp:
 
     def _on_ptt_press(self) -> None:
         """PTT 押下時に録音を開始する。"""
+        self._speech_route.use_mothership()
         self._input_recording_owner = None
         if not self._is_microphone_enabled():
             # マイクOFFでも録音・認証はしないが、スクリーンセーバーだけは解除する。
@@ -988,6 +993,7 @@ class ArgosApp:
 
     def _on_double_click(self) -> None:
         """ダブルクリックでエージェントスロットを切り替える。"""
+        self._speech_route.use_mothership()
         self._slot_announcer.cancel()
         self._audio.cancel()
         name = self._agent.next_slot()
@@ -1012,6 +1018,7 @@ class ArgosApp:
 
     def _on_previous_slot(self) -> None:
         """PTT巡回対象のうち前の会話スロットへ切り替える。"""
+        self._speech_route.use_mothership()
         previous = self._previous_cycle_slot()
         if previous is None:
             return
@@ -1177,6 +1184,7 @@ class ArgosApp:
         """
         if self._shutdown.is_set():
             return False
+        self._speech_route.use_mothership()
         if not self._is_microphone_enabled():
             log.info("マイクOFFのためウェイクワード検知を無視します")
             return False
@@ -2383,8 +2391,23 @@ class ArgosApp:
             self._dashboard_state.set_slot_unread(self._agent.current_name, self._agent.current_provider, False)
         return response
 
+    def _play_notice(self, wav_data: bytes, text: str = "") -> bool:
+        """通知の音声を、最後に音声で操作された端末で鳴らす。
+
+        端末へ送ったときは再生の完了を待たない。端末がつながっていなければ鳴らさない
+        （利用者が母艦の前にいないため。通知欄には残る）。どちらも読み直しはしないのでTrueを返す。
+        """
+        if not self._speech_route.is_terminal():
+            return self._speech.play_notice_audio(wav_data, text)
+        if self._terminal_notices.publish(_notice_event(text, wav_data)) == 0:
+            log.info("端末が通知ストリームにつながっていないため、通知を鳴らしません: %s", text)
+        return True
+
     def _start_pending_slot_response(self) -> None:
         """現在スロットの未読応答を、PTT処理を塞がないよう別スレッドで読み上げる。"""
+        if self._speech_route.is_terminal():
+            self._send_pending_slot_response_to_terminal()
+            return
         slot_key = _app_slot_key(self._agent.current_name, self._agent.current_provider)
         response = self._take_pending_slot_response()
         if response:
@@ -2394,6 +2417,32 @@ class ArgosApp:
                 daemon=True,
             )
             self._pending_speech_thread.start()
+
+    def _send_pending_slot_response_to_terminal(self) -> None:
+        """現在スロットの未読応答を、端末の通知ストリームへ送る。
+
+        端末がつながっていなければ、未読のまま残す（そのスロットへ切り替えたときに読む）。
+        """
+        if not self._terminal_notices.has_listeners():
+            self._dashboard_state.set_slot_unread(self._agent.current_name, self._agent.current_provider, True)
+            return
+        slot_key = _app_slot_key(self._agent.current_name, self._agent.current_provider)
+        response = self._take_pending_slot_response()
+        if response:
+            self._pending_speech_thread = threading.Thread(
+                target=self._publish_response_to_terminal,
+                args=(response, slot_key),
+                daemon=True,
+            )
+            self._pending_speech_thread.start()
+
+    def _publish_response_to_terminal(self, response: str, slot_key: str) -> None:
+        """応答を文ごとに合成し、通知として端末へ送る。最初の知らせだけに応答の全文を付ける。"""
+        text = response
+        for kind, payload in self._speech.synthesize_response_stream([response], slot_key):
+            if kind == "audio" and isinstance(payload, (bytes, bytearray)):
+                self._terminal_notices.publish(_notice_event(text, bytes(payload)))
+                text = ""
 
     def _speak_pending_slot_response(self, response: str, slot_key: str) -> None:
         """未読応答を通常応答と同じチャンク分割とキャンセル制御で読み上げる。"""
@@ -2485,6 +2534,11 @@ class ArgosApp:
             self._dashboard_server.stop()
 
 
+def _notice_event(text: str, wav_data: bytes) -> dict[str, object]:
+    """端末の通知ストリームへ送る知らせを作る。"""
+    return {"event": "notice", "text": text, "format": "wav", "data": base64.b64encode(wav_data).decode("ascii")}
+
+
 def _until(items: Iterator[str], should_stop: Callable[[], bool]) -> Iterator[str]:
     """should_stop が真になるまで items を渡す。止めた後の残りは items から続けて取り出せる。"""
     while not should_stop():
@@ -2532,6 +2586,18 @@ class _TerminalGateway:
     def previous_slot(self) -> dict[str, object]:
         """前のエージェントスロットへ巡回切替し、切替後の状態を返す。"""
         return self._app._terminal_previous_slot()
+
+    def use_terminal_speech(self) -> None:
+        """通知を受け取れる端末で音声の操作があった。以後、ARGOSから鳴らす音を端末へ送る。"""
+        self._app._speech_route.use_terminal()
+
+    def subscribe_notices(self) -> queue.Queue[dict[str, object]]:
+        """端末の通知ストリームを1本つなぎ、知らせの受け口を返す。"""
+        return self._app._terminal_notices.subscribe()
+
+    def unsubscribe_notices(self, listener: queue.Queue[dict[str, object]]) -> None:
+        """端末の通知ストリームを外す。"""
+        self._app._terminal_notices.unsubscribe(listener)
 
     def switch_slot_events(self, is_next: bool, want_audio: bool) -> Iterator[dict[str, object]]:
         """次か前のスロットへ切り替え、案内と未読応答を端末向けのイベントで返す。"""
