@@ -2764,11 +2764,11 @@ def test_notice_waits_while_a_response_is_spoken_even_if_status_shows_ready(monk
 
 
 def test_notice_speaker_is_wired_with_conversation_and_echo_aware_playback(monkeypatch):
-    """通知の読み上げは、会話の状態と、自分の声への対策つきの再生を使う。"""
+    """通知の読み上げは、会話の状態と、鳴らす先を選んだうえで自分の声への対策つきの再生を使う。"""
     _patch_app(monkeypatch)
     app = ArgosApp(Settings(**{**_settings().__dict__, "dry_run": False}))
     assert app._notice_speaker._is_conversation_active == app._is_conversation_active
-    assert app._notice_speaker._play == app._speech.play_notice_audio
+    assert app._notice_speaker._play == app._play_notice
 
 
 def test_profiles_override_legacy_knob_and_preserve_other_id(monkeypatch):

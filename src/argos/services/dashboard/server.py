@@ -91,6 +91,10 @@ UPLOAD_EXTENSION_MIMES = {
     ".gif": "image/gif",
 }
 TERMINAL_PROGRESS_AUDIO_PREFIX = "/api/terminal/progress-audio/"
+# 通知ストリーム（/api/terminal/notices）を受け取れる端末が、音声の操作に付けるヘッダー。
+NOTICE_LISTENER_HEADER = "X-Argos-Notice-Listener"
+# 通知ストリームの生存確認の間隔。端末はこの数倍届かなければ、切れたとみなしてつなぎ直す。
+NOTICE_KEEPALIVE_SECONDS = 15
 TERMINAL_PROGRESS_CACHE_CONTROL = "private, max-age=31536000, immutable"
 
 
@@ -350,6 +354,13 @@ def _create_handler(
                 })
             elif path == "/api/terminal/stream":
                 self._serve_terminal_stream(terminal_handler)
+            elif path == "/api/terminal/notices":
+                if not self._require_token():
+                    return
+                if not callable(getattr(terminal_handler, "subscribe_notices", None)):
+                    self._send_json({"error": "端末APIは無効です"}, HTTPStatus.SERVICE_UNAVAILABLE)
+                    return
+                self._send_terminal_notices(terminal_handler)
             elif path == "/api/terminal/slots":
                 if not self._require_token():
                     return
@@ -433,6 +444,7 @@ def _create_handler(
                     self._send_json({"error": "端末APIは無効です"}, HTTPStatus.SERVICE_UNAVAILABLE)
                     return
                 is_next = path.endswith("/next")
+                self._note_notice_listener(terminal_handler)
                 if _accepts_event_stream(self.headers.get("Accept", "")) and callable(getattr(terminal_handler, "switch_slot_events", None)):
                     self._send_terminal_slot_switch(terminal_handler, is_next)
                     return
@@ -471,6 +483,7 @@ def _create_handler(
                         HTTPStatus.BAD_REQUEST,
                     )
                     return
+                self._note_notice_listener(terminal_handler)
                 self._send_terminal_turn(
                     terminal_handler,
                     upload_max_bytes,
@@ -598,6 +611,7 @@ def _create_handler(
             if handler is None or not callable(getattr(handler, "open_stream_turn", None)):
                 self._send_json({"error": "端末のストリーミングは無効です"}, HTTPStatus.SERVICE_UNAVAILABLE)
                 return
+            self._note_notice_listener(handler)
             # 切り替えた後は HTTP として使わない。
             self.close_connection = True
             channel = ServerWebSocket.accept(self.rfile, self.connection, self.path, self.headers.items())
@@ -809,6 +823,42 @@ def _create_handler(
             if status == HTTPStatus.OK:
                 self.wfile.write(wav_data)
 
+        def _note_notice_listener(self, handler: Any) -> None:
+            """通知を受け取れる端末（X-Argos-Notice-Listener）からの音声の操作なら、ARGOSから鳴らす音を端末へ向ける。"""
+            if self.headers.get(NOTICE_LISTENER_HEADER, "").strip() != "1":
+                return
+            use_terminal_speech = getattr(handler, "use_terminal_speech", None)
+            if callable(use_terminal_speech):
+                use_terminal_speech()
+
+        def _send_terminal_notices(self, handler: Any) -> None:
+            """ARGOSから鳴らす音を、つながっている間ずっと端末へSSEで送る。"""
+            listener = handler.subscribe_notices()
+            wants_opus = self.headers.get("X-Argos-Audio", "").strip().lower() == "opus"
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "keep-alive")
+            self.end_headers()
+            try:
+                self.wfile.write(b"event: ready\ndata: {}\n\n")
+                self.wfile.flush()
+                while True:
+                    try:
+                        event = listener.get(timeout=NOTICE_KEEPALIVE_SECONDS)
+                    except queue.Empty:
+                        self.wfile.write(b": keepalive\n\n")
+                    else:
+                        if wants_opus:
+                            event = _encode_audio_event_to_opus(event)
+                        body = json.dumps(event, ensure_ascii=False).encode("utf-8")
+                        self.wfile.write(b"event: notice\ndata: " + body + b"\n\n")
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                return
+            finally:
+                handler.unsubscribe_notices(listener)
+
         def _send_sse(self) -> None:
             """状態更新をServer-Sent Eventsで配信する。"""
             subscriber = state.subscribe()
@@ -994,7 +1044,7 @@ def _encode_audio_event_to_opus(event: dict[str, Any]) -> dict[str, Any]:
     音声を持たないイベント（text・progress・done など）は変換せずにそのまま返す。
     変換するたびにffmpegを起動するため、音声のないイベントを渡すと失敗のうえ時間もかかる。
     """
-    if event.get("event") != "audio" or event.get("format") != "wav":
+    if event.get("event") not in {"audio", "notice"} or event.get("format") != "wav":
         return event
     try:
         wav = base64.b64decode(str(event.get("data", "")))
