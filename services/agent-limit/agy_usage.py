@@ -22,7 +22,7 @@ _LIMIT_RE = (
     r"(?:"
     r"Quota available"
     r"|(?:(?:\d+)%\s+remaining\s*(?:·\s*)?)?"
-    r"(?:Refreshes\s+in\s*(?:(?P<hours>\d+)h)?\s*(?:(?P<minutes>\d+)m)?)?"
+    r"(?:Refreshes\s+in\s*(?:(?P<days>\d+)d)?\s*(?:(?P<hours>\d+)h)?\s*(?:(?P<minutes>\d+)m)?)?"
     r")"
 )
 
@@ -37,11 +37,19 @@ def _parse_limit(block: str, label: str, now: datetime) -> dict[str, Any]:
     bar_pct = float(m.group("pct"))
     usage_pct = round(100 - bar_pct, 2)
 
-    hours_str, minutes_str = m.group("hours"), m.group("minutes")
-    if hours_str is None and minutes_str is None:
+    days_str, hours_str, minutes_str = (
+        m.group("days"),
+        m.group("hours"),
+        m.group("minutes"),
+    )
+    if days_str is None and hours_str is None and minutes_str is None:
         reset = None
     else:
-        delta = timedelta(hours=int(hours_str or 0), minutes=int(minutes_str or 0))
+        delta = timedelta(
+            days=int(days_str or 0),
+            hours=int(hours_str or 0),
+            minutes=int(minutes_str or 0),
+        )
         reset = (now + delta).strftime("%m/%d %H:%M")
 
     return {"usage_pct": usage_pct, "reset": reset}

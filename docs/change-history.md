@@ -1,5 +1,9 @@
 # 変更の経緯
 
+## 2026-12-11 agy利用枠の日数付き更新時刻
+
+- 利用枠表示の `Refreshes in` が `2d 1h 53m` や `6d` の場合も解析する。時間・分だけの形式と `Quota available` は従来どおり扱う。日数を含む残り時間から更新日時を計算する回帰テストを追加した。
+
 ## 2026-12-06 端末からのストリーミング（設計）
 
 - 車の argos-android の PTT は `POST /api/terminal/turn` で録音をまとめて送るため、母艦のマイクで使っている相槌と最初の返事（stt-gateway の `/stream`）が使えなかった。端末が話しながら音声を送る入口として、WebSocket `/api/terminal/stream` を足すことにした。

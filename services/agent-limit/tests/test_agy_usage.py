@@ -102,6 +102,42 @@ CLAUDE AND GPT MODELS
     assert result["claude_gpt"]["five_hour"]["reset"] is None
 
 
+def test_parse_usage_with_days_format():
+    """Refreshes in に日数（Xd Yh Zm / Xd）が含まれる形式を解析できるテスト。"""
+    screen = """
+GEMINI MODELS
+  Models within this group: Gemini 4 Neon
+
+  Weekly Limit Remaining
+    [█████████████████████████████████████████████░░░░░] 90.01%
+    Refreshes in 2d 1h 53m
+
+  Five Hour Limit Remaining
+    [███████████████████████████████████████████████░░░] 93.66%
+    Refreshes in 3h 23m
+
+CLAUDE AND GPT MODELS
+  Models within this group: Claude Opus 5.5
+
+  Weekly Limit Remaining
+    [██████████████████████████████████████████████████] 100.00%
+    Refreshes in 6d
+
+  Five Hour Limit Remaining
+    [██████████████████████████████████████████████████] 100.00%
+    Quota available
+"""
+    now = datetime(2026, 12, 11, 5, 2)
+    result = parse_usage(screen, now=now)
+    assert result["gemini"]["weekly"]["usage_pct"] == 9.99
+    assert result["gemini"]["weekly"]["reset"] == "12/13 06:55"
+    assert result["gemini"]["five_hour"]["usage_pct"] == 6.34
+    assert result["gemini"]["five_hour"]["reset"] == "12/11 08:25"
+    assert result["claude_gpt"]["weekly"]["usage_pct"] == 0.0
+    assert result["claude_gpt"]["weekly"]["reset"] == "12/17 05:02"
+    assert result["claude_gpt"]["five_hour"]["reset"] is None
+
+
 def test_parse_limit_raises_on_invalid_block():
     """_parse_limit が不正なテキストで ValueError を送出することを検証するテスト。"""
     from agy_usage import _parse_limit
