@@ -9,7 +9,7 @@ import pytest
 import trip_state
 from app_client import AppCommand, EndpointError
 from conftest import TOKEN, FakeApp
-from trip_state import Candidate, Trip
+from trip_state import Candidate, KnownPlace, Trip, Trips
 
 
 def test_send_posts_json_with_bearer_token(environ: dict[str, str], fake_app: FakeApp) -> None:
@@ -60,13 +60,53 @@ def test_load_endpoint_requires_url_and_token(tmp_path: Path) -> None:
 def test_trip_round_trip_and_broken_file(tmp_path: Path) -> None:
     """保存した状態を読み戻せる。壊れていればナビなしとして扱う。"""
     path = trip_state.state_path({"ARGOS_ANDROID_STATE_PATH": str(tmp_path / "a" / "trip.json")})
-    trip = Trip("箱根湯本駅", ("小田原駅",), (Candidate("ENEOS", 35.2, 139.1, 1),))
-    trip_state.save(path, trip)
-    assert trip_state.load(path) == trip
+    maps = Trip("箱根湯本駅", ("小田原駅",), (Candidate("ENEOS", 35.2, 139.1, 1),))
+    car = Trip("道の駅もっくる新城", (), (), (KnownPlace("道の駅もっくる新城", 34.9, 137.5),))
+    trips = Trips(maps, car, "car")
+    trip_state.save(path, trips)
+    assert trip_state.load(path) == trips
+    assert trip_state.load(path).current == car
     path.write_text("{broken", encoding="utf-8")
-    assert trip_state.load(path) == Trip()
-    assert trip_state.load(tmp_path / "missing.json") == Trip()
+    assert trip_state.load(path) == Trips()
+    path.write_text('{"active": "boat", "maps": {"destination": "箱根湯本駅"}}', encoding="utf-8")
+    assert trip_state.load(path) == Trips(Trip("箱根湯本駅"))
+    assert trip_state.load(tmp_path / "missing.json") == Trips()
     assert trip_state.state_path({}).name == "android-trip.json"
+
+
+def test_trips_switch_and_forget_maps() -> None:
+    """片方を置き換えると、それが最後に使った方になる。マップを忘れると、車のナビが残っていればそちらになる。"""
+    car = Trip("道の駅藤川宿")
+    trips = Trips(Trip("箱根湯本駅")).updated("car", car)
+    assert (trips.active, trips.current) == ("car", car)
+    assert trips.with_current(Trip("熱海駅")).car == Trip("熱海駅")
+    assert trips.without_maps() == Trips(Trip(), car, "car")
+    assert Trips(Trip("箱根湯本駅")).without_maps() == Trips()
+
+
+def test_car_places_take_stops_and_route_by_coordinates() -> None:
+    """車のナビの経由地は、名前と座標の両方に入る。ルートは座標で引く。"""
+    trip = Trip("目的地", ("経由",), (), (KnownPlace("経由", 35.1, 137.1), KnownPlace("目的地", 34.9, 137.5)))
+    added = trip.with_stop(Candidate("ENEOS", 35.0, 137.2, 1))
+    assert added.waypoints == ("経由", "ENEOS")
+    assert added.places[1] == KnownPlace("ENEOS", 35.0, 137.2)
+    assert added.route_queries() == ("34.900000,137.500000", ["35.100000,137.100000", "35.000000,137.200000"])
+    assert Trip("箱根湯本駅", ("小田原駅",)).route_queries() == ("箱根湯本駅", ["小田原駅"])
+    assert KnownPlace("家", 35.0, 137.0).as_command() == {"name": "家", "latitude": 35.0, "longitude": 137.0}
+
+
+def test_send_reads_places(environ: dict[str, str], fake_app: FakeApp) -> None:
+    """car_navi の応答から、場所の決まった地点と住所を読む。形が違えば失敗にする。"""
+    fake_app.reply = {"ok": False, "reason": "車のナビがつながっていません", "places": [
+        {"name": "道の駅藤川宿", "address": "愛知県岡崎市藤川町", "latitude": 34.9, "longitude": 137.2}]}
+    endpoint = app_client.load_endpoint(environ)
+    result = app_client.send(endpoint, AppCommand("car_navi", {"destination": "道の駅藤川宿"}))
+    assert result == app_client.CommandResult(False, "車のナビがつながっていません",
+                                              (KnownPlace("道の駅藤川宿", 34.9, 137.2),), ("愛知県岡崎市藤川町",))
+    fake_app.reply = {"ok": True, "reason": "", "places": [{"name": "道の駅藤川宿"}]}
+    assert app_client.send(endpoint, AppCommand("car_navi")).reason == "車の端末の応答の地点の形が違います"
+    fake_app.reply = {"ok": True, "reason": "", "places": "なし"}
+    assert app_client.send(endpoint, AppCommand("car_navi")).places == ()
 
 
 def test_with_stop_inserts_by_leg_and_clears_candidates() -> None:
