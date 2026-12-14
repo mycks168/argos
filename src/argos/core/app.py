@@ -86,7 +86,7 @@ from argos.services.tts.filter import TtsFilterClient
 from argos.services.tts.kokoro import KokoroClient
 from argos.services.tts.voicevox import VoicevoxClient
 from argos.services.wakeword import WakeWordListener, save_false_positive_candidate, save_positive_candidate
-from argos.services.wakeword.addressing import OllamaAddressingJudge
+from argos.services.wakeword.addressing import OllamaAddressingJudge, last_conversation_turn
 from argos.services.wakeword.verification import RejectedUtterance, check_wakeword_utterance
 from argos.services.wakeword.livekit import SAMPLE_RATE as WAKEWORD_SAMPLE_RATE
 from argos.yaml_config import default_config_path
@@ -1321,15 +1321,15 @@ class ArgosApp:
                     return
                 if checked.is_verified:
                     # 話題に出しただけの「アルゴス」も、音としては本物の呼びかけなので正例にする
-                    log.info("文字起こしで呼びかけを確かめました")
+                    log.info("文字起こしで呼びかけを確かめました: near_sound=%s", checked.is_near_sound)
                     self._save_wakeword_positive(wav_path)
-                if verify_mode == "intent" and not self._is_addressed_to_argos(transcript):
+                if verify_mode == "intent" and not self._is_addressed_to_argos(checked.transcript):
                     log.info("ARGOSへの話しかけではないため、ウェイクワードの検知を破棄します")
                     return
                 transcript = checked.text
-            elif self._settings.wakeword_verify == "intent" and not self._is_addressed_to_argos(transcript):
+            elif self._settings.wakeword_verify == "intent" and not self._continues_conversation(transcript):
                 # 応答のあとに家族へ返した言葉を、依頼として拾わない。呼びかけを含まないので候補にもしない
-                log.info("追いかけ受付の発話はARGOSへの話しかけではないため破棄します")
+                log.info("追いかけ受付の発話はARGOSとの会話の続きではないため破棄します")
                 return
             if self._auth_coord.ensure_authenticated(transcript, token):
                 self._greet_on_interaction()
@@ -1362,6 +1362,22 @@ class ArgosApp:
         decision = self._addressing_judge.judge(transcript)
         log.info(
             "話しかけの判定: addressed=%s reason=%s elapsed=%.0fms",
+            decision.is_addressed,
+            decision.reason,
+            decision.elapsed_ms,
+        )
+        return decision.is_addressed is not False
+
+    def _continues_conversation(self, transcript: str) -> bool:
+        """応答直後の発話が、直前のやりとりの続きかを判定する。判定できなかったときは受け付ける。"""
+        if self._addressing_judge is None:
+            return True
+        previous = last_conversation_turn(self._dashboard_state.snapshot()["messages"])
+        if previous is None:
+            return True
+        decision = self._addressing_judge.judge_followup(previous, transcript)
+        log.info(
+            "会話の続きの判定: continues=%s reason=%s elapsed=%.0fms",
             decision.is_addressed,
             decision.reason,
             decision.elapsed_ms,
