@@ -1,19 +1,14 @@
 import json
 import logging
 import tempfile
+import wave
 from contextlib import contextmanager
 from dataclasses import replace as dataclasses_replace
 
 import pytest
 
 from argos.config import AgentSlot, Settings
-from argos.core.app import (
-    ArgosApp,
-    CodexProgressAnnouncer,
-    _has_leading_wakeword,
-    _strip_leading_wakeword,
-    build_wakeword_pattern,
-)
+from argos.core.app import ArgosApp, CodexProgressAnnouncer
 from argos.services.auth import hash_keyword
 
 
@@ -975,9 +970,9 @@ class _FakeWakeWordListener:
 
 
 def test_wakeword_followup_skips_wakeword_requirement(monkeypatch):
-    """追いかけ受付の録音は呼びかけ必須設定でもエージェントへ送る。"""
+    """追いかけ受付の録音は、呼びかけを確かめる設定でもエージェントへ送る。"""
     _patch_app(monkeypatch)
-    settings = Settings(**{**_settings().__dict__, "wakeword_require_stt_wakeword": True})
+    settings = Settings(**{**_settings().__dict__, "wakeword_verify": "wakeword"})
     app = ArgosApp(settings)
     monkeypatch.setattr("argos.core.app.check_audio_level", lambda _wav: 100)
     app._stt.transcribe = lambda _wav: "今日の天気は"
@@ -991,7 +986,7 @@ def test_wakeword_followup_skips_wakeword_requirement(monkeypatch):
 def test_wakeword_requirement_discards_without_wakeword(monkeypatch):
     """通常のウェイクワード経路では呼びかけが無いとエージェントへ送らない。"""
     _patch_app(monkeypatch)
-    settings = Settings(**{**_settings().__dict__, "wakeword_require_stt_wakeword": True})
+    settings = Settings(**{**_settings().__dict__, "wakeword_verify": "wakeword"})
     app = ArgosApp(settings)
     monkeypatch.setattr("argos.core.app.check_audio_level", lambda _wav: 100)
     app._stt.transcribe = lambda _wav: "今日の天気は"
@@ -1003,12 +998,12 @@ def test_wakeword_requirement_discards_without_wakeword(monkeypatch):
 
 
 def test_wakeword_requirement_saves_false_positive_candidate(monkeypatch, tmp_path):
-    """呼びかけなしで破棄した音声を誤検知候補として保存する。"""
+    """呼びかけなしで破棄した音声を、文字起こしの本文なしで誤検知候補として保存する。"""
     _patch_app(monkeypatch)
     settings = Settings(
         **{
             **_settings().__dict__,
-            "wakeword_require_stt_wakeword": True,
+            "wakeword_verify": "wakeword",
             "wakeword_false_positive_dir": str(tmp_path / "candidates"),
         }
     )
@@ -1024,7 +1019,7 @@ def test_wakeword_requirement_saves_false_positive_candidate(monkeypatch, tmp_pa
     assert len(saved) == 1
     metadata = json.loads(saved[0].read_text(encoding="utf-8"))
     assert metadata["reason"] == "wakeword_missing"
-    assert metadata["transcript"] == "周囲の会話"
+    assert "transcript" not in metadata
 
 
 def test_wakeword_followup_does_not_save_empty_transcript(monkeypatch, tmp_path):
@@ -1759,11 +1754,11 @@ def test_wakeword_recording_strips_leading_wakeword(monkeypatch, tmp_path):
 
 
 def test_wakeword_recording_requires_stt_wakeword_when_enabled(monkeypatch, tmp_path):
-    """設定有効時はSTT結果が呼びかけから始まらない誤検知を破棄する。"""
+    """確かめる設定では、呼びかけの無い誤検知を、読み上げも通知もせずに破棄する。"""
     _patch_app(monkeypatch)
     wav_path = tmp_path / "wake.wav"
     wav_path.write_bytes(b"dummy")
-    settings = Settings(**{**_settings().__dict__, "wakeword_require_stt_wakeword": True})
+    settings = Settings(**{**_settings().__dict__, "wakeword_verify": "wakeword"})
     app = ArgosApp(settings)
     handled = []
 
@@ -1774,7 +1769,8 @@ def test_wakeword_recording_requires_stt_wakeword_when_enabled(monkeypatch, tmp_
     app._process_wakeword_recording(str(wav_path))
 
     assert handled == []
-    assert app._dashboard_state.snapshot()["notifications"][0]["title"] == "ウェイクワード"
+    assert app._dashboard_state.snapshot()["notifications"] == []
+    assert not wav_path.exists()
 
 
 def test_wakeword_recording_strips_wakeword_before_auth(monkeypatch, tmp_path):
@@ -1800,20 +1796,94 @@ def test_wakeword_recording_strips_wakeword_before_auth(monkeypatch, tmp_path):
     assert not wav_path.exists()
 
 
-def test_strip_leading_wakeword_keeps_middle_word():
-    """文中のアルゴスは削らず、先頭の呼びかけだけ削る。"""
-    assert _strip_leading_wakeword("アルゴス、唐揚げ") == "唐揚げ"
-    assert _strip_leading_wakeword("アルコス 今日の天気は") == "今日の天気は"
-    assert _strip_leading_wakeword("今日はアルゴスの話") == "今日はアルゴスの話"
+def _write_wav(path, seconds: float, sample_rate_hz: int = 16000) -> None:
+    """無音の16bit monoのWAVを書く。"""
+    with wave.open(str(path), "wb") as writer:
+        writer.setnchannels(1)
+        writer.setsampwidth(2)
+        writer.setframerate(sample_rate_hz)
+        writer.writeframes(b"\x00\x00" * round(sample_rate_hz * seconds))
 
 
-def test_build_wakeword_pattern_uses_configured_aliases():
-    """設定した別名で先頭の呼びかけを検出・除去できる。"""
-    pattern = build_wakeword_pattern(("ジャービス", "jarvis"))
-    assert _strip_leading_wakeword("ジャービス、天気は", pattern) == "天気は"
-    assert _has_leading_wakeword("jarvis こんにちは", pattern) is True
-    # 既定別名「アルゴス」は設定外なので呼びかけ扱いしない
-    assert _has_leading_wakeword("アルゴス こんにちは", pattern) is False
+def _verifying_app(monkeypatch, tmp_path, transcript: str, **overrides):
+    """呼びかけを確かめる設定で、決まった文字起こしを返す ARGOS を作る。"""
+    _patch_app(monkeypatch)
+    settings = Settings(
+        **{
+            **_settings().__dict__,
+            "wakeword_verify": "wakeword",
+            "wakeword_false_positive_dir": str(tmp_path / "candidates"),
+            **overrides,
+        }
+    )
+    app = ArgosApp(settings)
+    monkeypatch.setattr("argos.core.app.check_audio_level", lambda _path: 100)
+    app._transcribe_wav = lambda _path: transcript
+    handled = []
+    app._handle_text = lambda text: handled.append(text)
+    return app, handled
+
+
+def test_wakeword_verification_accepts_wakeword_after_prefix(monkeypatch, tmp_path):
+    """「ねぇ、アルゴス」のように前に言葉が付いても受け付け、正例の候補を保存する。"""
+    app, handled = _verifying_app(monkeypatch, tmp_path, "ねぇ、アルゴス、明日の天気は？")
+    listener = _FakeWakeWordListener()
+    listener.last_detected_score = 0.37
+    app._wakeword_listener = listener
+    wav_path = tmp_path / "wake.wav"
+    _write_wav(wav_path, seconds=5.0)
+
+    app._process_wakeword_recording(str(wav_path))
+
+    assert handled == ["明日の天気は？"]
+    saved = list((tmp_path / "candidates" / "positive").glob("*/metadata.json"))
+    assert len(saved) == 1
+    metadata = json.loads(saved[0].read_text(encoding="utf-8"))
+    assert metadata["score"] == 0.37
+    assert "transcript" not in metadata
+    assert not (tmp_path / "candidates" / "hard_negative").exists()
+
+
+def test_wakeword_verification_skips_positive_capture_when_disabled(monkeypatch, tmp_path):
+    """正例の保存を切った設定では、確かめを通っても保存しない。"""
+    app, handled = _verifying_app(
+        monkeypatch, tmp_path, "アルゴス、電気消して", wakeword_positive_capture=False
+    )
+    wav_path = tmp_path / "wake.wav"
+    _write_wav(wav_path, seconds=4.0)
+
+    app._process_wakeword_recording(str(wav_path))
+
+    assert handled == ["電気消して"]
+    assert not (tmp_path / "candidates").exists()
+
+
+def test_wakeword_verification_keeps_processing_when_positive_capture_fails(monkeypatch, tmp_path, caplog):
+    """正例の候補を保存できなくても、応答は続ける。"""
+    app, handled = _verifying_app(monkeypatch, tmp_path, "アルゴス、電気消して")
+    wav_path = tmp_path / "wake.wav"
+    wav_path.write_bytes(b"not-a-wav")
+
+    with caplog.at_level(logging.WARNING):
+        app._process_wakeword_recording(str(wav_path))
+
+    assert handled == ["電気消して"]
+    assert "正例候補を保存できませんでした" in caplog.text
+
+
+def test_wakeword_only_utterance_notifies_error(monkeypatch, tmp_path):
+    """呼びかけしか聞き取れなかったときは、聞き取れなかったことを知らせる。"""
+    app, handled = _verifying_app(monkeypatch, tmp_path, "ねぇ、アルゴス")
+    wav_path = tmp_path / "wake.wav"
+    wav_path.write_bytes(b"dummy")
+
+    app._process_wakeword_recording(str(wav_path))
+
+    assert handled == []
+    notifications = app._dashboard_state.snapshot()["notifications"]
+    assert notifications[0]["text"] == "呼びかけ以外の音声を認識できませんでした。"
+    saved = list((tmp_path / "candidates" / "hard_negative").glob("*/metadata.json"))
+    assert json.loads(saved[0].read_text(encoding="utf-8"))["reason"] == "wakeword_only"
 
 
 def test_wakeword_recording_ignores_empty_transcript(monkeypatch, tmp_path):

@@ -337,6 +337,67 @@ def test_can_play_backchannel_only_while_listening(monkeypatch):
     assert not app._can_play_backchannel()
 
 
+def _listening_app_with_verify(monkeypatch, verify: str):
+    """呼びかけの確かめ方を指定し、相槌を鳴らせる状態の ARGOS を作る。"""
+    app = _app(monkeypatch, FakeUtterance())
+    app._settings = Settings(**{**app._settings.__dict__, "dry_run": False, "wakeword_verify": verify})
+    app._audio.is_held = False
+    app._recorder.recording = False
+    app._dashboard_state.set_status("ready", "待機中")
+    return app
+
+
+def test_backchannel_waits_for_wakeword_verification(monkeypatch):
+    """呼びかけを確かめる設定では、ウェイクワードで受け付けた録音中に相槌を鳴らさない。"""
+    app = _listening_app_with_verify(monkeypatch, "wakeword")
+
+    assert app._on_wakeword_detected() is True
+
+    assert app._dashboard_state.status_code() == "listening"
+    assert app._backchannel_block_reason() == "呼びかけを確かめる前"
+
+
+def test_backchannel_plays_after_wakeword_without_verification(monkeypatch):
+    """確かめない設定と追いかけ受付では、今までどおり相槌を鳴らせる。"""
+    app = _listening_app_with_verify(monkeypatch, "off")
+    assert app._on_wakeword_detected() is True
+    assert app._can_play_backchannel()
+
+    app = _listening_app_with_verify(monkeypatch, "wakeword")
+    app._dashboard_state.set_status("followup", "継続受付中")
+    assert app._on_wakeword_detected(followup=True) is True
+    assert app._can_play_backchannel()
+
+
+def test_ptt_during_wakeword_recording_skips_verification(monkeypatch, tmp_path):
+    """ウェイクワードの録音中にPTTを押したら、相槌を鳴らし、呼びかけを確かめずに処理する。"""
+    app = _listening_app_with_verify(monkeypatch, "wakeword")
+    assert app._on_wakeword_detected() is True
+
+    app._on_ptt_press()
+
+    assert app._can_play_backchannel()
+    wav_path = tmp_path / "wake.wav"
+    wav_path.write_bytes(b"dummy")
+    app._stt.transcribe = lambda _wav: "今日の天気は"
+    app._process_wakeword_recording(str(wav_path))
+    assert app._agent.asked == ["今日の天気は"]
+
+
+def test_wakeword_recording_ready_clears_verification_on_shutdown(monkeypatch, tmp_path):
+    """停止中に録音が届いたら、確かめ待ちを解いて録音を捨てる。"""
+    app = _listening_app_with_verify(monkeypatch, "wakeword")
+    assert app._on_wakeword_detected() is True
+    app._shutdown.set()
+    wav_path = tmp_path / "wake.wav"
+    wav_path.write_bytes(b"dummy")
+
+    app._on_wakeword_recording_ready(str(wav_path))
+
+    assert not app._wakeword_awaiting_verification.is_set()
+    assert not wav_path.exists()
+
+
 def test_prewarm_backchannel_runs_only_when_streaming(monkeypatch):
     """ストリーミングを使い、相槌を鳴らす設定のときだけ、起動時に合成しておく。"""
     app = _app(monkeypatch)
