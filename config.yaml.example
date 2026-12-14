@@ -93,6 +93,9 @@ wakeword:
   score_log_path: /tmp/argos/wakeword-score.log
   verify: "off"
   positive_capture: true
+  intent_ollama_url: http://localhost:11434
+  intent_model: gemma4:e4b
+  intent_timeout_seconds: 1.5
   false_positive_capture: true
   false_positive_dir: /tmp/argos/wakeword-candidates
 agent:

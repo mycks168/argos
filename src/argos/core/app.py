@@ -86,6 +86,7 @@ from argos.services.tts.filter import TtsFilterClient
 from argos.services.tts.kokoro import KokoroClient
 from argos.services.tts.voicevox import VoicevoxClient
 from argos.services.wakeword import WakeWordListener, save_false_positive_candidate, save_positive_candidate
+from argos.services.wakeword.addressing import OllamaAddressingJudge
 from argos.services.wakeword.verification import RejectedUtterance, check_wakeword_utterance
 from argos.services.wakeword.livekit import SAMPLE_RATE as WAKEWORD_SAMPLE_RATE
 from argos.yaml_config import default_config_path
@@ -498,6 +499,15 @@ class ArgosApp:
         self._wakeword_awaiting_verification = threading.Event()
         # ウェイクワードの録音中にPTTが押されたか。押したなら話す意思がはっきりしているので確かめない。
         self._wakeword_confirmed_by_ptt = threading.Event()
+        self._addressing_judge = (
+            OllamaAddressingJudge(
+                url=settings.wakeword_intent_ollama_url,
+                model=settings.wakeword_intent_model,
+                timeout_seconds=settings.wakeword_intent_timeout_seconds,
+            )
+            if settings.wakeword_verify == "intent"
+            else None
+        )
         self._gpio: GpioPttInput | None = None
         self._bluetooth_media: BluetoothMediaInput | None = None
         self._profile_inputs: list[ProfileInput] = []
@@ -1310,9 +1320,17 @@ class ArgosApp:
                     self._reject_wakeword_utterance(wav_path, checked.reason, level)
                     return
                 if checked.is_verified:
+                    # 話題に出しただけの「アルゴス」も、音としては本物の呼びかけなので正例にする
                     log.info("文字起こしで呼びかけを確かめました")
                     self._save_wakeword_positive(wav_path)
+                if verify_mode == "intent" and not self._is_addressed_to_argos(transcript):
+                    log.info("ARGOSへの話しかけではないため、ウェイクワードの検知を破棄します")
+                    return
                 transcript = checked.text
+            elif self._settings.wakeword_verify == "intent" and not self._is_addressed_to_argos(transcript):
+                # 応答のあとに家族へ返した言葉を、依頼として拾わない。呼びかけを含まないので候補にもしない
+                log.info("追いかけ受付の発話はARGOSへの話しかけではないため破棄します")
+                return
             if self._auth_coord.ensure_authenticated(transcript, token):
                 self._greet_on_interaction()
                 self._handle_transcript(transcript, stream)
@@ -1333,6 +1351,22 @@ class ArgosApp:
         # 応答が完了したら、次の発話を待つ追いかけ受付窓を開く（継続会話）
         if handled:
             self._arm_followup_window()
+
+    def _is_addressed_to_argos(self, transcript: str) -> bool:
+        """発話がARGOSへの話しかけかを判定する。判定できなかったときは受け付ける。
+
+        判定のLLMが止まっていても、呼びかけには応答できるようにするため。
+        """
+        if self._addressing_judge is None:
+            return True
+        decision = self._addressing_judge.judge(transcript)
+        log.info(
+            "話しかけの判定: addressed=%s reason=%s elapsed=%.0fms",
+            decision.is_addressed,
+            decision.reason,
+            decision.elapsed_ms,
+        )
+        return decision.is_addressed is not False
 
     def _reject_wakeword_utterance(self, wav_path: str, reason: str, rms: float) -> None:
         """呼びかけを確かめられなかった発話を破棄し、誤検知の候補として残す。

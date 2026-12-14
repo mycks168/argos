@@ -820,14 +820,14 @@ AUDIO_INPUT_DEVICES=plughw:CARD=H2,DEV=0;plughw:CARD=Microphone,DEV=0
   - `intent`: 確認1と確認2を行う。
   - 仮受付: 検知した時点の表示は今の「録音中」（枠の黄色）のままとする。確かめが済むまで、相槌は鳴らさない（stt-gatewayの `/stream` は話している最中の文字起こしを返さないため、相槌を鳴らすかどうかを録音中に決められない）。最初の返事（ack）は録音中に用意させ、確かめを通ったときだけ使う。
   - 確認1（呼びかけの有無）: 文字起こしの**どこかに**呼びかけ（`wakeword.aliases`）があるかを見る。「ねぇ、アルゴス」「そうだ、アルゴス」のように前に言葉が付いても通す。全角・半角（半角カナの濁点を含む）、大文字・小文字、ひらがな・カタカナの違いと伸ばす音（ー）はそろえて照合する。聞き違いを1文字まで許す照合はしない（「アルゴリズム」が「アルゴス」に当たるため）。よくある聞き違いの表記は `wakeword.aliases` に足す。文の途中の呼びかけで、直後に区切り（読点・空白など）が無いもの（「…アルゴスの設定」）は文の一部とみなし、全文を残す。検知の前の `wakeword.pre_roll_seconds` 秒を録音に含めているので、呼びかけ自体も文字起こしに入る。
-  - 確認2（ARGOSへの話しかけか）: 文字起こしの全文を、LAN内のOllama（`wakeword.intent_ollama_url`、`wakeword.intent_model`、既定 `gemma4:e4b`、`think: false`、`temperature: 0`）に渡し、発話の聞き手がARGOSか（依頼・質問・呼びかけか）、人どうしの会話でARGOSを話題にしているだけか（またはテレビなどの音声か）を判定させる。答えはJSONスキーマで `{"addressed": boolean}` に縛る（構造化出力）。指示文には判定の基準だけを書き、例文は入れない（例文の言い回しに判定が引きずられるため）。モデルを読み込んだままにするよう `keep_alive` を指定する。
+  - 確認2（ARGOSへの話しかけか）: 文字起こしの全文を、LAN内のOllama（`wakeword.intent_ollama_url`、`wakeword.intent_model`、既定 `gemma4:e4b`、`think: false`、`temperature: 0`）に渡し、発話の聞き手がARGOSか（依頼・質問・呼びかけか）、人どうしの会話でARGOSを話題にしているだけか（またはテレビなどの音声か）を判定させる。問い方は「文中の『アルゴス』が呼びかけとして使われているか、話題として使われているか」とし、答えはJSONスキーマで `{"usage": "vocative" | "topic"}` に縛る（構造化出力）。「話しかけか」を真偽で直接問うと、名前が入った発話をほぼすべて話しかけと答えるため。指示文には判定の基準だけを書き、例文は入れない（例文の言い回しに判定が引きずられるため）。判定を変えるときは `scripts/addressing/evaluate.py` で例文の集まり（`scripts/addressing/cases.jsonl`）全体の正解率を測って決める。モデルを読み込んだままにするよう `keep_alive` を指定する。
   - 確認2が使えないとき: Ollamaの失敗や、`wakeword.intent_timeout_seconds`（既定1.5秒）の時間切れでは、確認1の結果だけで決める。確認2が止まっても、呼びかけには応答できるようにするため。
   - 確かめを通ったら: 文字起こしから呼びかけの部分（前に付いた「ねぇ」などと、呼びかけ直後の読点・空白）を除き、本人確認とエージェントへ渡す。呼びかけしか残らないときは、今と同じく「呼びかけ以外の音声を認識できませんでした」とする。
-  - 確かめで落ちたら: 何も読み上げず、通知も出さずに待機表示へ戻す。下の誤検知の候補として保存する（理由は `wakeword_missing` か `not_addressed`）。
+  - 確かめで落ちたら: 何も読み上げず、通知も出さずに待機表示へ戻す。確認1で落ちた発話は、下の誤検知の候補として保存する（理由は `wakeword_missing`）。確認2で落ちた発話（話題に出しただけ）は、音としては本物の呼びかけなので、誤検知ではなく下の正例の候補として保存する。
   - 録音中にPTTを押したとき: 利用者が自分から話すと決めた合図なので、相槌を鳴らし、呼びかけを確かめずに処理する（`off` と同じく、先頭の呼びかけだけを除く）。
   - 判定の記録: 確かめの結果と破棄の理由をログ（INFO）に出す。ウェイクワードのスコアは検知時のログに出る。文字起こしの本文はログに出さない。
 - 通常のウェイクワード録音が、STT結果なし、呼びかけなし、話しかけでない、呼びかけのみのいずれかで破棄された場合、`ARGOS_WAKEWORD_FALSE_POSITIVE_CAPTURE=true` なら録音と判定情報JSONを `ARGOS_WAKEWORD_FALSE_POSITIVE_DIR/hard_negative/` へ保存する。既定保存先はtmpfs上の `/tmp/argos/wakeword-candidates` とし、追いかけ受付、本人確認ロック中の無言録音、正常に処理した発話は保存しない。判定情報JSONに文字起こしの本文は入れない（家族や仕事の会話が入るため。学習には音声だけを使う）
-- 正例の候補: `wakeword.verify` が `wakeword` か `intent` で、確かめを通った発話は、検知直前の `wakeword.pre_roll_seconds` 秒の音声を正例の候補として `ARGOS_WAKEWORD_FALSE_POSITIVE_DIR/positive/` へ保存する（`wakeword.positive_capture`、既定は有効）。合成音声ではなく家族の本物の声で学習し直すため。判定情報JSONには、ウェイクワードのスコアと確認1・確認2の結果だけを入れ、文字起こしの本文は入れない。追いかけ受付の発話は呼びかけを含まないため保存しない
+- 正例の候補: `wakeword.verify` が `wakeword` か `intent` で、確認1を通った発話（確認2の結果は問わない）は、検知直前の `wakeword.pre_roll_seconds` 秒の音声を正例の候補として `ARGOS_WAKEWORD_FALSE_POSITIVE_DIR/positive/` へ保存する（`wakeword.positive_capture`、既定は有効）。合成音声ではなく家族の本物の声で学習し直すため。判定情報JSONには、ウェイクワードのスコアと確認1・確認2の結果だけを入れ、文字起こしの本文は入れない。追いかけ受付の発話は呼びかけを含まないため保存しない
 - 保存した候補は、argos-wakeword-trainer の `daily` が回収し（回収したものは端末から消える）、stt-gatewayで文字起こしして振り分けてから学習に使う。誤検知の候補のうち呼びかけを含むものは負例にせず、要確認として隔離する
 - 短い発話の先頭を取りこぼさないよう、`ARGOS_WAKEWORD_PRE_ROLL_SECONDS` 秒ぶんの検知直前音声もWAV先頭へ含める
 - 発話録音は既定でSilero VADを使う。`ARGOS_WAKEWORD_ENDPOINT_MODE=vad` の場合、`ARGOS_WAKEWORD_VAD_THRESHOLD` 以上を発話、`ARGOS_WAKEWORD_VAD_MIN_SILENCE_SECONDS` 継続を終了候補として扱う

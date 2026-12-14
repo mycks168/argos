@@ -10,8 +10,8 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Literal
 
-WakewordVerifyMode = Literal["off", "wakeword"]
-VERIFY_MODES: tuple[WakewordVerifyMode, ...] = ("off", "wakeword")
+WakewordVerifyMode = Literal["off", "wakeword", "intent"]
+VERIFY_MODES: tuple[WakewordVerifyMode, ...] = ("off", "wakeword", "intent")
 YAML_OFF_AS_BOOLEAN = "false"
 
 # カタカナとひらがなの文字コードの差。「ア」(U+30A2) - 「あ」(U+3042)。

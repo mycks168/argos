@@ -10,6 +10,7 @@ import pytest
 from argos.config import AgentSlot, Settings
 from argos.core.app import ArgosApp, CodexProgressAnnouncer
 from argos.services.auth import hash_keyword
+from argos.services.wakeword.addressing import AddressingDecision, OllamaAddressingJudge
 
 
 class FakeTimer:
@@ -1884,6 +1885,105 @@ def test_wakeword_only_utterance_notifies_error(monkeypatch, tmp_path):
     assert notifications[0]["text"] == "呼びかけ以外の音声を認識できませんでした。"
     saved = list((tmp_path / "candidates" / "hard_negative").glob("*/metadata.json"))
     assert json.loads(saved[0].read_text(encoding="utf-8"))["reason"] == "wakeword_only"
+
+
+class _FakeAddressingJudge:
+    """決まった判定を返し、渡された文字起こしを記録する。"""
+
+    def __init__(self, is_addressed):
+        self.is_addressed = is_addressed
+        self.judged = []
+
+    def judge(self, transcript):
+        self.judged.append(transcript)
+        return AddressingDecision(self.is_addressed, 12.0, "judged" if self.is_addressed is not None else "timeout")
+
+
+def _intent_app(monkeypatch, tmp_path, transcript: str, is_addressed):
+    """話しかけを判定する設定で、決まった判定を返す ARGOS を作る。"""
+    app, handled = _verifying_app(monkeypatch, tmp_path, transcript, wakeword_verify="intent")
+    app._addressing_judge = _FakeAddressingJudge(is_addressed)
+    app._wakeword_listener = _FakeWakeWordListener()
+    app._wakeword_listener.last_detected_score = 0.4
+    return app, handled
+
+
+def test_intent_mode_creates_ollama_judge(monkeypatch):
+    """intent のときだけ、設定どおりの判定器を作る。"""
+    _patch_app(monkeypatch)
+    app = ArgosApp(Settings(**{**_settings().__dict__, "wakeword_verify": "intent"}))
+    assert isinstance(app._addressing_judge, OllamaAddressingJudge)
+
+    app = ArgosApp(Settings(**{**_settings().__dict__, "wakeword_verify": "wakeword"}))
+    assert app._addressing_judge is None
+
+
+def test_intent_mode_accepts_addressed_utterance(monkeypatch, tmp_path):
+    """話しかけと判定されたら、呼びかけを除いて処理し、判定には全文を渡す。"""
+    app, handled = _intent_app(monkeypatch, tmp_path, "アルゴスってさぁ、今日の予定わかる？", True)
+    wav_path = tmp_path / "wake.wav"
+    _write_wav(wav_path, seconds=4.0)
+
+    app._process_wakeword_recording(str(wav_path))
+
+    assert app._addressing_judge.judged == ["アルゴスってさぁ、今日の予定わかる？"]
+    assert handled == ["ってさぁ、今日の予定わかる？"]
+    assert len(list((tmp_path / "candidates" / "positive").iterdir())) == 1
+
+
+def test_intent_mode_ignores_mention_silently_and_keeps_positive(monkeypatch, tmp_path):
+    """話題に出しただけなら黙って破棄し、音としては本物の呼びかけなので正例の候補にする。"""
+    app, handled = _intent_app(monkeypatch, tmp_path, "アルゴスってさぁ、全然反応しないよね", False)
+    wav_path = tmp_path / "wake.wav"
+    _write_wav(wav_path, seconds=4.0)
+
+    app._process_wakeword_recording(str(wav_path))
+
+    assert handled == []
+    assert app._dashboard_state.snapshot()["notifications"] == []
+    assert len(list((tmp_path / "candidates" / "positive").iterdir())) == 1
+    assert not (tmp_path / "candidates" / "hard_negative").exists()
+    assert not wav_path.exists()
+
+
+def test_intent_mode_falls_back_to_wakeword_check_when_judge_fails(monkeypatch, tmp_path):
+    """判定できなかったときは、呼びかけの有無だけで受け付ける。"""
+    app, handled = _intent_app(monkeypatch, tmp_path, "ねぇ、アルゴス、電気消して", None)
+    wav_path = tmp_path / "wake.wav"
+    _write_wav(wav_path, seconds=4.0)
+
+    app._process_wakeword_recording(str(wav_path))
+
+    assert handled == ["電気消して"]
+
+
+def test_intent_mode_skips_judge_without_wakeword(monkeypatch, tmp_path):
+    """呼びかけが無ければ、判定に問い合わせずに破棄する。"""
+    app, handled = _intent_app(monkeypatch, tmp_path, "テレビの音です", True)
+    wav_path = tmp_path / "wake.wav"
+    wav_path.write_bytes(b"dummy")
+
+    app._process_wakeword_recording(str(wav_path))
+
+    assert handled == []
+    assert app._addressing_judge.judged == []
+
+
+def test_intent_mode_filters_followup_utterance(monkeypatch, tmp_path):
+    """追いかけ受付でも、話しかけでない発話は黙って破棄し、候補にもしない。"""
+    app, handled = _intent_app(monkeypatch, tmp_path, "お父さん、それ取って", False)
+    wav_path = tmp_path / "followup.wav"
+    wav_path.write_bytes(b"dummy")
+
+    app._process_wakeword_recording(str(wav_path), followup=True)
+
+    assert handled == []
+    assert app._addressing_judge.judged == ["お父さん、それ取って"]
+    assert not (tmp_path / "candidates").exists()
+
+    app._addressing_judge = _FakeAddressingJudge(True)
+    app._process_wakeword_recording(str(wav_path), followup=True)
+    assert handled == ["お父さん、それ取って"]
 
 
 def test_wakeword_recording_ignores_empty_transcript(monkeypatch, tmp_path):

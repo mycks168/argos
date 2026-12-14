@@ -401,6 +401,9 @@ class Settings:
     wakeword_score_log_path: str = ""
     wakeword_verify: WakewordVerifyMode = "off"
     wakeword_positive_capture: bool = True
+    wakeword_intent_ollama_url: str = "http://localhost:11434"
+    wakeword_intent_model: str = "gemma4:e4b"
+    wakeword_intent_timeout_seconds: float = 1.5
     wakeword_false_positive_capture: bool = True
     wakeword_false_positive_dir: str = "/tmp/argos/wakeword-candidates"
     wakeword_aliases: tuple[str, ...] = DEFAULT_WAKEWORD_ALIASES
@@ -683,6 +686,10 @@ def load_settings() -> Settings:
         wakeword_score_log_path=os.environ.get("ARGOS_WAKEWORD_SCORE_LOG_PATH", ""),
         wakeword_verify=parse_verify_mode(os.environ.get("ARGOS_WAKEWORD_VERIFY", "off")),
         wakeword_positive_capture=_bool_env("ARGOS_WAKEWORD_POSITIVE_CAPTURE", True),
+        wakeword_intent_ollama_url=os.environ.get("ARGOS_WAKEWORD_INTENT_OLLAMA_URL", "").strip()
+        or "http://localhost:11434",
+        wakeword_intent_model=os.environ.get("ARGOS_WAKEWORD_INTENT_MODEL", "").strip() or "gemma4:e4b",
+        wakeword_intent_timeout_seconds=float(os.environ.get("ARGOS_WAKEWORD_INTENT_TIMEOUT_SECONDS", "1.5")),
         wakeword_false_positive_capture=_bool_env("ARGOS_WAKEWORD_FALSE_POSITIVE_CAPTURE", True),
         wakeword_false_positive_dir=os.environ.get(
             "ARGOS_WAKEWORD_FALSE_POSITIVE_DIR", "/tmp/argos/wakeword-candidates"

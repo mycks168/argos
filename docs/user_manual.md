@@ -221,7 +221,10 @@ Web検索の回答は、内部引用文字を表示せず、取得できた出�
 
 ```yaml
 wakeword:
-  verify: wakeword                # 文字起こしのどこかに「アルゴス」があるときだけ応答する
+  verify: intent                  # 「アルゴス」があり、ARGOSへの話しかけのときだけ応答する（wakeword なら「アルゴス」の有無だけ）
+  intent_ollama_url: http://localhost:11434   # 話しかけかどうかを判定する Ollama
+  intent_model: gemma4:e4b
+  intent_timeout_seconds: 1.5     # これを超えたら「アルゴス」の有無だけで応答する
   false_positive_capture: true    # 誤検知の録音を保存する
   positive_capture: true          # 呼びかけと確かめた録音を、正例の候補として保存する
   false_positive_dir: /tmp/argos/wakeword-candidates
@@ -230,6 +233,7 @@ wakeword:
 - 「ねぇ、アルゴス」「そうだ、アルゴス」のように、呼びかけの前に言葉が付いても応答します。呼びかけの部分は除いてから処理します。
 - 反応した時点では、枠が黄色の「録音中」になります。呼びかけを確かめるまで相槌は鳴りません。
 - 文字起こしに呼びかけが無ければ、何も言わずに待機に戻ります。
+- `intent` では、「アルゴスってさぁ、今日の予定わかる？」には応答し、「アルゴスってさぁ、全然反応しないよね」のように話題に出しただけの発話には、何も言わずに待機に戻ります。応答のあとの継続受付でも、ARGOSへの話しかけでない発話は聞き流します。
 - 録音中に PTT を押すと、呼びかけを確かめずに処理します。
 - 「アルゴス」が別の言葉に聞き取られて応答しないときは、聞き取られた表記を `wakeword.aliases` に足してください。
 - 保存先には、誤検知の候補（`hard_negative/`）と正例の候補（`positive/`）ができます。文字起こしの本文は保存しません。argos-wakeword-trainer の `daily` が回収して学習に使います。既定の保存先は `/tmp` 配下なので、再起動で消えます。
@@ -900,7 +904,7 @@ journalctl -u argos-agent-runner.service -f
 | 症状 | 確認すること |
 | --- | --- |
 | 呼びかけに反応しない | マイク OFF になっていないか。`/settings` でマイクのデバイス選択が合っているか |
-| 呼びかけていないのに反応する | `wakeword.verify` を `wakeword` にする。`wakeword.threshold` を上げる |
+| 呼びかけていないのに反応する | `wakeword.verify` を `wakeword` か `intent` にする。`wakeword.threshold` を上げる |
 | 話しかけても答えが返らない | 本人確認でロックされていないか。画面の状態表示を見る |
 | 答えが読み上げられない | ミュートになっていないか。音量が 0 になっていないか。VOICEVOX が動いているか |
 | 文字起こしされない | `stt.url` のサービスが動いているか。`bearer_token` が合っているか |

@@ -83,7 +83,7 @@ def test_remove_wakeword_without_location_returns_stripped_text():
     assert remove_wakeword("  天気は  ", None, allow_inner=True) == "天気は"
 
 
-@pytest.mark.parametrize(("value", "expected"), [("off", "off"), (" WakeWord ", "wakeword"), ("false", "off")])
+@pytest.mark.parametrize(("value", "expected"), [("off", "off"), (" WakeWord ", "wakeword"), ("intent", "intent"), ("false", "off")])
 def test_parse_verify_mode(value, expected):
     """確かめ方の設定値を読む。YAMLで真偽値として読まれた off も受け付ける。"""
     assert parse_verify_mode(value) == expected
