@@ -4,8 +4,12 @@ import requests
 
 from argos.services.wakeword.addressing import (
     ADDRESSING_RESPONSE_SCHEMA,
+    FOLLOWUP_RESPONSE_SCHEMA,
+    MAX_PREVIOUS_REPLY_CHARS,
     MIN_TIMEOUT_SECONDS,
+    ConversationTurn,
     OllamaAddressingJudge,
+    last_conversation_turn,
 )
 
 TIMEOUT_SECONDS = 1.5
@@ -126,3 +130,44 @@ def test_judge_keeps_minimum_timeout():
     judge.judge("アルゴス")
 
     assert sent[0]["timeout"] == MIN_TIMEOUT_SECONDS
+
+
+def test_judge_followup_sends_previous_turn_as_history():
+    """直前のやりとりを会話の履歴として渡し、長い応答は先頭だけにする。"""
+    judge, sent = _judge(FakeResponse(_content({"continues": True})))
+    long_reply = "晴れ" * MAX_PREVIOUS_REPLY_CHARS
+
+    decision = judge.judge_followup(ConversationTurn(" 今日の天気は? ", long_reply), " 明日の天気は? ")
+
+    assert decision.is_addressed is True
+    body = sent[0]["json"]
+    assert body["format"] == FOLLOWUP_RESPONSE_SCHEMA
+    assert [message["role"] for message in body["messages"]] == ["system", "user", "assistant", "user"]
+    assert body["messages"][1]["content"] == "今日の天気は?"
+    assert body["messages"][2]["content"] == long_reply[:MAX_PREVIOUS_REPLY_CHARS]
+    assert body["messages"][3]["content"] == "明日の天気は?"
+
+
+def test_judge_followup_reads_continues_answer():
+    """会話の続きでなければ False、答えの形が違えば判定できなかった結果にする。"""
+    turn = ConversationTurn("今日の天気は?", "晴れだよ")
+    judge, _ = _judge(FakeResponse(_content({"continues": False})))
+    assert judge.judge_followup(turn, "ママ、ご飯まだ?").is_addressed is False
+
+    judge, _ = _judge(FakeResponse(_content({"continues": "no"})))
+    assert judge.judge_followup(turn, "ママ、ご飯まだ?").reason == "bad_response"
+
+
+def test_last_conversation_turn_takes_latest_reply_and_its_request():
+    """最後の応答と、その前の利用者の依頼を取り出す。空の文と、応答で終わらない履歴は使わない。"""
+    messages = [
+        {"role": "user", "text": "前の依頼"},
+        {"role": "assistant", "text": "前の応答"},
+        {"role": "user", "text": "今日の天気は?"},
+        {"role": "assistant", "text": "晴れだよ"},
+        {"role": "assistant", "text": ""},
+    ]
+    assert last_conversation_turn(messages) == ConversationTurn("今日の天気は?", "晴れだよ")
+    assert last_conversation_turn([*messages, {"role": "user", "text": "途中"}]) is None
+    assert last_conversation_turn([{"role": "assistant", "text": "起動したよ"}]) is None
+    assert last_conversation_turn([]) is None

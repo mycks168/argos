@@ -10,7 +10,7 @@ import pytest
 from argos.config import AgentSlot, Settings
 from argos.core.app import ArgosApp, CodexProgressAnnouncer
 from argos.services.auth import hash_keyword
-from argos.services.wakeword.addressing import AddressingDecision, OllamaAddressingJudge
+from argos.services.wakeword.addressing import AddressingDecision, ConversationTurn, OllamaAddressingJudge
 
 
 class FakeTimer:
@@ -1898,6 +1898,10 @@ class _FakeAddressingJudge:
         self.judged.append(transcript)
         return AddressingDecision(self.is_addressed, 12.0, "judged" if self.is_addressed is not None else "timeout")
 
+    def judge_followup(self, previous, transcript):
+        self.judged.append((previous, transcript))
+        return AddressingDecision(self.is_addressed, 12.0, "judged" if self.is_addressed is not None else "timeout")
+
 
 def _intent_app(monkeypatch, tmp_path, transcript: str, is_addressed):
     """話しかけを判定する設定で、決まった判定を返す ARGOS を作る。"""
@@ -1969,21 +1973,48 @@ def test_intent_mode_skips_judge_without_wakeword(monkeypatch, tmp_path):
     assert app._addressing_judge.judged == []
 
 
-def test_intent_mode_filters_followup_utterance(monkeypatch, tmp_path):
-    """追いかけ受付でも、話しかけでない発話は黙って破棄し、候補にもしない。"""
-    app, handled = _intent_app(monkeypatch, tmp_path, "お父さん、それ取って", False)
+def test_intent_mode_filters_followup_by_previous_turn(monkeypatch, tmp_path):
+    """追いかけ受付の発話は、直前のやりとりの続きかで判定し、続きでなければ黙って破棄する。"""
+    app, handled = _intent_app(monkeypatch, tmp_path, "ママ、ご飯まだ?", False)
+    app._dashboard_state.add_message("user", "今日の天気は?")
+    app._dashboard_state.add_message("assistant", "晴れだよ")
     wav_path = tmp_path / "followup.wav"
     wav_path.write_bytes(b"dummy")
 
     app._process_wakeword_recording(str(wav_path), followup=True)
 
     assert handled == []
-    assert app._addressing_judge.judged == ["お父さん、それ取って"]
+    assert app._addressing_judge.judged == [(ConversationTurn("今日の天気は?", "晴れだよ"), "ママ、ご飯まだ?")]
     assert not (tmp_path / "candidates").exists()
 
     app._addressing_judge = _FakeAddressingJudge(True)
+    app._transcribe_wav = lambda _path: "明日の天気は?"
     app._process_wakeword_recording(str(wav_path), followup=True)
-    assert handled == ["お父さん、それ取って"]
+    assert handled == ["明日の天気は?"]
+
+
+def test_intent_mode_accepts_followup_without_previous_turn(monkeypatch, tmp_path):
+    """直前のやりとりが無ければ、判定せずに受け付ける。"""
+    app, handled = _intent_app(monkeypatch, tmp_path, "明日の天気は?", False)
+    wav_path = tmp_path / "followup.wav"
+    wav_path.write_bytes(b"dummy")
+
+    app._process_wakeword_recording(str(wav_path), followup=True)
+
+    assert handled == ["明日の天気は?"]
+    assert app._addressing_judge.judged == []
+
+
+def test_intent_mode_judges_restored_name_after_near_sound(monkeypatch, tmp_path):
+    """聞き違い（マルボス）で呼びかけとみなしたら、正しい名前に直した全文で判定する。"""
+    app, handled = _intent_app(monkeypatch, tmp_path, "ねぇ、マルボス、電気消して", True)
+    wav_path = tmp_path / "wake.wav"
+    _write_wav(wav_path, seconds=4.0)
+
+    app._process_wakeword_recording(str(wav_path))
+
+    assert app._addressing_judge.judged == ["ねぇ、アルゴス、電気消して"]
+    assert handled == ["電気消して"]
 
 
 def test_wakeword_recording_ignores_empty_transcript(monkeypatch, tmp_path):

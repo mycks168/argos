@@ -10,6 +10,8 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Literal
 
+from argos.services.wakeword.mora import Mora, is_all_hiragana, split_moras
+
 WakewordVerifyMode = Literal["off", "wakeword", "intent"]
 VERIFY_MODES: tuple[WakewordVerifyMode, ...] = ("off", "wakeword", "intent")
 YAML_OFF_AS_BOOLEAN = "false"
@@ -23,22 +25,37 @@ LONG_VOWEL_MARK = "ー"
 HALFWIDTH_SOUND_MARKS = ("ﾞ", "ﾟ")
 # 呼びかけの直後に続く区切り。呼びかけと一緒に取り除く。
 SEPARATOR_CHARACTERS = " \t\r\n　、。,.，．:：!！?？-‐～〜…"
+# 呼びかけに近い音とみなす照合を使う、呼びかけの最短の長さ（モーラ数）。
+# 短い名前では母音の並びが同じ言葉が多すぎる（「ナナ」に対する「ママ」など）ため。
+MIN_NEAR_SOUND_MORAS = 4
 
 
 @dataclass(frozen=True)
 class WakewordLocation:
-    """文字起こしの中で呼びかけがある範囲（元の文字列の位置）。"""
+    """文字起こしの中で呼びかけがある範囲（元の文字列の位置）と、当たった別名。
+
+    is_near_sound は、表記ではなく音が近いことで呼びかけとみなしたか（「マルボス」など）。
+    """
 
     start: int
     end: int
+    alias: str
+    is_near_sound: bool = False
 
 
 @dataclass(frozen=True)
 class AcceptedUtterance:
-    """処理へ進める発話。text は呼びかけを除いた本文。is_verified は呼びかけを確かめたか。"""
+    """処理へ進める発話。
+
+    text は呼びかけを除いた本文。is_verified は呼びかけを確かめたか。
+    transcript は、音が近いことで当たった箇所を別名に置き換えた文字起こしの全文
+    （話しかけの判定に渡す）。is_near_sound は音が近いことで呼びかけとみなしたか。
+    """
 
     text: str
     is_verified: bool
+    transcript: str = ""
+    is_near_sound: bool = False
 
 
 @dataclass(frozen=True)
@@ -53,13 +70,18 @@ def check_wakeword_utterance(
 ) -> AcceptedUtterance | RejectedUtterance:
     """ウェイクワードで受け付けた発話の文字起こしを、確かめ方に従って判定する。"""
     is_verifying = mode != "off"
-    location = find_wakeword(transcript, aliases)
+    location = find_wakeword(transcript, aliases, allow_near_sound=is_verifying)
     if is_verifying and location is None:
         return RejectedUtterance("wakeword_missing")
+    is_near_sound = location is not None and location.is_near_sound
+    if location is not None and is_near_sound:
+        # 聞き違えた箇所を別名に直し、エージェントと話しかけの判定には正しい名前で渡す
+        transcript = transcript[: location.start] + location.alias + transcript[location.end :]
+        location = WakewordLocation(location.start, location.start + len(location.alias), location.alias)
     text = remove_wakeword(transcript, location, allow_inner=is_verifying)
     if not text:
         return RejectedUtterance("wakeword_only")
-    return AcceptedUtterance(text, is_verifying)
+    return AcceptedUtterance(text, is_verifying, transcript.strip(), is_near_sound)
 
 
 def parse_verify_mode(value: str) -> WakewordVerifyMode:
@@ -73,12 +95,13 @@ def parse_verify_mode(value: str) -> WakewordVerifyMode:
     return normalized
 
 
-def find_wakeword(text: str, aliases: tuple[str, ...]) -> WakewordLocation | None:
+def find_wakeword(
+    text: str, aliases: tuple[str, ...], *, allow_near_sound: bool = False
+) -> WakewordLocation | None:
     """文字起こしの中で最初に現れる呼びかけの範囲を返す。無ければNoneを返す。
 
     全角・半角、大文字・小文字、ひらがな・カタカナの違いと伸ばす音（ー）は無視して照合する。
-    1文字の聞き違いまでは許さない。「アルゴリズム」のような仕事の言葉が呼びかけに
-    当たってしまうため。聞き違いの表記は呼びかけの別名（aliases）に足す。
+    表記で見つからず allow_near_sound が真なら、音が近い箇所（_find_near_sound）を探す。
     """
     folded_text, positions = _fold_with_positions(text)
     found: WakewordLocation | None = None
@@ -89,10 +112,53 @@ def find_wakeword(text: str, aliases: tuple[str, ...]) -> WakewordLocation | Non
         index = folded_text.find(folded_alias)
         if index < 0:
             continue
-        location = WakewordLocation(positions[index], positions[index + len(folded_alias) - 1] + 1)
+        location = WakewordLocation(positions[index], positions[index + len(folded_alias) - 1] + 1, alias)
         if found is None or location.start < found.start:
             found = location
+    if found is None and allow_near_sound:
+        found = _find_near_sound(folded_text, positions, aliases)
     return found
+
+
+def _find_near_sound(folded_text: str, positions: list[int], aliases: tuple[str, ...]) -> WakewordLocation | None:
+    """呼びかけと音が近い箇所を探す（「アルゴス」に対する「マルボス」など）。
+
+    モーラの数・各モーラの母音・最後のモーラが同じなら、子音だけの聞き違いとみなす。
+    1文字違いの照合と違い、「アルゴリズム」（母音が あ・う・お・い）は当たらない。
+    名前に依存しないよう、条件は別名のかな表記から作る。かなにできない別名（ARGOS）と、
+    MIN_NEAR_SOUND_MORAS 未満の短い別名は使わない。
+    """
+    text_moras = split_moras(folded_text)
+    found: WakewordLocation | None = None
+    for alias in aliases:
+        folded_alias, _ = _fold_with_positions(alias)
+        if not is_all_hiragana(folded_alias):
+            continue
+        alias_moras = [mora for mora in split_moras(folded_alias) if mora is not None]
+        if len(alias_moras) < MIN_NEAR_SOUND_MORAS:
+            continue
+        for window_start in range(len(text_moras) - len(alias_moras) + 1):
+            window = _near_sound_window(text_moras[window_start : window_start + len(alias_moras)], alias_moras)
+            if window is None:
+                continue
+            first, last = window[0], window[-1]
+            location = WakewordLocation(
+                positions[first.start], positions[last.start + len(last.text) - 1] + 1, alias, is_near_sound=True
+            )
+            if found is None or location.start < found.start:
+                found = location
+            break
+    return found
+
+
+def _near_sound_window(window: list[Mora | None], alias_moras: list[Mora]) -> list[Mora] | None:
+    """文字起こしのモーラの並びが、別名と母音の並び・最後のモーラで一致すればその並びを返す。"""
+    window_moras = [mora for mora in window if mora is not None]
+    if len(window_moras) != len(alias_moras):
+        return None
+    if [mora.vowel for mora in window_moras] != [mora.vowel for mora in alias_moras]:
+        return None
+    return window_moras if window_moras[-1].text == alias_moras[-1].text else None
 
 
 def remove_wakeword(text: str, location: WakewordLocation | None, *, allow_inner: bool) -> str:
