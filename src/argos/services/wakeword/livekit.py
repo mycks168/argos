@@ -255,6 +255,8 @@ class WakeWordListener:
         self._capture_sample_rate = max(1, int(capture_sample_rate))
         self._on_recording_ready = on_recording_ready
         self._on_detected = on_detected
+        # 最後に検知したときのスコア。正例の候補に、どれだけ確かな検知だったかを残すため。
+        self.last_detected_score: float | None = None
         self._on_followup_expired = on_followup_expired
         self._on_recording_audio = on_recording_audio
         self._followup_seconds = max(0.0, followup_seconds)
@@ -419,6 +421,7 @@ class WakeWordListener:
                     last_score_log = now
                 if score >= threshold:
                     log.info("ウェイクワード検知: score=%.4f threshold=%.4f", score, threshold)
+                    self.last_detected_score = score
                     self._append_score_log(score, threshold, detected=True)
                     self._followup_deadline = 0.0
                     if self._on_detected is not None:
