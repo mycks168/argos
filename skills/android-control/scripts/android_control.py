@@ -8,15 +8,15 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
-from pathlib import Path
+from dataclasses import replace
 
-import app_client
 import route_geometry
 import route_search
 import trip_state
 from app_client import AppCommand, EndpointError
+from navigation import TARGETS, add_stop, navigate, overview, stop
 from route_search import SearchError
+from skill_context import Context, Outcome
 from trip_state import Trip
 
 from argos.yaml_config import project_environment
@@ -39,79 +39,10 @@ MEDIA_REPLIES = {
 }
 
 
-@dataclass(frozen=True)
-class Outcome:
-    """操作の結果と、読み上げる文。"""
-
-    ok: bool
-    speech: str
-
-
-@dataclass(frozen=True)
-class Context:
-    """実行時の設定の読み口。"""
-
-    environ: Mapping[str, str]
-
-    @property
-    def state_path(self) -> Path:
-        """ナビの状態のファイル。"""
-        return trip_state.state_path(self.environ)
-
-    def load_trip(self) -> Trip:
-        """今のナビ。"""
-        return trip_state.load(self.state_path)
-
-    def save_trip(self, trip: Trip) -> None:
-        """ナビの状態を残す。"""
-        trip_state.save(self.state_path, trip)
-
-    def send(self, command: AppCommand, success: str, action: str) -> Outcome:
-        """アプリへ指示を送り、できなかったときは理由を添える。"""
-        result = app_client.send(app_client.load_endpoint(self.environ), command)
-        if result.ok:
-            return Outcome(True, success)
-        return Outcome(False, f"{action}できなかったよ。{result.reason}")
-
-
-def navigate(args: argparse.Namespace, context: Context) -> Outcome:
-    """ナビを始め、目的地を覚える。"""
-    trip = Trip(args.destination, tuple(args.waypoint or ()))
-    return _start(context, trip, f"{args.destination}へのナビを始めたよ。")
-
-
-def _start(context: Context, trip: Trip, success: str) -> Outcome:
-    """経由地つきでナビを始め、うまくいったら状態を残す。"""
-    command = AppCommand("navigate", {"destination": trip.destination, "waypoints": list(trip.waypoints)})
-    outcome = context.send(command, success, "ナビを開始")
-    if outcome.ok:
-        context.save_trip(trip)
-    return outcome
-
-
 def show_place(args: argparse.Namespace, context: Context) -> Outcome:
     """場所を地図に出す。"""
     command = AppCommand("show_place", {"query": args.query})
     return context.send(command, f"{args.query}を地図に出したよ。", "地図に表示")
-
-
-def overview(args: argparse.Namespace, context: Context) -> Outcome:
-    """目的地が言われなければ、ナビ中の目的地までのルート全体を出す。"""
-    trip = context.load_trip()
-    destination = args.destination or trip.destination
-    if not destination:
-        return Outcome(False, "どこまでのルートか分からないよ。目的地を教えてね。")
-    waypoints = list(trip.waypoints) if destination == trip.destination else []
-    command = AppCommand("route_overview", {"destination": destination, "waypoints": waypoints})
-    return context.send(command, f"{destination}までのルート全体を出したよ。", "ルートを表示")
-
-
-def stop(_args: argparse.Namespace, context: Context) -> Outcome:
-    """ナビを終え、目的地を忘れる。"""
-    outcome = context.send(AppCommand("stop_navigation"), "ナビを終わったよ。", "ナビを終了")
-    if outcome.ok:
-        context.save_trip(Trip())
-    return outcome
 
 
 def dashboard(_args: argparse.Namespace, context: Context) -> Outcome:
@@ -136,22 +67,24 @@ def media(args: argparse.Namespace, context: Context) -> Outcome:
 
 def along_route(args: argparse.Namespace, context: Context) -> Outcome:
     """ナビ中のルート沿いの施設を近い順に読み上げ、番号で選べるよう覚えておく。"""
-    trip = context.load_trip()
+    trips = context.load_trips()
+    trip = trips.current
     if not trip.destination:
         return Outcome(False, "ナビ中の目的地がないから、ルート沿いを探せないよ。")
     category = route_search.CATEGORIES[args.category]
     found = search_along(route_search.Services.from_environment(context.environ), trip, category)
     candidates = tuple(trip_state.Candidate(item.place.name, item.place.point.lat, item.place.point.lon,
                                             item.leg_index) for item in found)
-    context.save_trip(Trip(trip.destination, trip.waypoints, candidates))
+    context.save_trips(trips.with_current(replace(trip, candidates=candidates)))
     return Outcome(True, describe_candidates(category.label, found))
 
 
 def search_along(services: route_search.Services, trip: Trip,
                  category: route_search.Category) -> list[route_geometry.RoutePlace]:
-    """現在地から経由地・目的地までの道路沿いで、先にある施設を探す。"""
+    """現在地から経由地・目的地までの道路沿いで、先にある施設を探す。場所の決まった地点は座標で引く。"""
+    destination, waypoints = trip.route_queries()
     stops = [route_search.current_location(services)]
-    stops += [route_search.resolve(services, name) for name in (*trip.waypoints, trip.destination)]
+    stops += [route_search.resolve(services, name) for name in (*waypoints, destination)]
     route = route_search.fetch_route(services, stops)
     polyline = route_geometry.sample_ahead(route, SAMPLE_INTERVAL_M, SEARCH_AHEAD_M)
     places = route_search.fetch_places(services, category, polyline, SEARCH_RADIUS_M)
@@ -174,15 +107,6 @@ def spoken_distance(distance_m: float) -> str:
     return f"{distance_m / METERS_PER_KM:.1f}キロ"
 
 
-def add_stop(args: argparse.Namespace, context: Context) -> Outcome:
-    """読み上げた候補の1つを経由地にして、ナビを始め直す。"""
-    trip = context.load_trip()
-    if not 1 <= args.number <= len(trip.candidates):
-        return Outcome(False, "その番号の候補がないよ。もう一度ルート沿いを探してね。")
-    candidate = trip.candidates[args.number - 1]
-    return _start(context, trip.with_stop(candidate), f"{candidate.name}に寄ってから{trip.destination}へ向かうよ。")
-
-
 def build_parser() -> argparse.ArgumentParser:
     """サブコマンドごとに、実行する関数を handler に持たせる。"""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -198,6 +122,8 @@ def build_parser() -> argparse.ArgumentParser:
     navigation = add("navigate", navigate, "ナビを始める")
     navigation.add_argument("destination")
     navigation.add_argument("--waypoint", action="append", help="経由地（順に複数）")
+    navigation.add_argument("--target", choices=TARGETS, default="auto",
+                            help="送り先。auto=車のナビ、送れなければGoogleマップ")
     add("place", show_place, "場所を地図に出す").add_argument("query")
     add("overview", overview, "ルート全体を出す").add_argument("destination", nargs="?", default="")
     add("stop", stop, "ナビを終える")

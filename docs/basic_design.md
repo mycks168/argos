@@ -321,7 +321,7 @@ Runner起動時に状態ディレクトリへ `running`/`queued` のジョブが
 
 - 実行は `subprocess.run`（シェルなし）で、終了コード0を成功とする。引数は型・長さ・範囲・選択肢を検証し、知らない引数と制御文字ははじく。`uv run` は起動に約1秒かかるため使わず、`{python}` で直接動かす。
 - ツールが増えると判断が遅くなる（入力1トークン約0.12ms、出力1トークン約9ms。1ツール60トークンなら50個で約+360ms）。説明と例は短くする。増えすぎたら、分類を選んでからツールを選ぶ2段階にする。
-- 同梱の定義：`argos-screen-layout`（`screen_layout`）、`dashboard-overlay`（`dashboard_clear`・`rain_radar`）、`timer`（`timer_start`・`timer_list`・`timer_cancel`）、`android-control`（`car_navigate`・`car_show_place`・`car_route_overview`・`car_stop_navigation`・`car_show_screen`・`car_media`・`car_route_search`・`car_add_stop`）。
+- 同梱の定義：`argos-screen-layout`（`screen_layout`）、`dashboard-overlay`（`dashboard_clear`・`rain_radar`）、`timer`（`timer_start`・`timer_list`・`timer_cancel`）、`android-control`（`car_navigate`（`target` で送り先）・`car_show_place`・`car_route_overview`・`car_stop_navigation`・`car_show_screen`・`car_media`・`car_route_search`・`car_add_stop`）。
 
 タイマー（`skills/timer`）：
 
@@ -335,11 +335,14 @@ Runner起動時に状態ディレクトリへ `running`/`queued` のジョブが
 
 車のスマホの操作（`skills/android-control`）：
 
-- 車のスマホで動く argos-android の受け口（`POST <android.url>/api/command`、`Authorization: Bearer <android.token_file の中身>`）へ JSON の指示を送る。指示は `navigate`（`destination`・`waypoints`）・`show_place`（`query`）・`route_overview`・`stop_navigation`・`show_dashboard`・`show_map`・`open_spotify`（`uri`）・`media`（`action`）。応答は `{"ok", "reason"}` で、できなかったときは `reason` を読み上げる文に含める。仕様は argos-android の基本設計（IF-06）。
+- 車のスマホで動く argos-android の受け口（`POST <android.url>/api/command`、`Authorization: Bearer <android.token_file の中身>`）へ JSON の指示を送る。指示は `navigate`（`destination`・`waypoints`）・`car_navi`（`destination`・`waypoints`。地点は名前か `{"name", "latitude", "longitude"}`）・`show_place`（`query`）・`route_overview`・`stop_navigation`・`show_dashboard`・`show_map`・`open_spotify`（`uri`）・`media`（`action`）。応答は `{"ok", "reason"}` で、できなかったときは `reason` を読み上げる文に含める。`car_navi` の応答には、アプリが場所を決めた地点（`places`: 名前・住所・座標）が入る。仕様は argos-android の基本設計（IF-06）。
+- 車のナビへの送信（`car_navi`）は、argos-android が別アプリ「ナビ送り」に頼んで行う。ARGOS はどちらのアプリの有無も前提にしない。古い argos-android（`car_navi` を知らない）・ナビ送りが無い・車のナビがつながっていない、のどれも `car_navi` の失敗として返り、Google マップに切り替える。待ち時間は 40 秒（アプリが場所を調べ、ナビ送りの受付を待つため）、ツールの制限は 60 秒。
+- `navigate --target auto|car|maps`：`auto`（既定）は車のナビに送り、失敗したら理由を添えて Google マップで案内する。`car` は車のナビだけ、`maps` は Google マップだけ。車のナビに送れたら、目的地の住所を読み上げる文に添える。
 - `scripts/android_control.py` のサブコマンドで操作する。標準出力の最後の行が読み上げる文、失敗は終了コード1。受け口の設定がない・つながらないときも、その旨を読み上げる文にする。
-- ナビの目的地・経由地を `~/.local/state/argos/android-trip.json` に残し、ルート全体の表示（目的地の省略時）とルート沿いの検索に使う。ナビの終了で消す。
+- ナビの目的地・経由地を、Google マップ（`maps`）と車のナビ（`car`）の別に `~/.local/state/argos/android-trip.json` に残し、最後に使った方（`active`）も残す。両方で別の目的地を案内できるようにするため。ルート全体の表示（目的地の省略時）・ルート沿いの検索・経由地の追加は、最後に使った方に対して行う。車のナビは、アプリが返した地点の座標（`places`）も残し、ルート全体の表示とルート沿いの検索は座標で引く（国土地理院の住所検索は、施設の名前で別の場所を返すことがあるため）。
+- ナビの終了（`stop`）は Google マップのナビだけを終え、その目的地を消す。車のナビの案内は止められないため、そう読み上げる。車のナビが残っていれば、それを最後に使った方にする。
 - ルート沿いの検索（`along-route <種類>`）：現在地（ダッシュボードの `/api/location`）→経由地→目的地の道路沿いの経路を OSRM（`location.osrm_url`）で引く。地名は国土地理院の住所検索で座標にする（「緯度,経度」はそのまま）。経路を500m間隔・先の50kmまで間引いた折れ線から500m以内の施設を Overpass（`around`）で探し、最も近い経路上の点で道のりを決めて、現在地より先のものを近い順に3件答える。名前のない施設は読み上げられないため除き、支店名があれば添える。
-- 答えた候補（名前・座標・何番目の経由地の手前か）を状態に残し、`add-stop <番号>` で経由地に入れてナビを始め直す。経由地は Google マップが別の店舗に解決しないよう座標で渡す。
+- 答えた候補（名前・座標・何番目の経由地の手前か）を状態に残し、`add-stop <番号>` で経由地に入れてナビを始め直す。経由地は Google マップが別の店舗に解決しないよう座標で渡す。車のナビでは、経由地を足した経路を全部の地点の座標で `car_navi` に送り直す（車のナビは送るたびに経路を置き換えるため）。車のナビの経由地は4か所まで。
 - 公開の Overpass は、`Accept` のない要求やツール名だけの User-Agent を 406 で拒むため、`Accept: */*` とアプリ名の User-Agent を付ける。混んでいると30秒を超えるため、待ち時間は45秒、ツールの制限は90秒。
 
 `argos-tool`（エージェント向け）：

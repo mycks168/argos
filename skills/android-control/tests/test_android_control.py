@@ -11,7 +11,7 @@ import route_search
 import trip_state
 from conftest import FakeApp
 from route_geometry import Place, Point, Route
-from trip_state import Candidate, Trip
+from trip_state import Candidate, Trip, Trips
 
 ORIGIN = Point(35.0, 139.0)
 Capture = pytest.CaptureFixture[str]
@@ -46,9 +46,14 @@ def test_unreadable_config_is_reported_without_operating(monkeypatch: pytest.Mon
     assert not fake_app.received
 
 
-def saved(environ: dict[str, str]) -> Trip:
+def saved(environ: dict[str, str]) -> Trips:
     """保存されたナビの状態。"""
     return trip_state.load(Path(environ["ARGOS_ANDROID_STATE_PATH"]))
+
+
+def remember(environ: dict[str, str], trips: Trips) -> None:
+    """ナビの状態を用意する。"""
+    trip_state.save(Path(environ["ARGOS_ANDROID_STATE_PATH"]), trips)
 
 
 class SimpleCase(NamedTuple):
@@ -78,13 +83,13 @@ def test_simple_commands(capsys: Capture, environ: Environ, fake_app: FakeApp, c
 
 
 def test_navigate_overview_and_stop_track_destination(capsys: Capture, environ: Environ, fake_app: FakeApp) -> None:
-    """ナビで目的地を覚え、ルート全体の表示に使い、ナビの終了で忘れる。"""
-    assert run(capsys, environ, "navigate", "箱根湯本駅", "--waypoint", "小田原駅")[0] == 0
-    assert saved(environ) == Trip("箱根湯本駅", ("小田原駅",))
+    """マップのナビで目的地を覚え、ルート全体の表示に使い、ナビの終了で忘れる。"""
+    assert run(capsys, environ, "navigate", "箱根湯本駅", "--waypoint", "小田原駅", "--target", "maps")[0] == 0
+    assert saved(environ) == Trips(Trip("箱根湯本駅", ("小田原駅",)))
     assert run(capsys, environ, "overview") == (0, "箱根湯本駅までのルート全体を出したよ。")
     assert run(capsys, environ, "overview", "熱海駅")[0] == 0
     assert run(capsys, environ, "stop") == (0, "ナビを終わったよ。")
-    assert saved(environ) == Trip()
+    assert saved(environ) == Trips()
     assert fake_app.received == [
         {"command": "navigate", "destination": "箱根湯本駅", "waypoints": ["小田原駅"]},
         {"command": "route_overview", "destination": "箱根湯本駅", "waypoints": ["小田原駅"]},
@@ -96,10 +101,10 @@ def test_navigate_overview_and_stop_track_destination(capsys: Capture, environ: 
 def test_refusal_is_spoken_and_keeps_state(capsys: Capture, environ: Environ, fake_app: FakeApp) -> None:
     """アプリができなかったときは理由を読み上げ、終了コード 1 で状態を変えない。"""
     fake_app.reply = {"ok": False, "reason": "Google マップがありません"}
-    code, speech = run(capsys, environ, "navigate", "箱根湯本駅")
+    code, speech = run(capsys, environ, "navigate", "箱根湯本駅", "--target", "maps")
     assert code == 1
     assert speech == "ナビを開始できなかったよ。Google マップがありません"
-    assert saved(environ) == Trip()
+    assert saved(environ) == Trips()
     assert run(capsys, environ, "stop")[0] == 1
 
 
@@ -136,7 +141,7 @@ def fake_search(monkeypatch: pytest.MonkeyPatch, places: list[Place]) -> list[li
 def test_along_route_then_add_stop(capsys: Capture, environ: Environ, fake_app: FakeApp,
                                    monkeypatch: pytest.MonkeyPatch) -> None:
     """ルート沿いの候補を読み上げて覚え、選んだ番号を経由地にしてナビし直す。"""
-    trip_state.save(Path(environ["ARGOS_ANDROID_STATE_PATH"]), Trip("箱根湯本駅", ("小田原駅",)))
+    remember(environ, Trips(Trip("箱根湯本駅", ("小田原駅",))))
     routed = fake_search(monkeypatch, [
         Place("出光 箱根店", Point(35.015, 139.0)),
         Place("ENEOS 湯本店", Point(35.005, 139.0)),
@@ -146,19 +151,19 @@ def test_along_route_then_add_stop(capsys: Capture, environ: Environ, fake_app: 
     assert speech == ("ルート沿いのガソリンスタンドは、1番 ENEOS 湯本店（600メートル先）、"
                       "2番 出光 箱根店（1.7キロ先）。寄るなら番号で教えてね。")
     assert len(routed[0]) == 3
-    assert saved(environ).candidates[0] == Candidate("ENEOS 湯本店", 35.005, 139.0, 0)
+    assert saved(environ).maps.candidates[0] == Candidate("ENEOS 湯本店", 35.005, 139.0, 0)
     code, speech = run(capsys, environ, "add-stop", "2")
     assert (code, speech) == (0, "出光 箱根店に寄ってから箱根湯本駅へ向かうよ。")
     assert fake_app.received[-1] == {"command": "navigate", "destination": "箱根湯本駅",
                                      "waypoints": ["小田原駅", "35.015000,139.000000"]}
-    assert saved(environ).candidates == ()
+    assert saved(environ).maps.candidates == ()
 
 
 def test_along_route_without_results_or_destination(capsys: Capture, environ: Environ,
                                                     monkeypatch: pytest.MonkeyPatch) -> None:
     """ナビしていなければ探さない。見つからなければその旨を読み上げる。"""
     assert run(capsys, environ, "along-route", "fuel")[0] == 1
-    trip_state.save(Path(environ["ARGOS_ANDROID_STATE_PATH"]), Trip("箱根湯本駅"))
+    remember(environ, Trips(Trip("箱根湯本駅")))
     fake_search(monkeypatch, [])
     expected = (0, "ルート沿い500メートル以内にトイレは見つからなかったよ。")
     assert run(capsys, environ, "along-route", "toilets") == expected
@@ -172,7 +177,7 @@ def test_add_stop_with_unknown_number(capsys: Capture, environ: Environ, fake_ap
 
 def test_search_failure_is_spoken(capsys: Capture, environ: Environ, monkeypatch: pytest.MonkeyPatch) -> None:
     """検索に失敗したら、その理由を読み上げる。"""
-    trip_state.save(Path(environ["ARGOS_ANDROID_STATE_PATH"]), Trip("箱根湯本駅"))
+    remember(environ, Trips(Trip("箱根湯本駅")))
 
     def unavailable(_services: route_search.Services) -> Point:
         """現在地が取れない。"""
