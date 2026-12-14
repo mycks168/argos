@@ -28,6 +28,8 @@ class FakeApp:
     url: str = ""
     status: int = 200
     reply: object = field(default_factory=lambda: {"ok": True, "reason": ""})
+    # 指示の種類ごとの応答。無い種類には reply を返す。
+    replies: dict[str, object] = field(default_factory=dict)
     raw_reply: bytes | None = None
     received: list[dict] = field(default_factory=list)
     authorizations: list[str] = field(default_factory=list)
@@ -48,9 +50,11 @@ def fake_app() -> Iterator[FakeApp]:
     def answer(environ: dict, start_response: Callable[[str, list[tuple[str, str]]], object]) -> list[bytes]:
         """本文と認証ヘッダーを記録し、決めておいた応答を返す。"""
         length = int(environ.get("CONTENT_LENGTH") or "0")
-        app.received.append(json.loads(environ["wsgi.input"].read(length)))
+        command = json.loads(environ["wsgi.input"].read(length))
+        app.received.append(command)
         app.authorizations.append(environ.get("HTTP_AUTHORIZATION", ""))
-        body = app.raw_reply if app.raw_reply is not None else json.dumps(app.reply).encode()
+        reply = app.replies.get(command.get("command"), app.reply)
+        body = app.raw_reply if app.raw_reply is not None else json.dumps(reply).encode()
         start_response(f"{app.status} STATUS", [("Content-Length", str(len(body)))])
         return [body]
 

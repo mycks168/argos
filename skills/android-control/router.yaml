@@ -3,15 +3,22 @@
 # 文字列の引数は "--" の後ろに置き、"-" で始まる値がオプションと取り違えられないようにする。
 tools:
   - name: car_navigate
-    description: 車のスマホのGoogleマップで、目的地までのナビを始める
+    description: 目的地までのナビを始める。車のナビに送り、送れなければ車のスマホのGoogleマップで案内する
     params:
       destination:
         type: string
         max_length: 60
         description: 発話に出てきた目的地の名前
-    command: ["{python}", "{skill_dir}/scripts/android_control.py", "navigate", "--", "{destination}"]
+      target:
+        type: enum
+        required: false
+        choices: [car, maps]
+        description: 送り先を言われたときだけ。car=車のナビ（「車のナビで」）、maps=スマホのGoogleマップ（「マップで」「スマホで」）
+    command: ["{python}", "{skill_dir}/scripts/android_control.py", "navigate", "--target={target}", "--", "{destination}"]
     reply: "{stdout}"
-    examples: [箱根湯本駅までナビして]
+    # 車のナビへの送信（アプリが場所を調べ、ナビ送りの受付を待つ。最長40秒）と、送れないときのGoogleマップを合わせた時間。
+    timeout_seconds: 60
+    examples: [箱根湯本駅までナビして, 車のナビで道の駅もっくる新城, マップでコンビニまでナビして]
   - name: car_show_place
     description: 車のスマホのGoogleマップで、場所を検索して表示する（ナビは始めない）
     params:
@@ -34,7 +41,7 @@ tools:
     reply: "{stdout}"
     examples: [ルート全体見せて]
   - name: car_stop_navigation
-    description: 車のスマホのGoogleマップのナビを終える
+    description: 車のスマホのGoogleマップのナビを終える（車のナビの案内は止められない）
     command: ["{python}", "{skill_dir}/scripts/android_control.py", "stop"]
     reply: "{stdout}"
     examples: [案内をやめて]
@@ -59,7 +66,7 @@ tools:
     reply: "{stdout}"
     examples: [音楽止めて, 次の曲]
   - name: car_route_search
-    description: ナビ中のルート沿い（500m以内、現在地より先）の施設を、近い順に3件まで番号つきで答える
+    description: 最後に始めたナビのルート沿い（500m以内、現在地より先）の施設を、近い順に3件まで番号つきで答える
     params:
       category:
         type: enum
@@ -70,7 +77,7 @@ tools:
     timeout_seconds: 90
     examples: [途中のガソリンスタンドを探して, ルート沿いにコンビニある？]
   - name: car_add_stop
-    description: 直前に答えたルート沿いの候補を、番号で選んで経由地にし、ナビを始め直す
+    description: 直前に答えたルート沿いの候補を、番号で選んで経由地にし、最後に始めたナビ（車のナビかGoogleマップ）の経路を入れ直す
     params:
       number:
         type: integer
@@ -79,4 +86,5 @@ tools:
         description: 候補の番号
     command: ["{python}", "{skill_dir}/scripts/android_control.py", "add-stop", "{number}"]
     reply: "{stdout}"
+    timeout_seconds: 60
     examples: [2番に寄って]
