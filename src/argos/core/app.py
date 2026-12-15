@@ -9,11 +9,11 @@ import json
 import logging
 import queue
 import random
-import re
 import signal
 import tempfile
 import threading
 import time
+import wave
 from collections import OrderedDict
 from collections.abc import Callable, Generator, Iterable, Iterator
 from contextlib import nullcontext
@@ -24,7 +24,6 @@ from typing import Any, Protocol, cast
 from argos.config import (
     DEFAULT_AGENT_PROGRESS_START_PHRASES,
     DEFAULT_AGENT_PROGRESS_WAIT_PHRASES,
-    DEFAULT_WAKEWORD_ALIASES,
     AgentSlot,
     Settings,
     resolve_agent_slot_model,
@@ -86,7 +85,9 @@ from argos.services.tts.cache import TTSCacheManager
 from argos.services.tts.filter import TtsFilterClient
 from argos.services.tts.kokoro import KokoroClient
 from argos.services.tts.voicevox import VoicevoxClient
-from argos.services.wakeword import WakeWordListener, save_false_positive_candidate
+from argos.services.wakeword import WakeWordListener, save_false_positive_candidate, save_positive_candidate
+from argos.services.wakeword.addressing import OllamaAddressingJudge, last_conversation_turn
+from argos.services.wakeword.verification import RejectedUtterance, check_wakeword_utterance
 from argos.services.wakeword.livekit import SAMPLE_RATE as WAKEWORD_SAMPLE_RATE
 from argos.yaml_config import default_config_path
 
@@ -494,6 +495,19 @@ class ArgosApp:
         self._wakeword_listener: WakeWordListener | None = None
         self._wakeword_recording = threading.Event()
         self._wakeword_ptt_hold = threading.Event()
+        # 呼びかけを文字起こしで確かめるまでの間。誤検知で相槌を鳴らさないよう、この間は鳴らさない。
+        self._wakeword_awaiting_verification = threading.Event()
+        # ウェイクワードの録音中にPTTが押されたか。押したなら話す意思がはっきりしているので確かめない。
+        self._wakeword_confirmed_by_ptt = threading.Event()
+        self._addressing_judge = (
+            OllamaAddressingJudge(
+                url=settings.wakeword_intent_ollama_url,
+                model=settings.wakeword_intent_model,
+                timeout_seconds=settings.wakeword_intent_timeout_seconds,
+            )
+            if settings.wakeword_verify == "intent"
+            else None
+        )
         self._gpio: GpioPttInput | None = None
         self._bluetooth_media: BluetoothMediaInput | None = None
         self._profile_inputs: list[ProfileInput] = []
@@ -507,7 +521,6 @@ class ArgosApp:
         # ノブで回した音量は、回し終わってからまとめて保存し、書き込み回数を減らす。
         self._volume_save_timer: threading.Timer | None = None
         self._volume_save_lock = threading.Lock()
-        self._wakeword_pattern = build_wakeword_pattern(settings.wakeword_aliases)
         self._dashboard_state.set_audio_muted(initial_muted)
 
     def _create_audio_input_stream(self, settings: Settings, audio_devices: Iterable[str]) -> AudioInputStream | None:
@@ -954,6 +967,8 @@ class ArgosApp:
         if self._wakeword_recording.is_set():
             log.info("ウェイクワード録音中のPTT押下を発話継続として扱います")
             self._wakeword_ptt_hold.set()
+            self._wakeword_confirmed_by_ptt.set()
+            self._wakeword_awaiting_verification.clear()
             generation = self._cancel_active_audio()
             if self._is_auth_locked():
                 self._status.set(generation, "auth_listening", "本人確認録音中")
@@ -1216,6 +1231,11 @@ class ArgosApp:
         log.info("追いかけ受付の発話を受け取りました" if followup else "ウェイクワード検知を受け取りました")
         self._wakeword_recording.set()
         self._wakeword_ptt_hold.clear()
+        self._wakeword_confirmed_by_ptt.clear()
+        if followup or self._settings.wakeword_verify == "off":
+            self._wakeword_awaiting_verification.clear()
+        else:
+            self._wakeword_awaiting_verification.set()
         generation = self._cancel_active_audio()
         if self._is_auth_locked():
             self._status.set(generation, "auth_listening", "本人確認録音中")
@@ -1232,6 +1252,7 @@ class ArgosApp:
         if self._shutdown.is_set() or not self._is_microphone_enabled():
             if stream is not None:
                 stream.close()
+            self._wakeword_awaiting_verification.clear()
             self._remove_recording_file(wav_path)
             return
         generation = self._status.current_generation()
@@ -1288,23 +1309,28 @@ class ArgosApp:
                     self._auth_coord.ensure_authenticated("", token)
                     return
                 if not followup:
-                    self._save_wakeword_false_positive(wav_path, "stt_empty", "", level)
+                    self._save_wakeword_false_positive(wav_path, "stt_empty", level)
                 self._dashboard_state.add_error_notification("文字起こし", "音声を認識できませんでした。")
                 return
-            # 追いかけ受付ではウェイクワードを言っていないため、呼びかけ必須/除去は行わない
+            # 追いかけ受付ではウェイクワードを言っていないため、呼びかけの確かめと除去は行わない
             if not followup:
-                if self._settings.wakeword_require_stt_wakeword and not _has_leading_wakeword(transcript, self._wakeword_pattern):
-                    log.info("STT結果に呼びかけがないためウェイクワード検知を破棄します: %s", transcript)
-                    self._save_wakeword_false_positive(wav_path, "wakeword_missing", transcript, level)
-                    self._dashboard_state.add_notification("ウェイクワード", "呼びかけを確認できなかったため破棄しました。", source="ARGOS")
+                verify_mode = "off" if self._wakeword_confirmed_by_ptt.is_set() else self._settings.wakeword_verify
+                checked = check_wakeword_utterance(transcript, self._settings.wakeword_aliases, verify_mode)
+                if isinstance(checked, RejectedUtterance):
+                    self._reject_wakeword_utterance(wav_path, checked.reason, level)
                     return
-                original_transcript = transcript
-                transcript = _strip_leading_wakeword(transcript, self._wakeword_pattern)
-                if not transcript:
-                    log.info("ウェイクワード除去後の文字起こし結果が空でした: wav=%s RMS=%.1f", wav_path, level)
-                    self._save_wakeword_false_positive(wav_path, "wakeword_only", original_transcript, level)
-                    self._dashboard_state.add_error_notification("文字起こし", "呼びかけ以外の音声を認識できませんでした。")
+                if checked.is_verified:
+                    # 話題に出しただけの「アルゴス」も、音としては本物の呼びかけなので正例にする
+                    log.info("文字起こしで呼びかけを確かめました: near_sound=%s", checked.is_near_sound)
+                    self._save_wakeword_positive(wav_path)
+                if verify_mode == "intent" and not self._is_addressed_to_argos(checked.transcript):
+                    log.info("ARGOSへの話しかけではないため、ウェイクワードの検知を破棄します")
                     return
+                transcript = checked.text
+            elif self._settings.wakeword_verify == "intent" and not self._continues_conversation(transcript):
+                # 応答のあとに家族へ返した言葉を、依頼として拾わない。呼びかけを含まないので候補にもしない
+                log.info("追いかけ受付の発話はARGOSとの会話の続きではないため破棄します")
+                return
             if self._auth_coord.ensure_authenticated(transcript, token):
                 self._greet_on_interaction()
                 self._handle_transcript(transcript, stream)
@@ -1319,13 +1345,57 @@ class ArgosApp:
                 self._save_stream_debug_recording(wav_path, stream, "followup" if followup else "wakeword")
             self._wakeword_recording.clear()
             self._wakeword_ptt_hold.clear()
+            self._wakeword_awaiting_verification.clear()
             self._remove_recording_file(wav_path)
             self._status.finish(token)
         # 応答が完了したら、次の発話を待つ追いかけ受付窓を開く（継続会話）
         if handled:
             self._arm_followup_window()
 
-    def _save_wakeword_false_positive(self, wav_path: str, reason: str, transcript: str, rms: float) -> None:
+    def _is_addressed_to_argos(self, transcript: str) -> bool:
+        """発話がARGOSへの話しかけかを判定する。判定できなかったときは受け付ける。
+
+        判定のLLMが止まっていても、呼びかけには応答できるようにするため。
+        """
+        if self._addressing_judge is None:
+            return True
+        decision = self._addressing_judge.judge(transcript)
+        log.info(
+            "話しかけの判定: addressed=%s reason=%s elapsed=%.0fms",
+            decision.is_addressed,
+            decision.reason,
+            decision.elapsed_ms,
+        )
+        return decision.is_addressed is not False
+
+    def _continues_conversation(self, transcript: str) -> bool:
+        """応答直後の発話が、直前のやりとりの続きかを判定する。判定できなかったときは受け付ける。"""
+        if self._addressing_judge is None:
+            return True
+        previous = last_conversation_turn(self._dashboard_state.snapshot()["messages"])
+        if previous is None:
+            return True
+        decision = self._addressing_judge.judge_followup(previous, transcript)
+        log.info(
+            "会話の続きの判定: continues=%s reason=%s elapsed=%.0fms",
+            decision.is_addressed,
+            decision.reason,
+            decision.elapsed_ms,
+        )
+        return decision.is_addressed is not False
+
+    def _reject_wakeword_utterance(self, wav_path: str, reason: str, rms: float) -> None:
+        """呼びかけを確かめられなかった発話を破棄し、誤検知の候補として残す。
+
+        呼びかけが無いときは、テレビや会話への誤反応なので、読み上げも通知もせずに待機へ戻す。
+        """
+        # 文字起こしの本文は家族や仕事の会話を含むため、ログに出さない
+        log.info("ウェイクワードの検知を破棄します: reason=%s RMS=%.1f", reason, rms)
+        self._save_wakeword_false_positive(wav_path, reason, rms)
+        if reason == "wakeword_only":
+            self._dashboard_state.add_error_notification("文字起こし", "呼びかけ以外の音声を認識できませんでした。")
+
+    def _save_wakeword_false_positive(self, wav_path: str, reason: str, rms: float) -> None:
         """破棄したウェイクワード録音を再学習候補として退避する。"""
         if not self._settings.wakeword_false_positive_capture:
             return
@@ -1334,12 +1404,27 @@ class ArgosApp:
                 wav_path,
                 self._settings.wakeword_false_positive_dir,
                 reason=reason,
-                transcript=transcript,
                 rms=rms,
             )
             log.info("ウェイクワード誤検知候補を保存しました: %s", saved_dir)
         except (OSError, ValueError) as exc:
             log.warning("ウェイクワード誤検知候補を保存できませんでした: %s", exc)
+
+    def _save_wakeword_positive(self, wav_path: str) -> None:
+        """呼びかけと確かめた録音の検知直前の音声を、正例の候補として退避する。"""
+        if not self._settings.wakeword_positive_capture:
+            return
+        listener = self._wakeword_listener
+        try:
+            saved_dir = save_positive_candidate(
+                wav_path,
+                self._settings.wakeword_false_positive_dir,
+                pre_roll_seconds=self._settings.wakeword_pre_roll_seconds,
+                score=listener.last_detected_score if listener is not None else None,
+            )
+            log.info("ウェイクワード正例候補を保存しました: %s", saved_dir)
+        except (OSError, ValueError, EOFError, wave.Error) as exc:
+            log.warning("ウェイクワード正例候補を保存できませんでした: %s", exc)
 
     def _should_continue_wakeword_recording(self) -> bool:
         """PTT押下でウェイクワード後録音を継続するか返す。"""
@@ -2058,6 +2143,8 @@ class ArgosApp:
             return "他アプリの音声を優先して保留中"
         if self._audio.is_playing:
             return "ほかの音を再生中"
+        if self._wakeword_awaiting_verification.is_set():
+            return "呼びかけを確かめる前"
         status = self._dashboard_state.status_code()
         if status not in ("listening", "auth_listening"):
             return f"録音中ではない（status={status}）"
@@ -2716,23 +2803,3 @@ def _uses_stt_stream(settings: Settings) -> bool:
 def _app_slot_key(name: str, provider: str) -> str:
     """アプリ内部で使うスロットキーを作る。"""
     return f"{provider}\0{name}"
-
-
-def build_wakeword_pattern(aliases: tuple[str, ...]) -> re.Pattern[str]:
-    """設定されたウェイクワード別名から、先頭の呼びかけを検出する正規表現を作る。"""
-    alternatives = "|".join(re.escape(alias) for alias in aliases if alias) or "(?!)"
-    return re.compile(rf"^\s*(?:{alternatives})[\s、。,.，．:：!！?？-]*")
-
-
-# 既定別名から作った後方互換用のモジュールパターン。
-_LEADING_WAKEWORD_PATTERN = build_wakeword_pattern(DEFAULT_WAKEWORD_ALIASES)
-
-
-def _strip_leading_wakeword(text: str, pattern: re.Pattern[str] = _LEADING_WAKEWORD_PATTERN) -> str:
-    """ウェイクワード経由STTの先頭に混ざった呼びかけだけを除去する。"""
-    return pattern.sub("", text, count=1).strip()
-
-
-def _has_leading_wakeword(text: str, pattern: re.Pattern[str] = _LEADING_WAKEWORD_PATTERN) -> bool:
-    """STT結果が呼びかけから始まるかを判定する。"""
-    return bool(pattern.match(text))
