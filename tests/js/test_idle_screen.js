@@ -268,6 +268,25 @@ test("resumed では知らせを返さずに数え直し、不正な知らせは
   assert.equal(env.timers.get(screen.timer).delay, 30000);
 });
 
+test("ptt はアプリの録音の始まりと終わりを会話画面へ渡し、形の不正なものは渡さない", () => {
+  environment();
+  const host = fakeHost();
+  const recordings = [];
+  new Screen({url:"", timeoutMs:600000, host, onHostPtt:isRecording => recordings.push(isRecording)});
+  host.receive(JSON.stringify({type:"ptt", recording:true}));
+  host.receive(JSON.stringify({type:"ptt", recording:"true"}));
+  host.receive(JSON.stringify({type:"ptt"}));
+  host.receive(JSON.stringify({type:"ptt", recording:false}));
+  assert.deepEqual(recordings, [true, false]);
+});
+
+test("ptt を受けても、会話画面が受け口を持たなければ何もしない", () => {
+  environment();
+  const host = fakeHost();
+  new Screen({url:"", timeoutMs:600000, host});
+  assert.doesNotThrow(() => host.receive(JSON.stringify({type:"ptt", recording:true})));
+});
+
 test("ブラウザの ArgosHost を使い、送れなくても会話画面は動く。なければ従来どおり", () => {
   const env = environment();
   global.ArgosHost = {addEventListener() {}, postMessage() {throw new Error("閉じたページ");}};

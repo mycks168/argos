@@ -17,6 +17,22 @@ function displayCode(inFlightTextSlots, statusCode = "thinking", currentAgentSlo
   return vm.runInContext("displayStatus.code", context);
 }
 
+/** 配布HTMLのブラウザ側の状態（録音・処理・再生・アプリのPTT）を、同じ評価環境で選ぶ。 */
+function browserCode(voiceState, hostPttRecording) {
+  const context = {voiceState, hostPttRecording};
+  vm.createContext(context);
+  const begin = html.indexOf("const browserStatus = {");
+  const end = html.indexOf("const displayStatus = browserStatus", begin);
+  vm.runInContext(html.slice(begin, end), context);
+  return vm.runInContext("browserStatus?.code ?? null", context);
+}
+
+test("アプリのPTTで録音している間は、母艦の返事を待たずに録音中の枠を出す", () => {
+  assert.equal(browserCode("idle", true), "listening");
+  assert.equal(browserCode("idle", false), null);
+  assert.equal(browserCode("playing", true), "speaking", "ブラウザ自身の状態を優先する");
+});
+
 test("録音非対応ならエラーだけを出し、再生音声を取り消さない", async () => {
   let cancelled = 0;
   let errorMessage = "";

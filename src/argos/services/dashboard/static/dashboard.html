@@ -1385,6 +1385,9 @@
     let voiceStream = null;
     let voiceChunks = [];
     let voiceState = "idle";
+    // アプリ（argos-android）のPTTで録音している間。母艦の「録音中」が回線越しに届くまでも、同じ枠を出すため。
+    let hostPttRecording = false;
+    let latestState = null;
     let voiceSlotKey = "";
     let voiceOperationSequence = 0;
     let voiceRecorderOperation = 0;
@@ -1553,6 +1556,10 @@
     let splashTimer = null;
     const idleScreen = new ArgosIdleScreen.Screen({
       ...__ARGOS_IDLE_CONFIG__, timeoutMs: screensaverTimeoutMs, root: screensaver,
+      onHostPtt: isRecording => {
+        hostPttRecording = isRecording;
+        if (latestState) render(latestState);
+      },
       isBusy: () => voiceState !== "idle" || ArgosIdleScreen.isActiveStatus(document.body.dataset.statusCode)
         || Boolean(currentCenterAlertId)
         || document.getElementById("settings-modal").style.display !== "none"
@@ -1680,6 +1687,7 @@
     }
     centerAlert.addEventListener("click", closeCenterAlert);
     function render(state) {
+      latestState = state;
       if (state.agent?.name && state.agent?.provider) consoleView.setSlot(state.agent);
       const activeAgentSlot = (state.slots || []).find(slot => slot.active);
       currentAgentSlotKey = activeAgentSlot
@@ -1691,7 +1699,7 @@
         recording: {code: "listening", label: "録音中"},
         processing: {code: "thinking", label: "音声を処理中"},
         playing: {code: "speaking", label: "回答を再生中"},
-      }[voiceState];
+      }[voiceState] || (hostPttRecording ? {code: "listening", label: "録音中"} : null);
       const displayStatus = browserStatus || (
         currentAgentSlotBusy && state.status.code === "ready"
           ? {code: "thinking", label: "考え中"}
