@@ -18,21 +18,23 @@ import requests
 log = logging.getLogger(__name__)
 
 # 判定の基準だけを書き、例文は入れない。例文の言い回しに判定が引きずられるため。
-# 判定を直すときは、この基準の書き方を直し、scripts/addressing/ の例文全体の正解率で良し悪しを決める。
-# 「話しかけか」を真偽で直接問うと、名前が入った発話をほぼすべて話しかけと答える。
-# 名前が呼びかけ（呼格）として使われているか、話題として使われているかを問うほうが見分けられる。
+# 判定を直すときは、この基準の書き方を直し、実際の発話に正解を付けた評価
+# （argos-wakeword-trainer の addressing evaluate）で、呼びかけの取りこぼしが増えないことを確かめる。
+# 名前の使われ方（呼びかけか話題か）を問うと、句読点の無い長い発話や短い依頼の呼びかけを話題と答えやすい。
+# 話し手が誰に向かって話しているかを問うと、名前の入った呼びかけを落とさない。
 ADDRESSING_SYSTEM_PROMPT = (
-    "家の中で拾った発話の文字起こしが1つ渡されます。"
-    "文中の「アルゴス」（家庭の音声アシスタントの名前）が、"
-    "呼びかけ（アルゴスに向かって名前を呼んでいる）として使われているか、"
-    "話題（アルゴスのことを人に話している、または放送の中の言葉）として使われているかを判定してください。"
+    "家の中で拾った発話の文字起こしです。句読点が無く、話し言葉のままです。"
+    "この発話の話し手が、家庭の音声アシスタント「アルゴス」本人に向かって話しているなら argos、"
+    "家族など人に向かって話している（アルゴスのことを話題にしている）なら person、"
+    "テレビなどの放送なら media を答えてください。"
 )
-VOCATIVE_USAGE = "vocative"
-TOPIC_USAGE = "topic"
+LISTENER_ARGOS = "argos"
+LISTENER_PERSON = "person"
+LISTENER_MEDIA = "media"
 ADDRESSING_RESPONSE_SCHEMA: dict[str, Any] = {
     "type": "object",
-    "properties": {"usage": {"type": "string", "enum": [VOCATIVE_USAGE, TOPIC_USAGE]}},
-    "required": ["usage"],
+    "properties": {"listener": {"type": "string", "enum": [LISTENER_ARGOS, LISTENER_PERSON, LISTENER_MEDIA]}},
+    "required": ["listener"],
 }
 # 応答の直後（追いかけ受付）の発話は「アルゴス」を含まないので、上の問い方では見分けられない。
 # 直前のやりとりを会話の履歴として渡し、会話の続きかを問う。
@@ -50,7 +52,7 @@ FOLLOWUP_RESPONSE_SCHEMA: dict[str, Any] = {
 }
 # 長い応答は先頭だけを渡す。会話の続きかどうかは話題が分かれば足り、長いほど判定が遅くなるため
 MAX_PREVIOUS_REPLY_CHARS = 200
-# 答えは {"usage": "vocative"} 程度の短いJSONなので、生成の上限を小さくして待ち時間を抑える
+# 答えは {"listener": "argos"} 程度の短いJSONなので、生成の上限を小さくして待ち時間を抑える
 MAX_RESPONSE_TOKENS = 24
 MIN_TIMEOUT_SECONDS = 0.05
 
@@ -97,7 +99,7 @@ class OllamaAddressingJudge:
             {"role": "system", "content": ADDRESSING_SYSTEM_PROMPT},
             {"role": "user", "content": transcript.strip()},
         ]
-        return self._ask(messages, ADDRESSING_RESPONSE_SCHEMA, _parse_vocative)
+        return self._ask(messages, ADDRESSING_RESPONSE_SCHEMA, _parse_listener)
 
     def judge_followup(self, previous: ConversationTurn, transcript: str) -> AddressingDecision:
         """応答直後の発話が、直前のやりとりの続きかを判定する。失敗しても例外は投げない。"""
@@ -177,12 +179,12 @@ def _parse_answer(data: object) -> dict[str, Any] | None:
     return answer if isinstance(answer, dict) else None
 
 
-def _parse_vocative(answer: dict[str, Any]) -> bool | None:
-    """名前が呼びかけとして使われたかを読む。"""
-    usage = answer.get("usage")
-    if usage not in (VOCATIVE_USAGE, TOPIC_USAGE):
+def _parse_listener(answer: dict[str, Any]) -> bool | None:
+    """話し手がアルゴスに向かって話しているかを読む。"""
+    listener = answer.get("listener")
+    if listener not in (LISTENER_ARGOS, LISTENER_PERSON, LISTENER_MEDIA):
         return None
-    return bool(usage == VOCATIVE_USAGE)
+    return bool(listener == LISTENER_ARGOS)
 
 
 def _parse_continues(answer: dict[str, Any]) -> bool | None:

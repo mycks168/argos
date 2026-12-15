@@ -24,6 +24,8 @@ SAMPLE_RATE = 16000
 EMBEDDING_WINDOW = 76
 EMBEDDING_STRIDE = 8
 MIN_EMBEDDINGS = 16
+# 追いかけ受付窓を開いてから、発話として数え始めるまでの秒数。読み上げの残響を自分の発話と取り違えないため
+FOLLOWUP_SETTLE_SECONDS = 0.3
 log = logging.getLogger(__name__)
 
 
@@ -262,6 +264,9 @@ class WakeWordListener:
         self._followup_seconds = max(0.0, followup_seconds)
         # 追いかけ受付窓の締め切り時刻（monotonic）。0.0 は窓が閉じている状態。
         self._followup_deadline = 0.0
+        # 発話として数え始める時刻と、窓を開く前に溜まった音声を捨てる必要があるか
+        self._followup_listen_from = 0.0
+        self._followup_reset_pending = False
         self._audio_source = audio_source
         self._should_continue_recording = should_continue_recording
         self._window_seconds = window_seconds
@@ -302,10 +307,16 @@ class WakeWordListener:
             self._thread.join(timeout=3)
 
     def arm_followup(self) -> None:
-        """TTS応答後、一定時間ウェイクワード無しで次の発話を受け付ける窓を開く。"""
+        """TTS応答後、一定時間ウェイクワード無しで次の発話を受け付ける窓を開く。
+
+        読み上げの残響が消えるまで（FOLLOWUP_SETTLE_SECONDS）は発話として数えず、
+        窓を開く前に溜まった音声（ARGOS 自身の読み上げを含む）は録音の前置きに使わない。
+        """
         if self._followup_seconds <= 0:
             return
-        self._followup_deadline = time.monotonic() + self._followup_seconds
+        self._followup_listen_from = time.monotonic() + FOLLOWUP_SETTLE_SECONDS
+        self._followup_deadline = self._followup_listen_from + self._followup_seconds
+        self._followup_reset_pending = True
 
     def disarm_followup(self) -> None:
         """追いかけ受付の窓を閉じる。"""
@@ -446,7 +457,15 @@ class WakeWordListener:
         続ける。発話（RMSが無音しきい値以上）を検知したらウェイクワード無しで録音し、
         締め切りを過ぎたら on_followup_expired を呼んで窓を閉じる。
         """
+        if self._followup_reset_pending:
+            self._followup_reset_pending = False
+            ring.clear()
+            raw_ring.clear()
         now = time.monotonic()
+        if now < self._followup_listen_from:
+            # 残響が消えるまでの音声は、発話の検知にも録音の前置きにも使わない
+            raw_ring.clear()
+            return False
         if now >= self._followup_deadline:
             self._followup_deadline = 0.0
             if self._on_followup_expired is not None:
