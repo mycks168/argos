@@ -82,7 +82,10 @@
       this.postToHost({type:"hello", version:hostProtocolVersion});
     }
 
-    /** config で待ち時間を受けて判定だけに切り替え、resumed で待ち時間を数え直す。 */
+    /**
+     * config で待ち時間を受けて判定だけに切り替え、resumed で待ち時間を数え直す。
+     * ptt はアプリの録音の始まりと終わりで、会話画面へそのまま渡す（状態枠を母艦の返事を待たずに出すため）。
+     */
     onHostMessage(data) {
       const message = parseHostMessage(data);
       if (message?.type === "config" && Number.isInteger(message.idle_seconds) && message.idle_seconds > 0) {
@@ -91,6 +94,8 @@
         this.reset({notifyHost:false});
       } else if (message?.type === "resumed") {
         this.reset({notifyHost:false});
+      } else if (message?.type === "ptt" && typeof message.recording === "boolean") {
+        this.options.onHostPtt?.(message.recording);
       }
     }
 
