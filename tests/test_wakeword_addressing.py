@@ -55,7 +55,7 @@ def _judge(response=None, error: Exception | None = None, timeout_seconds: float
 
 def test_judge_sends_structured_request_without_examples():
     """スキーマで答えを縛り、温度0・思考なし・読み込んだままで問い合わせる。"""
-    judge, sent = _judge(FakeResponse(_content({"usage": "vocative"})))
+    judge, sent = _judge(FakeResponse(_content({"listener": "argos"})))
 
     decision = judge.judge("  アルゴス、明日の天気は？ ")
 
@@ -78,7 +78,7 @@ def test_judge_sends_structured_request_without_examples():
 
 def test_judge_returns_false_when_not_addressed():
     """話題に出しただけと判定されたら False を返す。"""
-    judge, _ = _judge(FakeResponse(_content({"usage": "topic"})))
+    judge, _ = _judge(FakeResponse(_content({"listener": "person"})))
 
     assert judge.judge("アルゴスってさぁ、全然反応しないよね").is_addressed is False
 
@@ -114,7 +114,7 @@ def test_judge_rejects_unexpected_response_shapes():
         {"message": {"content": 1}},
         {"message": {"content": "JSONではない"}},
         _content(["配列"]),
-        _content({"usage": "both"}),
+        _content({"listener": "both"}),
     ]
     for shape in shapes:
         judge, _ = _judge(FakeResponse(shape))
@@ -125,7 +125,7 @@ def test_judge_rejects_unexpected_response_shapes():
 
 def test_judge_keeps_minimum_timeout():
     """待つ上限が0以下でも、最低限の時間は待つ。"""
-    judge, sent = _judge(FakeResponse(_content({"usage": "vocative"})), timeout_seconds=0)
+    judge, sent = _judge(FakeResponse(_content({"listener": "argos"})), timeout_seconds=0)
 
     judge.judge("アルゴス")
 
@@ -171,3 +171,10 @@ def test_last_conversation_turn_takes_latest_reply_and_its_request():
     assert last_conversation_turn([*messages, {"role": "user", "text": "途中"}]) is None
     assert last_conversation_turn([{"role": "assistant", "text": "起動したよ"}]) is None
     assert last_conversation_turn([]) is None
+
+
+def test_judge_rejects_broadcast_listener():
+    """放送の音声（listener=media）は、話しかけとして受け付けない。"""
+    judge, _ = _judge(FakeResponse(_content({"listener": "media"})))
+
+    assert judge.judge("アルゴスの新作が発表されました").is_addressed is False

@@ -77,7 +77,7 @@ def main() -> None:
     args = parser.parse_args()
 
     judge = OllamaAddressingJudge(url=args.url, model=args.model, timeout_seconds=DEFAULT_TIMEOUT_SECONDS)
-    evaluate("呼びかけか、話題か", load_cases(WAKEWORD_CASES_PATH, "addressed"), lambda case: judge.judge(case.text))
+    evaluate("誰に向かって話しているか", load_cases(WAKEWORD_CASES_PATH, "addressed"), lambda case: judge.judge(case.text))
     evaluate(
         "会話の続きか",
         load_cases(FOLLOWUP_CASES_PATH, "continues"),

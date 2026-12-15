@@ -44,6 +44,7 @@ def test_wakeword_model_batches_embedding_windows():
     assert model.predict_score(np.zeros(32000, dtype=np.float32)) == 0.75
     assert calls == [(16, 76, 32)]
 from argos.services.wakeword.vad import detect_vad_segments, estimate_endpoint_from_vad
+import argos.services.wakeword.livekit as livekit_module
 
 
 def test_load_default_threshold_reads_eval_json(tmp_path):
@@ -419,6 +420,7 @@ def test_wakeword_listener_records_on_followup(monkeypatch):
         on_recording_ready=on_ready,
     )
     monkeypatch.setattr(listener, "_open_arecord", lambda: FakeProc())
+    monkeypatch.setattr(livekit_module, "FOLLOWUP_SETTLE_SECONDS", 0.0)
     listener.arm_followup()
 
     listener._run_stream(FakeModel(), 0.5)
@@ -446,6 +448,47 @@ def test_wakeword_followup_expires_calls_callback():
     assert consumed is True
     assert expired == [True]
     assert listener._followup_deadline == 0.0
+
+
+def _followup_listener(detected):
+    """追いかけ受付窓の判定だけを確かめるための待ち受けを作る。"""
+    return WakeWordListener(
+        devices=("mic",),
+        model_dir="/tmp/model",
+        threshold=0.5,
+        on_detected=lambda followup=False: detected.append(followup) or True,
+        on_recording_ready=lambda *a, **k: None,
+        followup_seconds=3.0,
+    )
+
+
+def test_followup_discards_audio_captured_before_the_window():
+    """窓を開く前に溜まった音声（ARGOS 自身の読み上げを含む）は、録音の前置きに使わない。"""
+    detected = []
+    listener = _followup_listener(detected)
+    ring, raw_ring = deque([0.9]), deque([b"ARGOS speech"])
+    listener.arm_followup()
+
+    consumed = listener._handle_followup(b"\x00\x00" * 1280, None, ring, raw_ring)
+
+    assert consumed is False
+    assert not raw_ring and not ring
+    assert detected == []
+
+
+def test_followup_ignores_loud_audio_until_reverb_settles():
+    """読み上げの残響が消えるまでは、大きな音でも発話として数えない。"""
+    detected = []
+    listener = _followup_listener(detected)
+    listener.arm_followup()
+    raw_ring = deque([b"tail"])
+
+    consumed = listener._handle_followup(b"\x00\x40" * 1280, None, deque(), raw_ring)
+
+    assert consumed is False
+    assert not raw_ring
+    assert detected == []
+    assert listener._followup_deadline > listener._followup_listen_from
 
 
 def test_arm_followup_noop_when_disabled():
