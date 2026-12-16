@@ -381,7 +381,6 @@ class Settings:
     wakeword_embedding_hef: str = ""
     wakeword_threshold: float = 0.5
     wakeword_capture_sample_rate: int = 16000
-    wakeword_window_seconds: float = 2.0
     wakeword_interval_seconds: float = 0.25
     wakeword_chunk_ms: int = 80
     wakeword_record_min_seconds: float = 1.0
@@ -666,7 +665,6 @@ def load_settings() -> Settings:
         wakeword_embedding_hef=os.environ.get("ARGOS_WAKEWORD_EMBEDDING_HEF", ""),
         wakeword_threshold=float(os.environ.get("ARGOS_WAKEWORD_THRESHOLD", "0.5")),
         wakeword_capture_sample_rate=int(os.environ.get("ARGOS_WAKEWORD_CAPTURE_SAMPLE_RATE", "16000")),
-        wakeword_window_seconds=float(os.environ.get("ARGOS_WAKEWORD_WINDOW_SECONDS", "2.0")),
         wakeword_interval_seconds=float(os.environ.get("ARGOS_WAKEWORD_INTERVAL_SECONDS", "0.25")),
         wakeword_chunk_ms=int(os.environ.get("ARGOS_WAKEWORD_CHUNK_MS", "80")),
         wakeword_record_min_seconds=float(os.environ.get("ARGOS_WAKEWORD_RECORD_MIN_SECONDS", "1.0")),

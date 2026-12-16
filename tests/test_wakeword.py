@@ -15,18 +15,39 @@ from argos.services.wakeword.livekit import (
     _resample_pcm16,
     load_default_threshold,
 )
+from argos.services.wakeword.vad import detect_vad_segments, estimate_endpoint_from_vad
+import argos.services.wakeword.livekit as livekit_module
 
 
-def test_wakeword_model_batches_embedding_windows():
-    """16個のメル窓を1回の埋め込み推論へまとめる。"""
-    calls = []
+class _FixedScorer:
+    """いつも同じスコアを返すスコア計算器。"""
 
-    class FakeEmbedding:
-        """入力形状を記録する埋め込みモデル。"""
+    def __init__(self, value):
+        self._value = value
 
-        def __call__(self, windows):
-            calls.append(windows.shape)
-            return np.ones((windows.shape[0], 96), dtype=np.float32)
+    def push(self, _samples):
+        return None
+
+    def reset(self):
+        return None
+
+    def score(self):
+        return self._value
+
+
+class _ResetRecorder(_FixedScorer):
+    """リセットされたかを記録するスコア計算器。"""
+
+    def __init__(self):
+        super().__init__(0.0)
+        self.reset_count = 0
+
+    def reset(self):
+        self.reset_count += 1
+
+
+def test_wakeword_model_scorer_uses_classifier_session():
+    """モデルが作るスコア計算器は、分類器のセッションでスコアを出す。"""
 
     class FakeClassifier:
         """固定スコアを返す分類器。"""
@@ -36,15 +57,15 @@ def test_wakeword_model_batches_embedding_windows():
             return [np.array([[0.75]], dtype=np.float32)]
 
     model = LiveKitWakeWordModel.__new__(LiveKitWakeWordModel)
-    model._mel_frontend = lambda _audio: np.ones((196, 32), dtype=np.float32)
-    model._speech_embedding = FakeEmbedding()
+    model._mel_frontend = lambda audio: np.ones((1, 8, 32), dtype=np.float32)
+    model._speech_embedding = lambda windows: np.ones((windows.shape[0], 96), dtype=np.float32)
     model._classifier = FakeClassifier()
     model._classifier_input_name = "embeddings"
+    scorer = model.create_scorer()
 
-    assert model.predict_score(np.zeros(32000, dtype=np.float32)) == 0.75
-    assert calls == [(16, 76, 32)]
-from argos.services.wakeword.vad import detect_vad_segments, estimate_endpoint_from_vad
-import argos.services.wakeword.livekit as livekit_module
+    scorer.push(np.zeros(1280 * 30, dtype=np.int16))
+
+    assert scorer.score() == 0.75
 
 
 def test_load_default_threshold_reads_eval_json(tmp_path):
@@ -157,14 +178,13 @@ def test_wakeword_listener_records_after_detection(monkeypatch):
             return None
 
     class FakeModel:
-        def predict_score(self, _waveform):
-            return 0.9
+        def create_scorer(self):
+            return _FixedScorer(0.9)
 
     listener = WakeWordListener(
         devices=("mic",),
         model_dir="/tmp/model",
         threshold=0.5,
-        window_seconds=0.08,
         interval_seconds=0.0,
         record_min_seconds=0.0,
         record_silence_seconds=0.0,
@@ -272,8 +292,8 @@ def test_wakeword_listener_clears_buffer_when_detection_ignored(monkeypatch):
             return None
 
     class FakeModel:
-        def predict_score(self, _waveform):
-            return 0.9
+        def create_scorer(self):
+            return _FixedScorer(0.9)
 
     def on_detected():
         nonlocal detected
@@ -286,7 +306,6 @@ def test_wakeword_listener_clears_buffer_when_detection_ignored(monkeypatch):
         devices=("mic",),
         model_dir="/tmp/model",
         threshold=0.5,
-        window_seconds=0.08,
         interval_seconds=0.0,
         record_min_seconds=0.0,
         record_silence_seconds=0.0,
@@ -332,8 +351,8 @@ def test_wakeword_listener_records_with_vad(monkeypatch):
             return None
 
     class FakeModel:
-        def predict_score(self, _waveform):
-            return 0.9
+        def create_scorer(self):
+            return _FixedScorer(0.9)
 
     class FakeVadModel:
         def predict(self, samples):
@@ -346,7 +365,6 @@ def test_wakeword_listener_records_with_vad(monkeypatch):
         devices=("mic",),
         model_dir="/tmp/model",
         threshold=0.5,
-        window_seconds=0.08,
         interval_seconds=0.0,
         record_min_seconds=0.0,
         record_silence_seconds=0.0,
@@ -394,8 +412,8 @@ def test_wakeword_listener_records_on_followup(monkeypatch):
             return None
 
     class FakeModel:
-        def predict_score(self, _waveform):
-            return 0.0  # ウェイクワードは検知させない
+        def create_scorer(self):
+            return _FixedScorer(0.0)  # ウェイクワードは検知させない
 
     def on_ready(path, followup=False):
         ready.append((path, followup))
@@ -409,7 +427,6 @@ def test_wakeword_listener_records_on_followup(monkeypatch):
         devices=("mic",),
         model_dir="/tmp/model",
         threshold=0.5,
-        window_seconds=0.08,
         interval_seconds=0.0,
         record_min_seconds=0.0,
         record_silence_seconds=0.0,
@@ -443,7 +460,7 @@ def test_wakeword_followup_expires_calls_callback():
     )
     listener._followup_deadline = time.monotonic() - 1.0
 
-    consumed = listener._handle_followup(b"\x00\x00" * 1280, None, deque(), deque())
+    consumed = listener._handle_followup(b"\x00\x00" * 1280, None, _ResetRecorder(), deque())
 
     assert consumed is True
     assert expired == [True]
@@ -466,13 +483,13 @@ def test_followup_discards_audio_captured_before_the_window():
     """窓を開く前に溜まった音声（ARGOS 自身の読み上げを含む）は、録音の前置きに使わない。"""
     detected = []
     listener = _followup_listener(detected)
-    ring, raw_ring = deque([0.9]), deque([b"ARGOS speech"])
+    scorer, raw_ring = _ResetRecorder(), deque([b"ARGOS speech"])
     listener.arm_followup()
 
-    consumed = listener._handle_followup(b"\x00\x00" * 1280, None, ring, raw_ring)
+    consumed = listener._handle_followup(b"\x00\x00" * 1280, None, scorer, raw_ring)
 
     assert consumed is False
-    assert not raw_ring and not ring
+    assert not raw_ring and scorer.reset_count == 1
     assert detected == []
 
 
@@ -483,7 +500,7 @@ def test_followup_ignores_loud_audio_until_reverb_settles():
     listener.arm_followup()
     raw_ring = deque([b"tail"])
 
-    consumed = listener._handle_followup(b"\x00\x40" * 1280, None, deque(), raw_ring)
+    consumed = listener._handle_followup(b"\x00\x40" * 1280, None, _ResetRecorder(), raw_ring)
 
     assert consumed is False
     assert not raw_ring
@@ -549,8 +566,8 @@ class _FakeArecord:
 
 
 class _AlwaysDetect:
-    def predict_score(self, _waveform):
-        return 0.9
+    def create_scorer(self):
+        return _FixedScorer(0.9)
 
 
 @pytest.mark.parametrize("endpoint_mode", ["rms", "vad"])
@@ -572,7 +589,6 @@ def test_wakeword_listener_streams_recording_audio(monkeypatch, endpoint_mode):
         devices=("mic",),
         model_dir="/tmp/model",
         threshold=0.5,
-        window_seconds=0.08,
         interval_seconds=0.0,
         record_min_seconds=0.0,
         record_silence_seconds=0.0,
@@ -607,7 +623,6 @@ def test_wakeword_listener_keeps_recording_when_audio_callback_fails(monkeypatch
         devices=("mic",),
         model_dir="/tmp/model",
         threshold=0.5,
-        window_seconds=0.08,
         interval_seconds=0.0,
         record_min_seconds=0.0,
         record_silence_seconds=0.0,

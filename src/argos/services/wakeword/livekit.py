@@ -18,12 +18,10 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from argos.hardware.audio import AudioInputStream, AudioInputSubscription
+from argos.services.wakeword.streaming_scorer import StreamingWakeWordScorer
 
 
 SAMPLE_RATE = 16000
-EMBEDDING_WINDOW = 76
-EMBEDDING_STRIDE = 8
-MIN_EMBEDDINGS = 16
 # 追いかけ受付窓を開いてから、発話として数え始めるまでの秒数。読み上げの残響を自分の発話と取り違えないため
 FOLLOWUP_SETTLE_SECONDS = 0.3
 log = logging.getLogger(__name__)
@@ -175,32 +173,13 @@ class LiveKitWakeWordModel:  # pragma: no cover
         self._classifier = ort.InferenceSession(str(classifier), providers=["CPUExecutionProvider"])
         self._classifier_input_name = self._classifier.get_inputs()[0].name
 
-    def predict_score(self, audio_chunk) -> float:
-        """16kHz音声チャンクに対する検知スコアを返す。"""
-        import numpy as np
+    def create_scorer(self) -> StreamingWakeWordScorer:
+        """このモデルで、新しく入った音声の分だけ計算するスコア計算器を作る。"""
+        return StreamingWakeWordScorer(self._mel_frontend, self._speech_embedding, self._classify)
 
-        audio = np.asarray(audio_chunk).flatten()
-        if audio.dtype == np.int16:
-            audio = audio.astype(np.float32) / 32768.0
-        else:
-            audio = audio.astype(np.float32)
-
-        all_mel = self._mel_frontend(audio)
-        if all_mel.ndim == 3:
-            all_mel = all_mel[0]
-        if all_mel.shape[0] < EMBEDDING_WINDOW:
-            return 0.0
-
-        windows = [
-            all_mel[start : start + EMBEDDING_WINDOW]
-            for start in range(0, all_mel.shape[0] - EMBEDDING_WINDOW + 1, EMBEDDING_STRIDE)
-        ]
-        if len(windows) < MIN_EMBEDDINGS:
-            return 0.0
-
-        emb_sequence = self._speech_embedding(np.stack(windows[-MIN_EMBEDDINGS:], axis=0))
-        emb_input = emb_sequence[None, :, :].astype(np.float32)
-        outputs = self._classifier.run(None, {self._classifier_input_name: emb_input})
+    def _classify(self, embeddings) -> float:
+        """音声埋め込みの並び（1×16×96）から、検知スコアを返す。"""
+        outputs = self._classifier.run(None, {self._classifier_input_name: embeddings})
         return float(outputs[0][0, 0])
 
 
@@ -221,7 +200,6 @@ class WakeWordListener:
         audio_source: AudioInputStream | None = None,
         should_continue_recording: Callable[[], bool] | None = None,
         capture_sample_rate: int = SAMPLE_RATE,
-        window_seconds: float = 2.0,
         interval_seconds: float = 0.25,
         chunk_ms: int = 80,
         record_min_seconds: float = 1.0,
@@ -269,7 +247,6 @@ class WakeWordListener:
         self._followup_reset_pending = False
         self._audio_source = audio_source
         self._should_continue_recording = should_continue_recording
-        self._window_seconds = window_seconds
         self._interval_seconds = interval_seconds
         self._chunk_ms = chunk_ms
         self._record_min_seconds = record_min_seconds
@@ -399,8 +376,7 @@ class WakeWordListener:
     def _run_stream(self, model: LiveKitWakeWordModel, threshold: float) -> None:
         """rawストリームを読みながら検知する。"""
         stream = self._open_input_stream()
-        ring_size = max(1, int(SAMPLE_RATE * self._window_seconds))
-        ring = deque([0] * ring_size, maxlen=ring_size)
+        scorer = model.create_scorer()
         actual_samples = 0
         pre_roll_chunks = max(1, int(self._pre_roll_seconds * 1000 / self._chunk_ms))
         raw_ring = deque(maxlen=pre_roll_chunks)
@@ -413,17 +389,17 @@ class WakeWordListener:
                 if not data:
                     continue
                 raw_ring.append(data)
-                if self._followup_deadline and self._handle_followup(data, stream, ring, raw_ring):
+                if self._followup_deadline and self._handle_followup(data, stream, scorer, raw_ring):
                     actual_samples = 0
                     continue
                 samples = _pcm16_samples(data)
-                ring.extend(samples)
+                scorer.push(samples)
                 actual_samples += len(samples)
                 now = time.monotonic()
                 if actual_samples < int(SAMPLE_RATE * self._min_actual_seconds) or now - last_predict < self._interval_seconds:
                     continue
                 last_predict = now
-                score = model.predict_score(_float_waveform(ring))
+                score = scorer.score()
                 best_score_since_log = max(best_score_since_log, score)
                 log.debug("ウェイクワードスコア: %.4f threshold=%.4f", score, threshold)
                 if now - last_score_log >= 1.0:
@@ -438,19 +414,21 @@ class WakeWordListener:
                     if self._on_detected is not None:
                         if self._on_detected() is False:
                             log.info("ウェイクワード検知をアプリ側で無視しました")
-                            ring.clear()
+                            scorer.reset()
                             raw_ring.clear()
                             actual_samples = 0
                             continue
                     wav_path = self._record_utterance(stream.read, pre_roll_frames=list(raw_ring))
-                    ring.clear()
+                    scorer.reset()
                     raw_ring.clear()
                     if wav_path:
                         self._on_recording_ready(wav_path)
         finally:
             stream.close()
 
-    def _handle_followup(self, data: bytes, stream: "_WakeWordInputStream", ring: deque, raw_ring: deque) -> bool:
+    def _handle_followup(
+        self, data: bytes, stream: "_WakeWordInputStream", scorer: StreamingWakeWordScorer, raw_ring: deque
+    ) -> bool:
         """追いかけ受付窓を判定する。録音を起こした、または窓を閉じたら True を返す。
 
         窓が開いている間は無音のうちは False を返して通常のウェイクワード検知も
@@ -459,7 +437,7 @@ class WakeWordListener:
         """
         if self._followup_reset_pending:
             self._followup_reset_pending = False
-            ring.clear()
+            scorer.reset()
             raw_ring.clear()
         now = time.monotonic()
         if now < self._followup_listen_from:
@@ -477,7 +455,7 @@ class WakeWordListener:
         log.info("追いかけ受付の発話を検知しました")
         accepted = self._on_detected is None or self._on_detected(followup=True) is not False
         pre_roll = list(raw_ring)
-        ring.clear()
+        scorer.reset()
         raw_ring.clear()
         if not accepted:
             return True
@@ -784,13 +762,6 @@ def _resample_pcm16(data: bytes, from_rate: int, to_rate: int) -> bytes:
     target_index = np.linspace(0, samples.size - 1, num=target_size, dtype=np.float32)
     converted = np.interp(target_index, source_index, samples.astype(np.float32))
     return np.clip(converted, -32768, 32767).astype("<i2").tobytes()
-
-
-def _float_waveform(samples: Iterable[int]):
-    """整数サンプル列をfloat32波形へ変換する。"""
-    import numpy as np
-
-    return np.asarray(tuple(samples), dtype=np.float32) / 32768.0
 
 
 def _pcm16_frames_to_float(frames: list[bytes]) -> np.ndarray:

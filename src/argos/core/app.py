@@ -1162,7 +1162,6 @@ class ArgosApp:
                 audio_source=self._audio_input_stream,
                 should_continue_recording=self._should_continue_wakeword_recording,
                 capture_sample_rate=self._settings.wakeword_capture_sample_rate,
-                window_seconds=self._settings.wakeword_window_seconds,
                 interval_seconds=self._settings.wakeword_interval_seconds,
                 chunk_ms=self._settings.wakeword_chunk_ms,
                 record_min_seconds=self._settings.wakeword_record_min_seconds,

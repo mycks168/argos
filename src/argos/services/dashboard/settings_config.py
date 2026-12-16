@@ -219,7 +219,6 @@ DESCRIPTION_BY_KEY = {
     "wakeword.model_dir": "ウェイクワード判定モデルを置くディレクトリです。",
     "wakeword.threshold": "呼びかけと判定する確信度です。小さいほど反応しやすく誤反応も増えます。",
     "wakeword.capture_sample_rate": "マイクから取得する音声のサンプルレートです。",
-    "wakeword.window_seconds": "呼びかけ判定へ渡す音声窓の長さです。",
     "wakeword.interval_seconds": "呼びかけ判定を実行する間隔です。",
     "wakeword.chunk_ms": "マイクから一度に読み取る音声の長さです。",
     "wakeword.record_min_seconds": "呼びかけ後に必ず録音する最短時間です。",

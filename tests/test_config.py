@@ -423,7 +423,6 @@ def test_load_wakeword_settings(monkeypatch):
     monkeypatch.setenv("ARGOS_WAKEWORD_EMBEDDING_HEF", "/tmp/wakeword/embedding.hef")
     monkeypatch.setenv("ARGOS_WAKEWORD_THRESHOLD", "0.7")
     monkeypatch.setenv("ARGOS_WAKEWORD_CAPTURE_SAMPLE_RATE", "48000")
-    monkeypatch.setenv("ARGOS_WAKEWORD_WINDOW_SECONDS", "2.5")
     monkeypatch.setenv("ARGOS_WAKEWORD_INTERVAL_SECONDS", "0.5")
     monkeypatch.setenv("ARGOS_WAKEWORD_CHUNK_MS", "100")
     monkeypatch.setenv("ARGOS_WAKEWORD_RECORD_MIN_SECONDS", "1.5")
@@ -450,7 +449,6 @@ def test_load_wakeword_settings(monkeypatch):
     assert settings.wakeword_embedding_hef == "/tmp/wakeword/embedding.hef"
     assert settings.wakeword_threshold == 0.7
     assert settings.wakeword_capture_sample_rate == 48000
-    assert settings.wakeword_window_seconds == 2.5
     assert settings.wakeword_interval_seconds == 0.5
     assert settings.wakeword_chunk_ms == 100
     assert settings.wakeword_record_min_seconds == 1.5
