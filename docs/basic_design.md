@@ -772,6 +772,7 @@ AUDIO_INPUT_DEVICES=plughw:CARD=H2,DEV=0;plughw:CARD=Microphone,DEV=0
 
 - `ARGOS_WAKEWORD_MODEL_DIR` にLiveKit形式の `argos.onnx`、`melspectrogram.onnx`、`embedding_model.onnx` を置く
 - スコアは、新しく入った音声の分だけ計算して出す（`argos.services.wakeword.streaming_scorer`）。80ms（1280サンプル）ごとに、直前の480サンプルを前置きにしてメル特徴量8フレームを計算し、8フレームたまるごとに音声埋め込みを1つ足す。直近の音声埋め込み16個（約2秒分）がそろったら、`ARGOS_WAKEWORD_INTERVAL_SECONDS`（既定0.25秒）ごとに分類器でスコアを出す。直近2秒を毎回すべて計算し直すと、前回と同じ計算を8割ほど繰り返し、Raspberry Pi 5でもCPUを1コア半ほど使い続けるため。判定に使う音声の長さ（約2秒）はモデルの入力の形で決まるので、設定では変えない
+- ウェイクワードと VAD の ONNX Runtime は、計算用スレッド1本で動かす（`argos.services.wakeword.onnx_session`）。既定ではコアの数だけ計算用スレッドができ、仕事を待つ間も回り続ける（スピン待ち）ため、80msごとに小さな計算を呼ぶだけで CPU を1コア以上使い続ける。1本でも1回の計算は数msで、並列にするより速い
 - 検知して録音した後や、アプリ側で検知を無視した後、継続受付の窓を開いたときは、特徴量の履歴を捨てる。約2秒分の音声がたまるまでスコアは0になる
 - `ARGOS_WAKEWORD_EMBEDDING_HEF`が指定されている場合は、音声埋め込みモデルをHailoRT経由でHailo-8へオフロードする。メル特徴量生成と最終分類はONNX Runtimeを継続し、HEF設定が空なら全段をCPUで実行する
 - しきい値は `ARGOS_WAKEWORD_THRESHOLD` を最優先に使う。`argos_eval.json` の `optimal_threshold` や `threshold` は学習時の参考値で、常時監視では自動採用しない

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
+from argos.services.wakeword.onnx_session import create_cpu_session
 
 SAMPLE_RATE = 16000
 WINDOW_SAMPLES = 512
@@ -26,21 +27,10 @@ class SileroVadModel:  # pragma: no cover
 
     def __init__(self, path: str | Path) -> None:
         """ONNX Runtimeセッションを初期化する。"""
-        import onnxruntime
-
         model_path = Path(path).expanduser()
         if not model_path.exists():
             raise FileNotFoundError(f"Silero VADモデルが見つかりません: {model_path}")
-        options = onnxruntime.SessionOptions()
-        options.inter_op_num_threads = 1
-        options.intra_op_num_threads = 1
-        options.enable_cpu_mem_arena = False
-        options.log_severity_level = 4
-        self._session = onnxruntime.InferenceSession(
-            str(model_path),
-            providers=["CPUExecutionProvider"],
-            sess_options=options,
-        )
+        self._session = create_cpu_session(model_path)
 
     def predict(self, samples: np.ndarray) -> np.ndarray:
         """16kHz mono float32音声からチャンクごとの発話確率を返す。"""

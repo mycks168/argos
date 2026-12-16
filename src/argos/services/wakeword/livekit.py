@@ -18,6 +18,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from argos.hardware.audio import AudioInputStream, AudioInputSubscription
+from argos.services.wakeword.onnx_session import create_cpu_session
 from argos.services.wakeword.streaming_scorer import StreamingWakeWordScorer
 
 
@@ -32,12 +33,11 @@ class MelSpectrogramFrontend:  # pragma: no cover
 
     def __init__(self, onnx_path: str | Path) -> None:
         """ONNX Runtimeセッションを初期化する。"""
-        import onnxruntime as ort
 
         path = Path(onnx_path)
         if not path.exists():
             raise FileNotFoundError(f"メル特徴量モデルが見つかりません: {path}")
-        self._session = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+        self._session = create_cpu_session(path)
         self._input_name = self._session.get_inputs()[0].name
 
     def __call__(self, audio):
@@ -61,12 +61,11 @@ class SpeechEmbedding:  # pragma: no cover
 
     def __init__(self, onnx_path: str | Path) -> None:
         """ONNX Runtimeセッションを初期化する。"""
-        import onnxruntime as ort
 
         path = Path(onnx_path)
         if not path.exists():
             raise FileNotFoundError(f"音声埋め込みモデルが見つかりません: {path}")
-        self._session = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+        self._session = create_cpu_session(path)
         self._input_name = self._session.get_inputs()[0].name
 
     def __call__(self, mel_windows):
@@ -159,7 +158,6 @@ class LiveKitWakeWordModel:  # pragma: no cover
         embedding_hef_path: str | Path = "",
     ) -> None:
         """前処理モデルと分類器を読み込む。"""
-        import onnxruntime as ort
 
         classifier = Path(classifier_path)
         if not classifier.exists():
@@ -170,7 +168,7 @@ class LiveKitWakeWordModel:  # pragma: no cover
             log.info("ウェイクワード音声埋め込みにHailoを使用します: %s", embedding_hef_path)
         else:
             self._speech_embedding = SpeechEmbedding(embedding_path)
-        self._classifier = ort.InferenceSession(str(classifier), providers=["CPUExecutionProvider"])
+        self._classifier = create_cpu_session(classifier)
         self._classifier_input_name = self._classifier.get_inputs()[0].name
 
     def create_scorer(self) -> StreamingWakeWordScorer:
