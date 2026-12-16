@@ -74,7 +74,6 @@ wakeword:
   embedding_hef: ''
   threshold: 0.5
   capture_sample_rate: 48000
-  window_seconds: 2.0
   interval_seconds: 0.25
   chunk_ms: 80
   record_min_seconds: 1.0
