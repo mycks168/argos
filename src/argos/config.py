@@ -10,6 +10,7 @@ from pathlib import Path
 
 from argos.yaml_config import apply_yaml_environment
 from argos.agent_slot_options import slot_execution_mode, slot_tmux_timeout
+from argos.config_groups import LcdSettings
 from argos.hardware.input_profiles import InputProfile, parse_profiles
 from argos.services.wakeword.verification import WakewordVerifyMode, parse_verify_mode
 
@@ -416,6 +417,23 @@ class Settings:
     conversation_history_max_messages: int = 100
     conversation_memory_enabled: bool = False
     conversation_memory_path: str = "~/.local/state/argos/conversation-memory.json"
+
+    @property
+    def lcd(self) -> LcdSettings:
+        """LCD の設定値をまとめて返す。"""
+        return LcdSettings(
+            enabled=self.lcd_enabled,
+            width=self.lcd_width,
+            height=self.lcd_height,
+            x_offset=self.lcd_x_offset,
+            y_offset=self.lcd_y_offset,
+            dc_pin=self.lcd_dc_pin,
+            cs_pin=self.lcd_cs_pin,
+            reset_pin=self.lcd_reset_pin,
+            baudrate=self.lcd_baudrate,
+            font_path=self.lcd_font_path,
+            font_size=self.lcd_font_size,
+        )
 
 
 def resolve_agent_slot_model(settings: Settings, slot: AgentSlot) -> str:
