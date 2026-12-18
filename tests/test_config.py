@@ -892,3 +892,28 @@ def test_load_stt_backchannel_silence_ms(monkeypatch):
     assert load_settings().stt_gateway_backchannel_silence_ms == 0
     monkeypatch.setenv("STT_GATEWAY_BACKCHANNEL_SILENCE_MS", "99999")
     assert load_settings().stt_gateway_backchannel_silence_ms == 2000
+
+
+GROUP_PREFIXES = {
+    "lcd": "lcd_",
+    "greeting": "greeting_",
+    "startup": "startup_",
+    "voicevox": "voicevox_",
+    "kokoro": "kokoro_",
+    "whisper": "whisper_",
+    "tts": "tts_",
+    "notice": "notice_",
+    "acknowledgement": "acknowledgement_",
+}
+
+
+@pytest.mark.parametrize(("prop", "prefix"), GROUP_PREFIXES.items())
+def test_settings_groups_match_flat_fields(prop, prefix):
+    """分野のクラスは、接頭辞つきの項目の値をそのまま持つ。"""
+    import dataclasses
+
+    settings = load_settings()
+    group = getattr(settings, prop)
+
+    for field in dataclasses.fields(group):
+        assert getattr(group, field.name) == getattr(settings, prefix + field.name)

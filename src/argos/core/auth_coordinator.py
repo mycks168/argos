@@ -139,7 +139,7 @@ class AuthCoordinator:
         if self._settings.dry_run or not self._settings.auth_warning_sound_enabled:
             return
         try:
-            tone = build_auth_warning_tone(self._settings.voicevox_sample_rate)
+            tone = build_auth_warning_tone(self._settings.voicevox.sample_rate)
             threading.Thread(target=self._audio.play_wav, args=(tone,), daemon=True).start()
         except Exception as exc:
             log.exception("本人確認ロック警告音の再生に失敗しました")
@@ -241,7 +241,7 @@ class AuthCoordinator:
         if self._settings.dry_run or not self._settings.auth_warning_sound_enabled:
             return
         try:
-            self._audio.play_wav(build_auth_warning_tone(self._settings.voicevox_sample_rate))
+            self._audio.play_wav(build_auth_warning_tone(self._settings.voicevox.sample_rate))
         except Exception as exc:
             log.exception("本人確認警告音の再生に失敗しました")
             self._report_error("本人確認警告音", exc)

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from argos.yaml_config import apply_yaml_environment
 from argos.agent_slot_options import slot_execution_mode, slot_tmux_timeout
-from argos.config_groups import GreetingSettings, LcdSettings, StartupSettings, group_from_flat
+from argos.config_groups import AcknowledgementSettings, GreetingSettings, KokoroSettings, LcdSettings, NoticeSettings, StartupSettings, TtsSettings, VoicevoxSettings, WhisperSettings, group_from_flat
 from argos.hardware.input_profiles import InputProfile, parse_profiles
 from argos.services.wakeword.verification import WakewordVerifyMode, parse_verify_mode
 
@@ -417,6 +417,36 @@ class Settings:
     conversation_history_max_messages: int = 100
     conversation_memory_enabled: bool = False
     conversation_memory_path: str = "~/.local/state/argos/conversation-memory.json"
+
+    @property
+    def voicevox(self) -> VoicevoxSettings:
+        """VOICEVOX 読み上げの設定値をまとめて返す。"""
+        return group_from_flat(VoicevoxSettings, self, "voicevox_")
+
+    @property
+    def kokoro(self) -> KokoroSettings:
+        """Kokoro 読み上げの設定値をまとめて返す。"""
+        return group_from_flat(KokoroSettings, self, "kokoro_")
+
+    @property
+    def whisper(self) -> WhisperSettings:
+        """Whisper 文字起こしの設定値をまとめて返す。"""
+        return group_from_flat(WhisperSettings, self, "whisper_")
+
+    @property
+    def tts(self) -> TtsSettings:
+        """読み上げの分割・フィルター・キャッシュの設定値をまとめて返す。"""
+        return group_from_flat(TtsSettings, self, "tts_")
+
+    @property
+    def notice(self) -> NoticeSettings:
+        """通知の読み上げの設定値をまとめて返す。"""
+        return group_from_flat(NoticeSettings, self, "notice_")
+
+    @property
+    def acknowledgement(self) -> AcknowledgementSettings:
+        """相づち APIの設定値をまとめて返す。"""
+        return group_from_flat(AcknowledgementSettings, self, "acknowledgement_")
 
     @property
     def lcd(self) -> LcdSettings:

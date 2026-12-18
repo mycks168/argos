@@ -49,3 +49,66 @@ class StartupSettings:
     splash_enabled: bool
     splash_seconds: float
     sound_enabled: bool
+
+
+@dataclass(frozen=True)
+class VoicevoxSettings:
+    """VOICEVOX 読み上げの設定値。"""
+
+    url: str
+    speaker: int
+    sample_rate: int
+    speed_scale: float
+    volume_scale: float
+    bearer_token: str
+    accept_opus: bool
+
+
+@dataclass(frozen=True)
+class KokoroSettings:
+    """Kokoro 読み上げの設定値。"""
+
+    voice: str
+    speed: float
+    repo_id: str
+    sample_rate: int
+
+
+@dataclass(frozen=True)
+class WhisperSettings:
+    """Whisper 文字起こしの設定値。"""
+
+    model_size: str
+    device: str
+    compute_type: str
+
+
+@dataclass(frozen=True)
+class TtsSettings:
+    """読み上げの分割・フィルター・キャッシュの設定値。"""
+
+    filter_url: str
+    filter_token: str
+    delimiters: str
+    cache_enabled: bool
+    cache_max_chars: int
+    cache_max_size_mb: int
+    cache_dir: str
+
+
+@dataclass(frozen=True)
+class NoticeSettings:
+    """通知の読み上げの設定値。"""
+
+    speak_enabled: bool
+    speak_max_chars: int
+    speak_interval_seconds: float
+    phrase_dir: str
+
+
+@dataclass(frozen=True)
+class AcknowledgementSettings:
+    """相づち APIの設定値。"""
+
+    url: str
+    token: str

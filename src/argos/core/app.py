@@ -311,26 +311,26 @@ class ArgosApp:
         self._local_turns: list[tuple[datetime.datetime, str, str]] = []
         self._local_turns_lock = threading.Lock()
         self._local_stt = FasterWhisperClient(
-            settings.whisper_model_size,
+            settings.whisper.model_size,
             settings.stt_language,
-            settings.whisper_device,
-            settings.whisper_compute_type,
+            settings.whisper.device,
+            settings.whisper.compute_type,
         )
         self._agent = create_agent_client(settings)
         self._agent_usage = AgentUsageProvider(
             settings.agent_usage_commands,
             settings.agent_usage_command_timeout_seconds,
         )
-        self._tts_filter = TtsFilterClient(settings.tts_filter_url, settings.tts_filter_token)
-        self._acknowledgement = AcknowledgementClient(settings.acknowledgement_url, settings.acknowledgement_token)
+        self._tts_filter = TtsFilterClient(settings.tts.filter_url, settings.tts.filter_token)
+        self._acknowledgement = AcknowledgementClient(settings.acknowledgement.url, settings.acknowledgement.token)
         self._voicevox = VoicevoxClient(
-            settings.voicevox_url,
-            settings.voicevox_speaker,
-            settings.voicevox_sample_rate,
-            settings.voicevox_speed_scale,
-            settings.voicevox_volume_scale,
-            settings.voicevox_bearer_token,
-            settings.voicevox_accept_opus,
+            settings.voicevox.url,
+            settings.voicevox.speaker,
+            settings.voicevox.sample_rate,
+            settings.voicevox.speed_scale,
+            settings.voicevox.volume_scale,
+            settings.voicevox.bearer_token,
+            settings.voicevox.accept_opus,
         )
         self._voicevox_speakers_by_slot_key = {
             _app_slot_key(slot.name, slot.provider): slot.voicevox_speaker
@@ -338,15 +338,15 @@ class ArgosApp:
             if slot.voicevox_speaker is not None
         }
         self._kokoro = KokoroClient(
-            settings.kokoro_voice,
-            settings.kokoro_speed,
-            settings.kokoro_repo_id,
-            settings.kokoro_sample_rate,
+            settings.kokoro.voice,
+            settings.kokoro.speed,
+            settings.kokoro.repo_id,
+            settings.kokoro.sample_rate,
         )
         self._tts_cache = TTSCacheManager(
-            settings.tts_cache_dir,
-            settings.tts_cache_max_chars,
-            settings.tts_cache_max_size_mb,
+            settings.tts.cache_dir,
+            settings.tts.cache_max_chars,
+            settings.tts.cache_max_size_mb,
         )
         self._audio_state = AudioStateStore(settings.audio_state_path)
         saved_audio_state = self._audio_state.load()
@@ -455,10 +455,10 @@ class ArgosApp:
         self._terminal_notices = TerminalNoticeHub()
         # 通知を声でも知らせる。運転中など、画面を見られないときに、気づけるようにする。
         self._notice_speaker = NoticeSpeaker(
-            enabled=settings.notice_speak_enabled and not settings.dry_run,
+            enabled=settings.notice.speak_enabled and not settings.dry_run,
             synthesize=self._speech.synthesize_for_notice,
             play=self._play_notice,
-            store=PhraseStore(Path(settings.notice_phrase_dir).expanduser()),
+            store=PhraseStore(Path(settings.notice.phrase_dir).expanduser()),
             speakers=self._speech.known_speaker_ids,
             current_speaker=self._speech.current_speaker_id,
             is_muted=self._speech.is_muted,
@@ -466,8 +466,8 @@ class ArgosApp:
             is_conversation_active=self._is_conversation_active,
             is_completion_pending=self._is_completion_pending,
             is_locked=self._is_auth_locked,
-            max_chars=settings.notice_speak_max_chars,
-            min_interval=settings.notice_speak_interval_seconds,
+            max_chars=settings.notice.speak_max_chars,
+            min_interval=settings.notice.speak_interval_seconds,
         )
         self._dashboard_state.add_notification_listener(self._notice_speaker.submit)
         self._android_notice = _build_android_notice_watcher(settings, self._post_android_notice)
@@ -543,7 +543,7 @@ class ArgosApp:
 
     def _create_lcd_display(self, settings: Settings) -> St7789TextDisplay | None:
         """設定に応じてLCD表示器を初期化する。"""
-        if not settings.lcd_enabled:
+        if not settings.lcd.enabled:
             return None
         try:
             return St7789TextDisplay.create(settings.lcd)
@@ -812,7 +812,7 @@ class ArgosApp:
             self._status.set_display("ready", "待機中")
         if self._settings.startup.sound_enabled and not self._settings.dry_run:
             try:
-                self._audio.play_wav(build_startup_chime(self._settings.voicevox_sample_rate))
+                self._audio.play_wav(build_startup_chime(self._settings.voicevox.sample_rate))
             except Exception as exc:
                 log.exception("起動音の再生に失敗しました")
                 self._report_error("起動音", exc)
@@ -948,7 +948,7 @@ class ArgosApp:
         if self._settings.dry_run or self._speech.is_muted() or self._recorder.is_recording or self._audio.is_held:
             return
         try:
-            self._audio.play_wav(build_bluetooth_chime(connected, self._settings.voicevox_sample_rate))
+            self._audio.play_wav(build_bluetooth_chime(connected, self._settings.voicevox.sample_rate))
         except Exception:
             log.exception("Bluetoothボタンの%s音を再生できませんでした", "接続" if connected else "切断")
 
@@ -1988,7 +1988,7 @@ class ArgosApp:
         if payload.get("sound") and not self._settings.dry_run:
             try:
                 # sound: "alarm" はタイマーなど、気づいてほしい通知のアラーム音。それ以外の真値は通知のジングル。
-                rate = self._settings.voicevox_sample_rate
+                rate = self._settings.voicevox.sample_rate
                 sound = build_alarm_sound(rate) if payload.get("sound") == "alarm" else build_startup_chime(rate)
                 self._audio.play_wav(sound)
             except Exception as exc:
@@ -2169,7 +2169,7 @@ class ArgosApp:
                 tuple(dict.fromkeys(self._settings.stt_gateway_backchannel_phrases)),
                 tuple(dict.fromkeys((
                     self._speech.current_speaker_id(),
-                    self._settings.voicevox_speaker,
+                    self._settings.voicevox.speaker,
                     *(slot.voicevox_speaker for slot in self._settings.agent_slots if slot.voicevox_speaker is not None),
                 ))),
             ),

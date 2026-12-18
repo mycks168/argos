@@ -137,7 +137,7 @@ def test_argos_plays_chime_without_interrupting_muted_or_recording_state():
     """通常時だけ既存の音声出力へ渡し、ミュートと録音は優先する。"""
     sounds = []
     app = ArgosApp.__new__(ArgosApp)
-    app._settings = SimpleNamespace(dry_run=False, voicevox_sample_rate=8000)
+    app._settings = SimpleNamespace(dry_run=False, voicevox=SimpleNamespace(sample_rate=8000))
     app._speech = SimpleNamespace(is_muted=lambda: False)
     app._recorder = SimpleNamespace(is_recording=False)
     app._audio = SimpleNamespace(is_held=False, play_wav=sounds.append)
