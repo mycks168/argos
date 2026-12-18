@@ -383,27 +383,27 @@ class ArgosApp:
         self._dashboard_server = self._create_dashboard_server(settings)
         self._greeting = GreetingManager(settings.greeting.state_path) if settings.greeting.enabled else None
         self._auth = AuthGate(
-            settings.auth_enabled,
-            settings.auth_keyword_hash,
-            settings.auth_trust_seconds,
-            settings.auth_failure_threshold,
+            settings.auth.enabled,
+            settings.auth.keyword_hash,
+            settings.auth.trust_seconds,
+            settings.auth.failure_threshold,
         )
         self._face_auth = FaceAuthVerifier(
-            settings.auth_face_enabled,
-            settings.auth_face_samples_dir,
-            settings.auth_face_capture_command,
-            settings.auth_face_capture_path,
-            settings.auth_face_threshold,
-            settings.auth_face_min_matches,
-            settings.auth_face_detection_enabled,
-            settings.auth_face_min_detected_faces,
-            settings.auth_face_max_detected_faces,
-            settings.auth_face_image_rotation,
-            settings.auth_face_detector_model_path,
-            settings.auth_face_recognizer_model_path,
-            settings.auth_face_sface_threshold,
+            settings.auth.face_enabled,
+            settings.auth.face_samples_dir,
+            settings.auth.face_capture_command,
+            settings.auth.face_capture_path,
+            settings.auth.face_threshold,
+            settings.auth.face_min_matches,
+            settings.auth.face_detection_enabled,
+            settings.auth.face_min_detected_faces,
+            settings.auth.face_max_detected_faces,
+            settings.auth.face_image_rotation,
+            settings.auth.face_detector_model_path,
+            settings.auth.face_recognizer_model_path,
+            settings.auth.face_sface_threshold,
         )
-        self._security_alert = SecurityAlertDispatcher(settings.auth_alert_command)
+        self._security_alert = SecurityAlertDispatcher(settings.auth.alert_command)
         self._button = ButtonPtt(
             on_press=self._on_ptt_press,
             on_release=self._on_ptt_release,
@@ -501,11 +501,11 @@ class ArgosApp:
         self._wakeword_confirmed_by_ptt = threading.Event()
         self._addressing_judge = (
             OllamaAddressingJudge(
-                url=settings.wakeword_intent_ollama_url,
-                model=settings.wakeword_intent_model,
-                timeout_seconds=settings.wakeword_intent_timeout_seconds,
+                url=settings.wakeword.intent_ollama_url,
+                model=settings.wakeword.intent_model,
+                timeout_seconds=settings.wakeword.intent_timeout_seconds,
             )
-            if settings.wakeword_verify == "intent"
+            if settings.wakeword.verify == "intent"
             else None
         )
         self._gpio: GpioPttInput | None = None
@@ -530,15 +530,15 @@ class ArgosApp:
         共有マイク入力から録る StreamRecorder だけのため。このときは常時聞く処理が無いため、
         録音が終わって購読者がいなくなったらマイクを閉じる。
         """
-        if settings.dry_run or not (settings.wakeword_enabled or _uses_stt_stream(settings)):
+        if settings.dry_run or not (settings.wakeword.enabled or _uses_stt_stream(settings)):
             return None
         return AudioInputStream(
             audio_devices,
-            settings.wakeword_capture_sample_rate,
+            settings.wakeword.capture_sample_rate,
             settings.audio.sample_rate,
-            chunk_ms=settings.wakeword_chunk_ms,
+            chunk_ms=settings.wakeword.chunk_ms,
             # ウェイクワードを使わないときは、PTTの録音中だけマイクを開く。
-            stop_when_idle=not settings.wakeword_enabled,
+            stop_when_idle=not settings.wakeword.enabled,
         )
 
     def _create_lcd_display(self, settings: Settings) -> St7789TextDisplay | None:
@@ -1150,37 +1150,37 @@ class ArgosApp:
 
     def _start_wakeword_listener(self) -> None:
         """設定されていればLiveKitウェイクワード監視を開始する。"""
-        if not self._settings.wakeword_enabled or self._settings.dry_run:
+        if not self._settings.wakeword.enabled or self._settings.dry_run:
             return
         try:
             self._wakeword_listener = WakeWordListener(
                 devices=self._settings.audio.input_devices or (self._settings.audio.input_device,),
-                model_dir=self._settings.wakeword_model_dir,
+                model_dir=self._settings.wakeword.model_dir,
                 listen_mode=self._settings.listen_mode,
-                embedding_hef_path=self._settings.wakeword_embedding_hef,
-                threshold=self._settings.wakeword_threshold,
+                embedding_hef_path=self._settings.wakeword.embedding_hef,
+                threshold=self._settings.wakeword.threshold,
                 audio_source=self._audio_input_stream,
                 should_continue_recording=self._should_continue_wakeword_recording,
-                capture_sample_rate=self._settings.wakeword_capture_sample_rate,
-                interval_seconds=self._settings.wakeword_interval_seconds,
-                chunk_ms=self._settings.wakeword_chunk_ms,
-                record_min_seconds=self._settings.wakeword_record_min_seconds,
-                record_max_seconds=self._settings.wakeword_record_max_seconds,
-                record_silence_seconds=self._settings.wakeword_record_silence_seconds,
-                pre_roll_seconds=self._settings.wakeword_pre_roll_seconds,
-                min_actual_seconds=self._settings.wakeword_min_actual_seconds,
+                capture_sample_rate=self._settings.wakeword.capture_sample_rate,
+                interval_seconds=self._settings.wakeword.interval_seconds,
+                chunk_ms=self._settings.wakeword.chunk_ms,
+                record_min_seconds=self._settings.wakeword.record_min_seconds,
+                record_max_seconds=self._settings.wakeword.record_max_seconds,
+                record_silence_seconds=self._settings.wakeword.record_silence_seconds,
+                pre_roll_seconds=self._settings.wakeword.pre_roll_seconds,
+                min_actual_seconds=self._settings.wakeword.min_actual_seconds,
                 silence_rms_threshold=self._settings.silence_rms_threshold,
-                endpoint_mode=self._settings.wakeword_endpoint_mode,
-                vad_model_path=self._settings.wakeword_vad_model_path,
-                vad_threshold=self._settings.wakeword_vad_threshold,
-                vad_start_seconds=self._settings.wakeword_vad_start_seconds,
-                vad_min_silence_seconds=self._settings.wakeword_vad_min_silence_seconds,
-                vad_check_seconds=self._settings.wakeword_vad_check_seconds,
-                score_log_path=self._settings.wakeword_score_log_path,
+                endpoint_mode=self._settings.wakeword.endpoint_mode,
+                vad_model_path=self._settings.wakeword.vad_model_path,
+                vad_threshold=self._settings.wakeword.vad_threshold,
+                vad_start_seconds=self._settings.wakeword.vad_start_seconds,
+                vad_min_silence_seconds=self._settings.wakeword.vad_min_silence_seconds,
+                vad_check_seconds=self._settings.wakeword.vad_check_seconds,
+                score_log_path=self._settings.wakeword.score_log_path,
                 on_detected=self._on_wakeword_detected,
                 on_recording_ready=self._on_wakeword_recording_ready,
                 on_followup_expired=self._on_wakeword_followup_expired,
-                followup_seconds=self._settings.wakeword_followup_seconds,
+                followup_seconds=self._settings.wakeword.followup_seconds,
                 on_recording_audio=self._on_wakeword_recording_audio if self._stt_stream is not None else None,
             )
             self._wakeword_listener.start()
@@ -1206,7 +1206,7 @@ class ArgosApp:
             log.info("PTT録音中のためウェイクワード検知を無視します")
             return False
         # バージイン: AEC前提でTTS読み上げ中でも割り込みを許可する（追いかけ受付は対象外）。
-        bargein = self._settings.wakeword_bargein_enabled and not followup
+        bargein = self._settings.wakeword.bargein_enabled and not followup
         acceptable_status = ["ready", "locked"]
         if followup:
             acceptable_status.append("followup")
@@ -1231,7 +1231,7 @@ class ArgosApp:
         self._wakeword_recording.set()
         self._wakeword_ptt_hold.clear()
         self._wakeword_confirmed_by_ptt.clear()
-        if followup or self._settings.wakeword_verify == "off":
+        if followup or self._settings.wakeword.verify == "off":
             self._wakeword_awaiting_verification.clear()
         else:
             self._wakeword_awaiting_verification.set()
@@ -1273,7 +1273,7 @@ class ArgosApp:
 
     def _arm_followup_window(self) -> None:
         """応答のTTS後、認証済みなら追いかけ受付窓を開いて継続受付表示にする。"""
-        if self._wakeword_listener is None or self._settings.wakeword_followup_seconds <= 0:
+        if self._wakeword_listener is None or self._settings.wakeword.followup_seconds <= 0:
             return
         if self._shutdown.is_set() or not self._is_microphone_enabled() or self._is_auth_locked():
             return
@@ -1313,8 +1313,8 @@ class ArgosApp:
                 return
             # 追いかけ受付ではウェイクワードを言っていないため、呼びかけの確かめと除去は行わない
             if not followup:
-                verify_mode = "off" if self._wakeword_confirmed_by_ptt.is_set() else self._settings.wakeword_verify
-                checked = check_wakeword_utterance(transcript, self._settings.wakeword_aliases, verify_mode)
+                verify_mode = "off" if self._wakeword_confirmed_by_ptt.is_set() else self._settings.wakeword.verify
+                checked = check_wakeword_utterance(transcript, self._settings.wakeword.aliases, verify_mode)
                 if isinstance(checked, RejectedUtterance):
                     self._reject_wakeword_utterance(wav_path, checked.reason, level)
                     return
@@ -1326,7 +1326,7 @@ class ArgosApp:
                     log.info("ARGOSへの話しかけではないため、ウェイクワードの検知を破棄します")
                     return
                 transcript = checked.text
-            elif self._settings.wakeword_verify == "intent" and not self._continues_conversation(transcript):
+            elif self._settings.wakeword.verify == "intent" and not self._continues_conversation(transcript):
                 # 応答のあとに家族へ返した言葉を、依頼として拾わない。呼びかけを含まないので候補にもしない
                 log.info("追いかけ受付の発話はARGOSとの会話の続きではないため破棄します")
                 return
@@ -1396,12 +1396,12 @@ class ArgosApp:
 
     def _save_wakeword_false_positive(self, wav_path: str, reason: str, rms: float) -> None:
         """破棄したウェイクワード録音を再学習候補として退避する。"""
-        if not self._settings.wakeword_false_positive_capture:
+        if not self._settings.wakeword.false_positive_capture:
             return
         try:
             saved_dir = save_false_positive_candidate(
                 wav_path,
-                self._settings.wakeword_false_positive_dir,
+                self._settings.wakeword.false_positive_dir,
                 reason=reason,
                 rms=rms,
             )
@@ -1411,14 +1411,14 @@ class ArgosApp:
 
     def _save_wakeword_positive(self, wav_path: str) -> None:
         """呼びかけと確かめた録音の検知直前の音声を、正例の候補として退避する。"""
-        if not self._settings.wakeword_positive_capture:
+        if not self._settings.wakeword.positive_capture:
             return
         listener = self._wakeword_listener
         try:
             saved_dir = save_positive_candidate(
                 wav_path,
-                self._settings.wakeword_false_positive_dir,
-                pre_roll_seconds=self._settings.wakeword_pre_roll_seconds,
+                self._settings.wakeword.false_positive_dir,
+                pre_roll_seconds=self._settings.wakeword.pre_roll_seconds,
                 score=listener.last_detected_score if listener is not None else None,
             )
             log.info("ウェイクワード正例候補を保存しました: %s", saved_dir)

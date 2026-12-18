@@ -910,6 +910,8 @@ GROUP_PREFIXES = {
     "router": "router_",
     "dashboard": "dashboard_",
     "android_notice": "android_notice_",
+    "auth": "auth_",
+    "wakeword": "wakeword_",
 }
 
 

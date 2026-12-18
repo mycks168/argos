@@ -10,7 +10,7 @@ from pathlib import Path
 
 from argos.yaml_config import apply_yaml_environment
 from argos.agent_slot_options import slot_execution_mode, slot_tmux_timeout
-from argos.config_groups import AcknowledgementSettings, AndroidNoticeSettings, AudioSettings, DashboardSettings, GreetingSettings, KokoroSettings, LcdSettings, NoticeSettings, PttSettings, RouterSettings, StartupSettings, SttSettings, TtsSettings, VoicevoxSettings, WhisperSettings, group_from_flat
+from argos.config_groups import AcknowledgementSettings, AndroidNoticeSettings, AudioSettings, AuthSettings, DashboardSettings, GreetingSettings, KokoroSettings, LcdSettings, NoticeSettings, PttSettings, RouterSettings, StartupSettings, SttSettings, TtsSettings, VoicevoxSettings, WakewordSettings, WhisperSettings, group_from_flat
 from argos.hardware.input_profiles import InputProfile, parse_profiles
 from argos.services.wakeword.verification import WakewordVerifyMode, parse_verify_mode
 
@@ -477,6 +477,16 @@ class Settings:
     def android_notice(self) -> AndroidNoticeSettings:
         """Android 通知の取り込みの設定値をまとめて返す。"""
         return group_from_flat(AndroidNoticeSettings, self, "android_notice_")
+
+    @property
+    def auth(self) -> AuthSettings:
+        """合言葉と顔認証の設定値をまとめて返す。"""
+        return group_from_flat(AuthSettings, self, "auth_")
+
+    @property
+    def wakeword(self) -> WakewordSettings:
+        """ウェイクワードの設定値をまとめて返す。"""
+        return group_from_flat(WakewordSettings, self, "wakeword_")
 
     @property
     def lcd(self) -> LcdSettings:
