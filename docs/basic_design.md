@@ -929,7 +929,7 @@ Hermes の session ID は `ARGOS_AGENT_STATE_PATH` にスロットごとに保�
 
 ## 常駐tmuxスロット（試作）
 
-従来のCLI方式を残し、ローカルのClaude・Codex・antigravityスロットで `execution_mode: tmux` を選択できる試作を追加した。省略時は従来動作。通常/SP/Gridの会話領域に実ターミナルを表示する。詳細な追加設計は[基本設計書](basic-design.md)、実行方法と制限は[3CLIの試験手順](tmux-agents-trial.md)を参照。3CLIの実ブラウザ結合試験は成功しているが、Codex・agyの物理音声の実機確認は未実施。既存スロットを自動で置き換えない。
+従来のCLI方式を残し、ローカルのClaude・Codex・antigravityスロットで `execution_mode: tmux` を選択できる試作を追加した。省略時は従来動作。通常/SP/Gridの会話領域に実ターミナルを表示する。詳細な追加設計は[基本設計書](basic-design.md)、実行方法と制限は[3CLIの試験手順](tmux-agents-trial.md)を参照。3CLIの実ブラウザ結合試験は成功しているが、Codex・agyの物理音声の実機確認は未実施。既存スロットを自動で置き換えない。ARGOSの再起動でtmuxが消えた場合は、次にスロットを開いたときに前の会話IDで自動的に再開する。
 
 ## Antigravity 常駐ストリーム方式
 
