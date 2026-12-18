@@ -3097,3 +3097,23 @@ def test_stop_components_flushes_pending_volume_save(monkeypatch):
 
     assert saved == [app._audio.volume]
     assert app._volume_save_timer is None
+
+
+def test_create_lcd_display_passes_only_lcd_settings(monkeypatch):
+    """LCD を有効にすると、LCD の設定だけを表示器へ渡す。"""
+    import argos.core.app as app_module
+
+    received = []
+    monkeypatch.setattr(app_module.St7789TextDisplay, "create", classmethod(lambda cls, lcd: received.append(lcd) or "lcd"))
+    app = object.__new__(ArgosApp)
+    settings = dataclasses_replace(_settings(), lcd_enabled=True)
+
+    assert app._create_lcd_display(settings) == "lcd"
+    assert received == [settings.lcd]
+
+
+def test_create_lcd_display_returns_none_when_disabled():
+    """LCD が無効なら表示器を作らない。"""
+    app = object.__new__(ArgosApp)
+
+    assert app._create_lcd_display(dataclasses_replace(_settings(), lcd_enabled=False)) is None

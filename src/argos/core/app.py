@@ -546,7 +546,7 @@ class ArgosApp:
         if not settings.lcd_enabled:
             return None
         try:
-            return St7789TextDisplay.create(settings)
+            return St7789TextDisplay.create(settings.lcd)
         except Exception:
             log.exception("LCD表示を初期化できないため無効化します")
             return None
