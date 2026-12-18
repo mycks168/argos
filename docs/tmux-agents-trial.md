@@ -78,8 +78,11 @@ ARGOS_TEST_CONSOLE_BROWSER=1 uv run --with playwright pytest tests/test_console_
 物理マイクと聴取試験ではない。STT/TTSはスタブ、CLIとtmuxとChromiumは実物。端末画面から本文を抽出する試験ではない。
 試験専用セッションだけを作成・終了し、実運用スロットの会話は使わない。
 
-恒久的なsystemd連携・OS再起動後のCLI復元・未確定ターンの自動再送は引き続き対象外。
-画面からの再接続と、終了したCLIの再起動・resumeは区別する。
+ARGOS・Runnerの再起動ではtmuxとCLIも終了する（寿命はARGOSと同じ）。次にスロットを開いたとき、前の会話IDで自動的に再開する。
+Claudeは`--resume 前のID --fork-session`で前の会話を引き継いだ新しいセッションIDになり、Codexは`resume 前のID`、agyは`--conversation 前のID`で起動する。
+Codex・agyは再開時にも接続確認の「準備完了」を1回送るため、会話に1往復が増える。
+中断されたターンは再送しない。tmuxセッションが消えた状態でもリセットできる。
+恒久的なsystemd連携（tmuxをARGOSと別の寿命で動かすこと）はしない。
 
 ## 仕様確認元
 

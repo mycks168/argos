@@ -70,6 +70,15 @@ def run_tmux(arguments: list[str]) -> str:
     return result.stdout.strip()
 
 
+def session_exists(session_name: str) -> bool:
+    """tmuxセッションが存在するかを返す。tmuxサーバー自体が無い場合も存在しない扱いにする。"""
+    try:
+        run_tmux(["has-session", "-t", f"={session_name}"])
+    except RuntimeError:
+        return False
+    return True
+
+
 def write_private_json(path: Path, value: str) -> None:
     """台帳を中途半端な内容にしないよう同じディレクトリで置換する。"""
     temporary = path.with_suffix(".tmp")
@@ -98,14 +107,39 @@ class ClaudeTmuxSession:
             return self._open_locked()
 
     def _open_locked(self) -> tuple[ClaudeTmuxState, bool]:
-        """ブラウザとRunnerが同時に最初の接続を開いても二重起動しない。"""
+        """ブラウザとRunnerが同時に最初の接続を開いても二重起動しない。
+
+        ARGOS の再起動などで tmux セッションごと消えていたら、前の会話を引き継いで起動し直す。
+        """
         state = self.saved_state()
         if state is not None:
             if state.fingerprint != self._spec.fingerprint:
                 raise RuntimeError("tmuxスロットの設定が変わっています。先に試験スロットをリセットしてください")
+            if not session_exists(state.session_name):
+                return self._resume(state), True
             self.verify(state)
             return state, False
         return self._start(), True
+
+    def _resume(self, previous: ClaudeTmuxState) -> ClaudeTmuxState:
+        """消えたセッションの会話IDで、新しい世代のCLIを起動する。"""
+        # 中断されたターンは二度と完了しないため、未確定の記録を残さない
+        (self.directory / "pending.json").unlink(missing_ok=True)
+        (self.directory / "manual.json").unlink(missing_ok=True)
+        return self._start(self._native_conversation_id(previous))
+
+    def _native_conversation_id(self, previous: ClaudeTmuxState) -> str:
+        """前の世代でCLIが使っていた会話IDを返す。分からなければ空文字。"""
+        if self._spec.provider == "claude":
+            return previous.session_id
+        try:
+            native = json.loads((self.directory / "native.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return ""
+        if not isinstance(native, dict) or native.get("generation") != previous.session_id:
+            return ""
+        native_id = native.get("native_id")
+        return native_id if isinstance(native_id, str) and re.fullmatch(r"[0-9A-Za-z-]{1,128}", native_id) else ""
 
     def saved_state(self) -> ClaudeTmuxState | None:
         """状態参照のために新たなCLIを起動しない。"""
@@ -140,8 +174,9 @@ class ClaudeTmuxSession:
         state = self.saved_state()
         if state is None:
             return
-        self.verify(state)
-        run_tmux(["kill-session", "-t", f"={state.session_name}"])
+        if session_exists(state.session_name):
+            self.verify(state)
+            run_tmux(["kill-session", "-t", f"={state.session_name}"])
         if self.journal_path.exists():
             archive = self.directory / f"events.{state.session_id}.jsonl"
             self.journal_path.rename(archive)
@@ -150,11 +185,11 @@ class ClaudeTmuxSession:
         (self.directory / "manual.json").unlink(missing_ok=True)
         (self.directory / "completed-manual.json").unlink(missing_ok=True)
 
-    def _start(self) -> ClaudeTmuxState:
-        """プロンプト本文をシェルへ渡さず、専用Claudeを対話起動する。"""
+    def _start(self, resume_id: str = "") -> ClaudeTmuxState:
+        """プロンプト本文をシェルへ渡さず、専用CLIを対話起動する。resume_id があればその会話を再開する。"""
         session_id = str(uuid.uuid4())
         identity = TmuxSlotIdentity(self._spec.name, self._spec.provider, self._spec.cwd, session_id)
-        command, environment = self._launch_arguments(session_id)
+        command, environment = self._launch_arguments(session_id, resume_id)
         for name, value in self._spec.environment:
             environment += ("-e", f"{name}={value}")
         pane_id = run_tmux([
@@ -166,15 +201,18 @@ class ClaudeTmuxSession:
         write_private_json(self._state_path, json.dumps(asdict(state)))
         return state
 
-    def _launch_arguments(self, session_id: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
-        """CLI固有のフック設定を、同じ所有セッションの管理から分離する。"""
+    def _launch_arguments(self, session_id: str, resume_id: str = "") -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """CLI固有のフック設定を、同じ所有セッションの管理から分離する。resume_id があれば会話を再開する。"""
         bootstrap = "接続確認です。ツールを使わず『準備完了』とだけ回答してください。"
         if self._spec.provider == "codex":
+            resume = ("resume", resume_id) if resume_id else ()
             # 常駐端末を更新案内で止めず、CLI更新は運用側で行う。
-            return (*self._spec.command, "--config", "check_for_update_on_startup=false",
+            return (*self._spec.command, *resume, "--config", "check_for_update_on_startup=false",
                     *codex_hooks(self.directory, session_id), bootstrap), ()
         if self._spec.provider == "antigravity":
-            return (*self._spec.command, "--prompt-interactive", bootstrap), agy_environment(self.directory, session_id, self._spec.cwd)
+            resume = ("--conversation", resume_id) if resume_id else ()
+            return ((*self._spec.command, *resume, "--prompt-interactive", bootstrap),
+                    agy_environment(self.directory, session_id, self._spec.cwd))
         hook_command = shlex.join([
             sys.executable, "-m", "argos.tools.claude_tmux_hook", str(self.journal_path),
         ])
@@ -183,8 +221,10 @@ class ClaudeTmuxSession:
         write_private_json(settings_path, json.dumps({
             "hooks": {event: handler for event in ("SessionStart", "Stop", "StopFailure", "SubagentStop")},
         }))
+        # 前の会話を全部引き継いだ新しいセッションIDで起動し、フックの世代を取り違えない
+        resume = ("--resume", resume_id, "--fork-session") if resume_id else ()
         command = (
-            *self._spec.command, "--session-id", session_id,
+            *self._spec.command, *resume, "--session-id", session_id,
             "--settings", str(settings_path), "--disallowedTools=AskUserQuestion",
             "--append-system-prompt", QUESTION_INSTRUCTION,
         )
