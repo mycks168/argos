@@ -381,7 +381,7 @@ class ArgosApp:
         self._terminal_turn_ids = TerminalTurnIds()
         self._sync_agent_display()
         self._dashboard_server = self._create_dashboard_server(settings)
-        self._greeting = GreetingManager(settings.greeting_state_path) if settings.greeting_enabled else None
+        self._greeting = GreetingManager(settings.greeting.state_path) if settings.greeting.enabled else None
         self._auth = AuthGate(
             settings.auth_enabled,
             settings.auth_keyword_hash,
@@ -806,18 +806,18 @@ class ArgosApp:
 
     def _run_startup_sequence(self) -> None:
         """起動状態を画面へ出し、設定に応じて起動音を鳴らす。"""
-        if self._settings.startup_splash_enabled:
+        if self._settings.startup.splash_enabled:
             self._status.set_display("booting", "起動中")
         else:
             self._status.set_display("ready", "待機中")
-        if self._settings.startup_sound_enabled and not self._settings.dry_run:
+        if self._settings.startup.sound_enabled and not self._settings.dry_run:
             try:
                 self._audio.play_wav(build_startup_chime(self._settings.voicevox_sample_rate))
             except Exception as exc:
                 log.exception("起動音の再生に失敗しました")
                 self._report_error("起動音", exc)
-        if self._settings.startup_splash_enabled and self._settings.startup_splash_seconds > 0:
-            time.sleep(self._settings.startup_splash_seconds)
+        if self._settings.startup.splash_enabled and self._settings.startup.splash_seconds > 0:
+            time.sleep(self._settings.startup.splash_seconds)
         self._status.set_display("ready", "待機中")
 
     def _greet_on_interaction(self) -> None:
