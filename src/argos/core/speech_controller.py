@@ -70,7 +70,7 @@ class SpeechController:
         self._activity_lock = threading.Lock()
         # バージイン抑止用: 自分がウェイクワードを含むチャンクを読み上げている最中か。
         self._speaking_wakeword = False
-        self._wakeword_aliases = tuple(alias.lower() for alias in settings.wakeword_aliases if alias)
+        self._wakeword_aliases = tuple(alias.lower() for alias in settings.wakeword.aliases if alias)
 
     def is_muted(self) -> bool:
         """読み上げミュート中ならTrueを返す。"""
@@ -102,7 +102,7 @@ class SpeechController:
 
     def is_tts_cooldown_active(self) -> bool:
         """TTS終了直後の自己音声対策クールダウン中か返す。"""
-        cooldown = max(0.0, self._settings.wakeword_tts_cooldown_seconds)
+        cooldown = max(0.0, self._settings.wakeword.tts_cooldown_seconds)
         if cooldown <= 0:
             return False
         return time.monotonic() - self._last_tts_finished_at < cooldown

@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 if TYPE_CHECKING:
     from argos.hardware.input_profiles import InputProfile
+    from argos.services.wakeword.verification import WakewordVerifyMode
 
 T = TypeVar("T")
 
@@ -210,3 +211,67 @@ class AndroidNoticeSettings:
     ollama_url: str
     ollama_model: str
     summary_timeout_seconds: float
+
+
+@dataclass(frozen=True)
+class AuthSettings:
+    """合言葉と顔認証の設定値。"""
+
+    enabled: bool
+    keyword_hash: str
+    trust_seconds: int
+    failure_threshold: int
+    face_enabled: bool
+    face_samples_dir: str
+    face_capture_command: str
+    face_capture_path: str
+    face_image_rotation: int
+    face_threshold: int
+    face_min_matches: int
+    face_detection_enabled: bool
+    face_min_detected_faces: int
+    face_max_detected_faces: int
+    face_detector_model_path: str
+    face_recognizer_model_path: str
+    face_sface_threshold: float
+    alert_command: str
+    warning_sound_enabled: bool
+    warning_delay_seconds: float
+    alert_delay_seconds: float
+    warning_interval_seconds: float
+
+
+@dataclass(frozen=True)
+class WakewordSettings:
+    """ウェイクワードの設定値。"""
+
+    enabled: bool
+    model_dir: str
+    embedding_hef: str
+    threshold: float
+    capture_sample_rate: int
+    interval_seconds: float
+    chunk_ms: int
+    record_min_seconds: float
+    record_max_seconds: float
+    record_silence_seconds: float
+    pre_roll_seconds: float
+    min_actual_seconds: float
+    endpoint_mode: str
+    vad_model_path: str
+    vad_threshold: float
+    vad_start_seconds: float
+    vad_min_silence_seconds: float
+    vad_check_seconds: float
+    tts_cooldown_seconds: float
+    followup_seconds: float
+    bargein_enabled: bool
+    score_log_path: str
+    verify: WakewordVerifyMode
+    positive_capture: bool
+    intent_ollama_url: str
+    intent_model: str
+    intent_timeout_seconds: float
+    false_positive_capture: bool
+    false_positive_dir: str
+    aliases: tuple[str, ...]
