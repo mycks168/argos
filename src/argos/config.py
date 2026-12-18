@@ -10,7 +10,7 @@ from pathlib import Path
 
 from argos.yaml_config import apply_yaml_environment
 from argos.agent_slot_options import slot_execution_mode, slot_tmux_timeout
-from argos.config_groups import AcknowledgementSettings, GreetingSettings, KokoroSettings, LcdSettings, NoticeSettings, StartupSettings, TtsSettings, VoicevoxSettings, WhisperSettings, group_from_flat
+from argos.config_groups import AcknowledgementSettings, AudioSettings, GreetingSettings, KokoroSettings, LcdSettings, NoticeSettings, PttSettings, RouterSettings, StartupSettings, SttSettings, TtsSettings, VoicevoxSettings, WhisperSettings, group_from_flat
 from argos.hardware.input_profiles import InputProfile, parse_profiles
 from argos.services.wakeword.verification import WakewordVerifyMode, parse_verify_mode
 
@@ -447,6 +447,26 @@ class Settings:
     def acknowledgement(self) -> AcknowledgementSettings:
         """相づち APIの設定値をまとめて返す。"""
         return group_from_flat(AcknowledgementSettings, self, "acknowledgement_")
+
+    @property
+    def audio(self) -> AudioSettings:
+        """音声デバイスの設定値をまとめて返す。"""
+        return group_from_flat(AudioSettings, self, "audio_")
+
+    @property
+    def ptt(self) -> PttSettings:
+        """PTT 入力機器の設定値をまとめて返す。"""
+        return group_from_flat(PttSettings, self, "ptt_")
+
+    @property
+    def stt(self) -> SttSettings:
+        """音声認識ゲートウェイの設定値をまとめて返す。"""
+        return group_from_flat(SttSettings, self, "stt_")
+
+    @property
+    def router(self) -> RouterSettings:
+        """高速振り分けの設定値をまとめて返す。"""
+        return group_from_flat(RouterSettings, self, "router_")
 
     @property
     def lcd(self) -> LcdSettings:

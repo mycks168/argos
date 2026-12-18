@@ -7,7 +7,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, fields
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
+
+if TYPE_CHECKING:
+    from argos.hardware.input_profiles import InputProfile
 
 T = TypeVar("T")
 
@@ -112,3 +115,62 @@ class AcknowledgementSettings:
 
     url: str
     token: str
+
+
+@dataclass(frozen=True)
+class AudioSettings:
+    """音声デバイスの設定値。"""
+
+    input_device: str
+    output_device: str
+    output_card: str
+    output_volume: int
+    sample_rate: int
+    input_devices: tuple[str, ...]
+    state_path: str
+    yield_to_apps: tuple[str, ...]
+    yield_release_seconds: float
+    yield_max_hold_seconds: float
+
+
+@dataclass(frozen=True)
+class PttSettings:
+    """PTT 入力機器の設定値。"""
+
+    gpio: int | None
+    bluetooth_mac: str
+    knob_device: str
+    devices: tuple[InputProfile, ...]
+
+
+@dataclass(frozen=True)
+class SttSettings:
+    """音声認識ゲートウェイの設定値。"""
+
+    gateway_url: str
+    language: str
+    gateway_token: str
+    gateway_use_opus: bool
+    gateway_opus_bitrate: str
+    gateway_stream: bool
+    gateway_backchannel_volume: float
+    gateway_ack_timeout_seconds: float
+    gateway_debug_recording_dir: str
+    gateway_backchannel_min_interval_ms: int
+    gateway_backchannel_phrases: tuple[str, ...]
+    gateway_backchannel_skip_rate: float
+    gateway_backchannel_start_delay_ms: int
+    gateway_backchannel_silence_ms: int
+
+
+@dataclass(frozen=True)
+class RouterSettings:
+    """高速振り分けの設定値。"""
+
+    enabled: bool
+    mode: str
+    url: str
+    model: str
+    timeout_seconds: float
+    tool_dirs: tuple[str, ...]
+    history_limit: int

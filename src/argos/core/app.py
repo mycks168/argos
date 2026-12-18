@@ -259,34 +259,34 @@ class ArgosApp:
         """各サービスクライアントと状態機械を初期化する。"""
         self._settings = settings
         cleanup_stale_recordings()
-        audio_devices = settings.audio_input_devices or (settings.audio_input_device,)
+        audio_devices = settings.audio.input_devices or (settings.audio.input_device,)
         self._audio_input_stream = self._create_audio_input_stream(settings, audio_devices)
         if self._audio_input_stream is not None:
-            self._recorder = StreamRecorder(self._audio_input_stream, settings.audio_sample_rate)
+            self._recorder = StreamRecorder(self._audio_input_stream, settings.audio.sample_rate)
         else:
-            self._recorder = Recorder(audio_devices, settings.audio_sample_rate)
+            self._recorder = Recorder(audio_devices, settings.audio.sample_rate)
         self._stt = SttGatewayClient(
-            settings.stt_gateway_url,
-            settings.stt_language,
-            settings.stt_gateway_token,
-            settings.stt_gateway_use_opus,
-            settings.stt_gateway_opus_bitrate,
+            settings.stt.gateway_url,
+            settings.stt.language,
+            settings.stt.gateway_token,
+            settings.stt.gateway_use_opus,
+            settings.stt.gateway_opus_bitrate,
         )
         # stt-gateway の /stream。録音しながら送り、相槌と最初の返事を受け取る。
         self._stt_stream = (
             SttStreamClient(
-                settings.stt_gateway_url,
-                settings.stt_language,
-                settings.stt_gateway_token,
-                settings.stt_gateway_opus_bitrate,
+                settings.stt.gateway_url,
+                settings.stt.language,
+                settings.stt.gateway_token,
+                settings.stt.gateway_opus_bitrate,
                 start_options=build_start_options(
                     # 最初の返事は進捗音声の開始メッセージとして読み上げる。読み上げないなら作らせない。
                     ack_enabled=settings.agent_progress_voice,
-                    backchannel_phrases=settings.stt_gateway_backchannel_phrases,
-                    backchannel_min_interval_ms=settings.stt_gateway_backchannel_min_interval_ms,
-                    backchannel_silence_ms=settings.stt_gateway_backchannel_silence_ms,
+                    backchannel_phrases=settings.stt.gateway_backchannel_phrases,
+                    backchannel_min_interval_ms=settings.stt.gateway_backchannel_min_interval_ms,
+                    backchannel_silence_ms=settings.stt.gateway_backchannel_silence_ms,
                 ),
-                backchannel_start_delay_ms=settings.stt_gateway_backchannel_start_delay_ms,
+                backchannel_start_delay_ms=settings.stt.gateway_backchannel_start_delay_ms,
             )
             if _uses_stt_stream(settings)
             else None
@@ -295,16 +295,16 @@ class ArgosApp:
         self._utterance_stream_lock = threading.Lock()
         # 高速振り分け。ツール置き場は発話のたびに更新を確かめるので、ツールを足しても再起動は要らない。
         self._tool_registry = ToolRegistry(
-            tuple(Path(d).expanduser() for d in settings.router_tool_dirs) if settings.router_tool_dirs else None
+            tuple(Path(d).expanduser() for d in settings.router.tool_dirs) if settings.router.tool_dirs else None
         )
         self._fast_router: FastRouter | None = (
             FastRouter(
                 self._tool_registry,
-                url=settings.router_url,
-                model=settings.router_model,
-                timeout_seconds=settings.router_timeout_seconds,
+                url=settings.router.url,
+                model=settings.router.model,
+                timeout_seconds=settings.router.timeout_seconds,
             )
-            if settings.router_enabled and not settings.dry_run
+            if settings.router.enabled and not settings.dry_run
             else None
         )
         # ARGOSだけで済ませた会話（時刻, 発話, 返事）。次にエージェントへ頼むとき、会話履歴として付ける。
@@ -312,7 +312,7 @@ class ArgosApp:
         self._local_turns_lock = threading.Lock()
         self._local_stt = FasterWhisperClient(
             settings.whisper.model_size,
-            settings.stt_language,
+            settings.stt.language,
             settings.whisper.device,
             settings.whisper.compute_type,
         )
@@ -348,19 +348,19 @@ class ArgosApp:
             settings.tts.cache_max_chars,
             settings.tts.cache_max_size_mb,
         )
-        self._audio_state = AudioStateStore(settings.audio_state_path)
+        self._audio_state = AudioStateStore(settings.audio.state_path)
         saved_audio_state = self._audio_state.load()
-        initial_volume = saved_audio_state.volume if saved_audio_state.volume is not None else settings.audio_output_volume
-        self._audio = AudioPlayer(settings.audio_output_device, settings.audio_output_card, initial_volume)
+        initial_volume = saved_audio_state.volume if saved_audio_state.volume is not None else settings.audio.output_volume
+        self._audio = AudioPlayer(settings.audio.output_device, settings.audio.output_card, initial_volume)
         # ナビ(Waydroid)など他アプリの音声が鳴っている間は、ARGOSの発話を保留して重ならないようにする。
         self._audio_priority: PriorityStreamWatcher | None = None
-        if settings.audio_yield_to_apps and not settings.dry_run:
-            self._audio.set_max_hold_seconds(settings.audio_yield_max_hold_seconds)
+        if settings.audio.yield_to_apps and not settings.dry_run:
+            self._audio.set_max_hold_seconds(settings.audio.yield_max_hold_seconds)
             self._audio_priority = PriorityStreamWatcher(
-                settings.audio_yield_to_apps,
+                settings.audio.yield_to_apps,
                 self._audio.hold,
                 self._audio.release,
-                release_delay=settings.audio_yield_release_seconds,
+                release_delay=settings.audio.yield_release_seconds,
             )
         self._lcd = self._create_lcd_display(settings)
         self._dashboard_state = DashboardState(max_messages=settings.conversation_history_max_messages)
@@ -447,8 +447,8 @@ class ArgosApp:
             play=self._audio.play_wav,
             speaker=self._speech.current_speaker_id,
             can_play=self._can_play_backchannel,
-            volume=settings.stt_gateway_backchannel_volume,
-            skip_rate=settings.stt_gateway_backchannel_skip_rate,
+            volume=settings.stt.gateway_backchannel_volume,
+            skip_rate=settings.stt.gateway_backchannel_skip_rate,
         )
         # 自分から鳴らす音（通知・後から届いた応答）は、最後に音声で操作された端末の1か所で鳴らす。
         self._speech_route = SpeechRoute()
@@ -513,9 +513,9 @@ class ArgosApp:
         self._profile_inputs: list[ProfileInput] = []
         self._profile_buttons: dict[str, ButtonPtt] = {}
         self._input_recording_owner: str | None = None
-        self._input_profiles = settings.ptt_devices
-        if settings.ptt_knob_device:
-            legacy_id = product_id(settings.ptt_knob_device)
+        self._input_profiles = settings.ptt.devices
+        if settings.ptt.knob_device:
+            legacy_id = product_id(settings.ptt.knob_device)
             if not any(profile.id == legacy_id for profile in self._input_profiles):
                 self._input_profiles += parse_profiles(json.dumps([{"id": legacy_id, "preset": "media_knob"}]))
         # ノブで回した音量は、回し終わってからまとめて保存し、書き込み回数を減らす。
@@ -535,7 +535,7 @@ class ArgosApp:
         return AudioInputStream(
             audio_devices,
             settings.wakeword_capture_sample_rate,
-            settings.audio_sample_rate,
+            settings.audio.sample_rate,
             chunk_ms=settings.wakeword_chunk_ms,
             # ウェイクワードを使わないときは、PTTの録音中だけマイクを開く。
             stop_when_idle=not settings.wakeword_enabled,
@@ -599,14 +599,14 @@ class ArgosApp:
         self._run_startup_sequence()
         self._auth_coord.try_face_auth("起動時", self._status.current_generation())
         self._set_ready_or_locked()
-        if not self._settings.dry_run and self._settings.ptt_gpio is not None:
-            self._gpio = GpioPttInput(self._settings.ptt_gpio, self._button.handle_press, self._button.handle_release)
+        if not self._settings.dry_run and self._settings.ptt.gpio is not None:
+            self._gpio = GpioPttInput(self._settings.ptt.gpio, self._button.handle_press, self._button.handle_release)
         elif not self._settings.dry_run:
             log.info("ARGOS_PTT_GPIO が未設定のためGPIO PTT入力を無効化します")
-        if not self._settings.dry_run and self._settings.ptt_bluetooth_mac:
+        if not self._settings.dry_run and self._settings.ptt.bluetooth_mac:
             self._bluetooth_chime = BluetoothConnectionChime(self._play_bluetooth_chime, self._shutdown)
             self._bluetooth_media = BluetoothMediaInput(
-                self._settings.ptt_bluetooth_mac,
+                self._settings.ptt.bluetooth_mac,
                 self._bluetooth_button.handle_press,
                 self._bluetooth_button.handle_release,
                 self._on_double_click,
@@ -982,7 +982,7 @@ class ArgosApp:
             self._auth_coord.play_lock_warning()
         else:
             self._status.set(generation, "listening", "録音中")
-        stream = self._open_utterance_stream(self._settings.audio_sample_rate)
+        stream = self._open_utterance_stream(self._settings.audio.sample_rate)
         if stream is None:
             self._recorder.start()
         else:
@@ -1154,7 +1154,7 @@ class ArgosApp:
             return
         try:
             self._wakeword_listener = WakeWordListener(
-                devices=self._settings.audio_input_devices or (self._settings.audio_input_device,),
+                devices=self._settings.audio.input_devices or (self._settings.audio.input_device,),
                 model_dir=self._settings.wakeword_model_dir,
                 listen_mode=self._settings.listen_mode,
                 embedding_hef_path=self._settings.wakeword_embedding_hef,
@@ -1853,7 +1853,7 @@ class ArgosApp:
             if stt_stream is None:
                 return None
             try:
-                return stt_stream.open(self._settings.audio_sample_rate, on_backchannel=on_backchannel)
+                return stt_stream.open(self._settings.audio.sample_rate, on_backchannel=on_backchannel)
             except Exception:
                 log.exception("端末の発話を stt-gateway へ送り始められませんでした")
                 return None
@@ -1872,7 +1872,7 @@ class ArgosApp:
             claim_turn=self._terminal_turn_ids.claim,
             show_status=lambda code, label: self._status.set(token, code, label),
             finish_status=lambda: self._status.finish(token),
-            ack_timeout_seconds=self._settings.stt_gateway_ack_timeout_seconds,
+            ack_timeout_seconds=self._settings.stt.gateway_ack_timeout_seconds,
         )
 
     def _acknowledge_terminal_stream(self, stream_state: TerminalAgentStreamState | None) -> None:
@@ -2121,7 +2121,7 @@ class ArgosApp:
         """ストリーミングで送った発話から、最初の返事を待って取り出す関数を返す。"""
         if stream is None or stream.failed:
             return None
-        timeout = self._settings.stt_gateway_ack_timeout_seconds
+        timeout = self._settings.stt.gateway_ack_timeout_seconds
         return lambda: stream.wait_ack(timeout)
 
     def _can_play_backchannel(self) -> bool:
@@ -2151,7 +2151,7 @@ class ArgosApp:
 
     def _save_stream_debug_recording(self, wav_path: str, stream: SttStreamUtterance | None, kind: str) -> None:
         """設定されていれば、ストリーミングで送った発話の録音と相槌の記録を、調査用に残す。"""
-        output_dir = self._settings.stt_gateway_debug_recording_dir
+        output_dir = self._settings.stt.gateway_debug_recording_dir
         if stream is None or not wav_path or not output_dir.strip():
             return
         summary = stream.debug_summary()
@@ -2166,7 +2166,7 @@ class ArgosApp:
         threading.Thread(
             target=self._backchannel.prewarm,
             args=(
-                tuple(dict.fromkeys(self._settings.stt_gateway_backchannel_phrases)),
+                tuple(dict.fromkeys(self._settings.stt.gateway_backchannel_phrases)),
                 tuple(dict.fromkeys((
                     self._speech.current_speaker_id(),
                     self._settings.voicevox.speaker,
@@ -2184,7 +2184,7 @@ class ArgosApp:
         （呼び出し元がエラー通知を出し、読み上げる）。
         """
         gateway_error: Exception | None = None
-        if self._settings.stt_gateway_url.strip():
+        if self._settings.stt.gateway_url.strip():
             try:
                 return self._stt.transcribe(wav_path)
             except Exception as exc:
@@ -2269,7 +2269,7 @@ class ArgosApp:
         router = self._fast_router
         if router is None:
             return False
-        if self._settings.router_mode != "active":
+        if self._settings.router.mode != "active":
             threading.Thread(target=self._log_shadow_route, args=(text,), name="router-shadow", daemon=True).start()
             return False
         decision = router.decide(text)
@@ -2299,7 +2299,7 @@ class ArgosApp:
         self._dashboard_state.add_message("assistant", result.reply)
         with self._local_turns_lock:
             self._local_turns.append((datetime.datetime.now(), text, result.reply))
-            del self._local_turns[: -max(1, self._settings.router_history_limit)]
+            del self._local_turns[: -max(1, self._settings.router.history_limit)]
         self._save_conversation_history()
         self._speech.speak_status(result.reply)
         self._status.finish(generation)
@@ -2319,7 +2319,7 @@ class ArgosApp:
 
         エージェントはその会話を知らないため。付けたら空にする（次の依頼へは持ち越さない）。
         """
-        if self._settings.router_history_limit <= 0:
+        if self._settings.router.history_limit <= 0:
             return prompt
         with self._local_turns_lock:
             turns, self._local_turns = self._local_turns, []
@@ -2796,7 +2796,7 @@ def _build_android_notice_watcher(
 
 def _uses_stt_stream(settings: Settings) -> bool:
     """stt-gateway の /stream で、録音しながら送る設定ならTrueを返す。"""
-    return settings.stt_gateway_stream and bool(settings.stt_gateway_url.strip()) and not settings.dry_run
+    return settings.stt.gateway_stream and bool(settings.stt.gateway_url.strip()) and not settings.dry_run
 
 
 def _app_slot_key(name: str, provider: str) -> str:

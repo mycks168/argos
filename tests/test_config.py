@@ -904,6 +904,10 @@ GROUP_PREFIXES = {
     "tts": "tts_",
     "notice": "notice_",
     "acknowledgement": "acknowledgement_",
+    "audio": "audio_",
+    "ptt": "ptt_",
+    "stt": "stt_",
+    "router": "router_",
 }
 
 
