@@ -91,6 +91,7 @@ flowchart TD
 | あいさつ・起動演出 | `Settings.greeting`・`Settings.startup` で取り出し、`app.py` はこれを使う（2026-12-19） |
 | 読み上げ・文字起こし・通知 | `voicevox`・`kokoro`・`whisper`・`tts`・`notice`・`acknowledgement` を分野のクラスにし、`app.py`・`speech_controller.py`・`auth_coordinator.py` はこれを使う（2026-12-19） |
 | 音声入力・振り分け | `audio`・`ptt`・`stt`・`router` を分野のクラスにし、`app.py` はこれを使う（2026-12-19） |
+| ダッシュボード・Android 通知 | `dashboard`・`android_notice` を分野のクラスにし、`app.py` はこれを使う（2026-12-19） |
 
 分野ごとのクラスは `src/argos/config_groups.py` に置く。
 互換のための期間は、値の元を `Settings` の `lcd_*` などの項目に残し、プロパティでまとめて返す。

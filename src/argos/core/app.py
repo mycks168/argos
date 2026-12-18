@@ -553,32 +553,32 @@ class ArgosApp:
 
     def _create_dashboard_server(self, settings: Settings) -> DashboardServer | None:
         """設定に応じてHDMIダッシュボードサーバーを作成する。"""
-        if not settings.dashboard_enabled:
+        if not settings.dashboard.enabled:
             return None
         return DashboardServer(
             state=self._dashboard_state,
-            host=settings.dashboard_host,
-            port=settings.dashboard_port,
-            token=settings.dashboard_token,
-            view_key=settings.dashboard_view_key,
+            host=settings.dashboard.host,
+            port=settings.dashboard.port,
+            token=settings.dashboard.token,
+            view_key=settings.dashboard.view_key,
             tls=DashboardTlsConfig(
-                is_enabled=settings.dashboard_ssl,
-                certificate_path=Path(settings.dashboard_ssl_cert_path),
-                key_path=Path(settings.dashboard_ssl_key_path),
+                is_enabled=settings.dashboard.ssl,
+                certificate_path=Path(settings.dashboard.ssl_cert_path),
+                key_path=Path(settings.dashboard.ssl_key_path),
             ),
             camera_snapshot_path=Path(settings.camera_snapshot_path).expanduser(),
-            screensaver_seconds=settings.dashboard_screensaver_seconds,
-            idle_url=settings.dashboard_idle_url,
-            sp_notice_seconds=settings.dashboard_sp_notice_seconds,
-            default_font_size=settings.dashboard_default_font_size,
-            default_layout=settings.dashboard_default_layout,
+            screensaver_seconds=settings.dashboard.screensaver_seconds,
+            idle_url=settings.dashboard.idle_url,
+            sp_notice_seconds=settings.dashboard.sp_notice_seconds,
+            default_font_size=settings.dashboard.default_font_size,
+            default_layout=settings.dashboard.default_layout,
             location_provider=settings.location_provider,
             remote_location_url=settings.remote_location_url,
             remote_location_timeout_seconds=settings.remote_location_timeout_seconds,
             remote_location_token=settings.remote_location_token,
-            upload_dir=Path(settings.dashboard_upload_dir).expanduser(),
-            upload_max_bytes=settings.dashboard_upload_max_bytes,
-            upload_keep=settings.dashboard_upload_keep,
+            upload_dir=Path(settings.dashboard.upload_dir).expanduser(),
+            upload_max_bytes=settings.dashboard.upload_max_bytes,
+            upload_keep=settings.dashboard.upload_keep,
             control_handler=self._handle_dashboard_control,
             event_handler=self._handle_dashboard_event,
             terminal_handler=_TerminalGateway(self),
@@ -2776,21 +2776,21 @@ def _build_android_notice_watcher(
 ) -> AndroidNoticeWatcher:
     """設定から、Androidのアプリ通知の見張りを作る。OllamaのURLがなければ要約しない。"""
     summarizer = None
-    if settings.android_notice_ollama_url:
+    if settings.android_notice.ollama_url:
         summarizer = OllamaSummarizer(
-            url=settings.android_notice_ollama_url,
-            model=settings.android_notice_ollama_model,
-            max_chars=settings.android_notice_summarize_min_chars,
-            timeout=settings.android_notice_summary_timeout_seconds,
+            url=settings.android_notice.ollama_url,
+            model=settings.android_notice.ollama_model,
+            max_chars=settings.android_notice.summarize_min_chars,
+            timeout=settings.android_notice.summary_timeout_seconds,
         ).summarize
     return AndroidNoticeWatcher(
-        enabled=settings.android_notice_enabled and not settings.dry_run,
-        apps=parse_apps(settings.android_notice_apps_json),
-        mute_rules=parse_mute_rules(settings.android_notice_mute_json),
+        enabled=settings.android_notice.enabled and not settings.dry_run,
+        apps=parse_apps(settings.android_notice.apps_json),
+        mute_rules=parse_mute_rules(settings.android_notice.mute_json),
         post=post,
         summarize=summarizer,
-        summarize_min_chars=settings.android_notice_summarize_min_chars,
-        interval_seconds=settings.android_notice_interval_seconds,
+        summarize_min_chars=settings.android_notice.summarize_min_chars,
+        interval_seconds=settings.android_notice.interval_seconds,
     )
 
 

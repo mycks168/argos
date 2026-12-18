@@ -174,3 +174,39 @@ class RouterSettings:
     timeout_seconds: float
     tool_dirs: tuple[str, ...]
     history_limit: int
+
+
+@dataclass(frozen=True)
+class DashboardSettings:
+    """HDMI ダッシュボードの設定値。"""
+
+    enabled: bool
+    host: str
+    port: int
+    token: str
+    view_key: str
+    ssl: bool
+    ssl_cert_path: str
+    ssl_key_path: str
+    screensaver_seconds: float
+    idle_url: str
+    sp_notice_seconds: float
+    default_font_size: str
+    default_layout: str
+    upload_dir: str
+    upload_max_bytes: int
+    upload_keep: int
+
+
+@dataclass(frozen=True)
+class AndroidNoticeSettings:
+    """Android 通知の取り込みの設定値。"""
+
+    enabled: bool
+    interval_seconds: float
+    apps_json: str
+    mute_json: str
+    summarize_min_chars: int
+    ollama_url: str
+    ollama_model: str
+    summary_timeout_seconds: float
