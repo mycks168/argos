@@ -65,7 +65,7 @@ def _session_store_path(settings: Settings) -> Path:
 def _legacy_session_store_paths(settings: Settings) -> tuple[Path, ...]:
     """旧CODEX_HOME配下のセッション保存候補を返す。"""
     homes = [
-        settings.codex_home,
+        settings.codex.home,
         os.environ.get("CODEX_HOME", ""),
         str(Path.home() / ".codex"),
     ]
@@ -85,7 +85,7 @@ def _slot_key(slot: AgentSlot) -> str:
 
 def _legacy_slot_key(slot: AgentSlot, settings: Settings) -> str:
     """旧Codexスロット形式の保存キーを作る。"""
-    raw = "\0".join((slot.name, slot.cwd, settings.codex_home, settings.codex_model))
+    raw = "\0".join((slot.name, slot.cwd, settings.codex.home, settings.codex.model))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
@@ -146,7 +146,7 @@ class CodexCliClient:
         # "stream"(既定)は途中経過を逐次読み上げる。"final"は途中経過を読み上げず、
         # 完了後のまとめだけを1回読み上げる。Codexの完了後の出力は途中経過の続きではなく
         # 全体を再構成したまとめのことがあり、両方読み上げると同じ内容を2回話してしまうため。
-        output_state = CodexOutputState(stream_mode=self._settings.codex_stream_mode != "final")
+        output_state = CodexOutputState(stream_mode=self._settings.codex.stream_mode != "final")
         try:
             process, store_path = self._start_process(conversation, output_path.name, prompt)
             yield from self._read_process_events(process, conversation, store_path, output_state)
@@ -299,8 +299,8 @@ class CodexCliClient:
         else:
             base = self._exec_base(slot)
             base.extend(["--skip-git-repo-check", "-C", slot.cwd])
-            if not self._settings.codex_bypass_sandbox:
-                base.extend(["-s", self._settings.codex_sandbox])
+            if not self._settings.codex.bypass_sandbox:
+                base.extend(["-s", self._settings.codex.sandbox])
             prompt_args = ["-"]
         model = resolve_agent_slot_model(self._settings, slot)
         if model:
@@ -316,21 +316,21 @@ class CodexCliClient:
     def _exec_base(self, slot: AgentSlot) -> list[str]:
         """Codex exec の共通起動オプションを返す。"""
         base = [resolve_agent_slot_command(self._settings, slot), "exec"]
-        if self._settings.codex_bypass_sandbox:
+        if self._settings.codex.bypass_sandbox:
             base.append("--dangerously-bypass-approvals-and-sandbox")
         return base
 
     def _build_env(self, slot: AgentSlot) -> dict[str, str]:
         """Codex 用の環境変数を作成する。"""
         env = os.environ.copy()
-        if self._settings.codex_home:
-            env["CODEX_HOME"] = self._settings.codex_home
+        if self._settings.codex.home:
+            env["CODEX_HOME"] = self._settings.codex.home
         return env
 
     def _citation_source_text(self, session_id: str, citation_ids: tuple[str, ...]) -> str:
         """Codexセッションの参照IDを画面表示用の出典一覧へ変換する。"""
         codex_home = Path(
-            self._settings.codex_home
+            self._settings.codex.home
             or os.environ.get("CODEX_HOME", "")
             or Path.home() / ".codex"
         ).expanduser()
@@ -368,7 +368,7 @@ def _extract_session_id(event: dict) -> str:
 
 def _load_recent_session_id(slot: AgentSlot, settings: Settings, started_at: float) -> str:
     """直近に更新された Codex セッションファイルからIDを取り出す。"""
-    codex_home = settings.codex_home or os.environ.get("CODEX_HOME") or str(Path.home() / ".codex")
+    codex_home = settings.codex.home or os.environ.get("CODEX_HOME") or str(Path.home() / ".codex")
     sessions_dir = Path(codex_home).expanduser() / "sessions"
     if not sessions_dir.exists():
         return ""

@@ -275,3 +275,47 @@ class WakewordSettings:
     false_positive_capture: bool
     false_positive_dir: str
     aliases: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class CodexSettings:
+    """Codex CLIの設定値。"""
+
+    home: str
+    model: str
+    sandbox: str
+    bypass_sandbox: bool
+    approval_policy: str
+    extra_args: tuple[str, ...]
+    stream_mode: str
+
+
+@dataclass(frozen=True)
+class AntigravitySettings:
+    """Antigravity CLIの設定値。"""
+
+    command: str
+    home: str
+    extra_args: tuple[str, ...]
+    model: str
+    skip_permissions: bool
+    sandbox: bool
+    print_timeout: str
+    continue_session: bool
+    resume_saved: bool
+    prompt_prefix: str
+
+
+@dataclass(frozen=True)
+class HermesSettings:
+    """Hermes Agent CLIの設定値。"""
+
+    command: str
+    model: str
+    provider: str
+    toolsets: str
+    skills: str
+    source: str
+    pass_session_id: bool
+    resume_saved: bool
+    extra_args: tuple[str, ...]

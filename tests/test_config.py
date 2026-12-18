@@ -912,6 +912,9 @@ GROUP_PREFIXES = {
     "android_notice": "android_notice_",
     "auth": "auth_",
     "wakeword": "wakeword_",
+    "codex": "codex_",
+    "antigravity": "antigravity_",
+    "hermes": "hermes_",
 }
 
 

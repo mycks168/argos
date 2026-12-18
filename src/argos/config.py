@@ -10,7 +10,7 @@ from pathlib import Path
 
 from argos.yaml_config import apply_yaml_environment
 from argos.agent_slot_options import slot_execution_mode, slot_tmux_timeout
-from argos.config_groups import AcknowledgementSettings, AndroidNoticeSettings, AudioSettings, AuthSettings, DashboardSettings, GreetingSettings, KokoroSettings, LcdSettings, NoticeSettings, PttSettings, RouterSettings, StartupSettings, SttSettings, TtsSettings, VoicevoxSettings, WakewordSettings, WhisperSettings, group_from_flat
+from argos.config_groups import AcknowledgementSettings, AndroidNoticeSettings, AntigravitySettings, AudioSettings, AuthSettings, CodexSettings, DashboardSettings, GreetingSettings, HermesSettings, KokoroSettings, LcdSettings, NoticeSettings, PttSettings, RouterSettings, StartupSettings, SttSettings, TtsSettings, VoicevoxSettings, WakewordSettings, WhisperSettings, group_from_flat
 from argos.hardware.input_profiles import InputProfile, parse_profiles
 from argos.services.wakeword.verification import WakewordVerifyMode, parse_verify_mode
 
@@ -487,6 +487,21 @@ class Settings:
     def wakeword(self) -> WakewordSettings:
         """ウェイクワードの設定値をまとめて返す。"""
         return group_from_flat(WakewordSettings, self, "wakeword_")
+
+    @property
+    def codex(self) -> CodexSettings:
+        """Codex CLIの設定値をまとめて返す。"""
+        return group_from_flat(CodexSettings, self, "codex_")
+
+    @property
+    def antigravity(self) -> AntigravitySettings:
+        """Antigravity CLIの設定値をまとめて返す。"""
+        return group_from_flat(AntigravitySettings, self, "antigravity_")
+
+    @property
+    def hermes(self) -> HermesSettings:
+        """Hermes Agent CLIの設定値をまとめて返す。"""
+        return group_from_flat(HermesSettings, self, "hermes_")
 
     @property
     def lcd(self) -> LcdSettings:
