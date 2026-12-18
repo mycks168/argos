@@ -41,3 +41,16 @@ def test_invalid_mode(monkeypatch: pytest.MonkeyPatch, provider: str, mode: str)
     ]))
     with pytest.raises(ValueError):
         load_settings()
+
+
+def test_stream_mode_antigravity_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """stream方式はantigravityだけ受け付け、ほかのproviderは拒否する。"""
+    monkeypatch.setenv("ARGOS_AGENT_SLOTS_JSON", json.dumps([
+        {"name": "高速", "provider": "antigravity", "execution_mode": "stream"},
+    ]))
+    assert load_settings().agent_slots[0].execution_mode == "stream"
+    monkeypatch.setenv("ARGOS_AGENT_SLOTS_JSON", json.dumps([
+        {"name": "高速", "provider": "claude", "execution_mode": "stream"},
+    ]))
+    with pytest.raises(ValueError, match="stream方式"):
+        load_settings()

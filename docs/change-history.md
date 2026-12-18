@@ -1,5 +1,21 @@
 # 変更の経緯
 
+## 2026-12-19 Antigravity を stream-json で常駐させるスロット方式を追加する
+
+### 決めたこと
+
+- `execution_mode: stream` を追加し、`agy --input-format stream-json --output-format stream-json` をスロットごとに常駐させる（利用者の判断）。
+  2026-12-18 の Antigravity での調査で、CLI 方式（14.2秒）より速く、PTY や画面の解析なしで安定してやり取りできると分かった。
+  chives で測ると、2ターン目は2.2秒だった。
+- 回答は `agent_response` の `text_delta` を届いた順に返す。`result.response` がこの差分をつないだものと一致することを、ツールを使うターンで確かめた。
+- スロットの `type`（local / remote）は変えず、実行方式の `execution_mode` に足す。
+- 3つの CLI の tmux 方式を試せるよう、`config.yaml` に Claude常駐・Codex常駐・Antigravity常駐 を1つずつ足し、stream 方式の Antigravity高速 も含めて PTT 巡回に入れる（利用者の依頼）。
+
+### 却下した案
+
+- **`agy server` の共有サーバーへ毎回つなぐ**：起動は速くなるが、毎ターンのプロセス起動は残る。
+- **PTY で対話画面へ入力し、transcript.jsonl から回答を読む**：PoC で入力の受付待ちや送信キーの扱いが不安定だった。
+
 ## 2026-12-16 ウェイクワードのスコアを、新しく入った音声の分だけ計算する
 
 ### 決めたこと

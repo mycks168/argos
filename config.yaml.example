@@ -123,6 +123,14 @@ agent:
       model: ''
       command: ''  # 空ならprovider既定。ラッパーコマンドでスロット単位に差し替え可能
       extra_args: []
+    - type: local
+      name: Antigravity高速
+      ptt_cycle: true
+      provider: antigravity
+      execution_mode: stream  # cli（省略時）/ tmux / stream。streamはantigravity専用の常駐方式
+      cwd: /opt/argos
+      voicevox_speaker: 51
+      model: gemini-4-hydrogen-low
     - type: remote
       name: 自宅Codex
       ptt_cycle: false

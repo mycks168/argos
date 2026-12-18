@@ -309,6 +309,12 @@ def create_provider_client(settings: Settings, slot: AgentSlot) -> AgentClient:
         if not is_tmux_provider(provider) or slot.slot_type != "local":
             raise ValueError("tmux試験はローカルのClaude・Codex・antigravityのみ対応しています")
         client = ClaudeTmuxClient(settings, slot)
+    elif slot.execution_mode == "stream":
+        from argos.services.antigravity.stream import AntigravityStreamClient
+
+        if provider != "antigravity" or slot.slot_type != "local":
+            raise ValueError("stream方式はローカルのantigravityのみ対応しています")
+        client = AntigravityStreamClient(slot_settings, slot)
     elif provider == "codex":
         client = CodexCliClient(slot_settings)
     elif provider == "antigravity":

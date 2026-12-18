@@ -12,9 +12,11 @@ def is_tmux_provider(provider: str) -> bool:
 def slot_execution_mode(item: Mapping[str, object], name: str, default_provider: str) -> str:
     """未対応providerを試験設定で有効にしない。"""
     mode = str(item.get("execution_mode", "cli")).strip().lower()
-    if mode not in {"cli", "tmux"}:
-        raise ValueError(f"agent.slots[{name}].execution_modeはcliまたはtmuxにしてください")
+    if mode not in {"cli", "tmux", "stream"}:
+        raise ValueError(f"agent.slots[{name}].execution_modeはcli・tmux・streamのいずれかにしてください")
     provider = str(item.get("provider", default_provider)).strip().lower()
+    if mode == "stream" and provider != "antigravity":
+        raise ValueError(f"agent.slots[{name}]のstream方式はantigravityのみ対応しています")
     if mode == "tmux" and not is_tmux_provider(provider):
         raise ValueError(f"agent.slots[{name}]のtmux試験はClaude・Codex・antigravityのみ対応しています")
     return mode
