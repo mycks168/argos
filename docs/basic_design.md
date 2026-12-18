@@ -930,3 +930,10 @@ Hermes の session ID は `ARGOS_AGENT_STATE_PATH` にスロットごとに保�
 ## 常駐tmuxスロット（試作）
 
 従来のCLI方式を残し、ローカルのClaude・Codex・antigravityスロットで `execution_mode: tmux` を選択できる試作を追加した。省略時は従来動作。通常/SP/Gridの会話領域に実ターミナルを表示する。詳細な追加設計は[基本設計書](basic-design.md)、実行方法と制限は[3CLIの試験手順](tmux-agents-trial.md)を参照。3CLIの実ブラウザ結合試験は成功しているが、Codex・agyの物理音声の実機確認は未実施。既存スロットを自動で置き換えない。
+
+## Antigravity 常駐ストリーム方式
+
+ローカルの `antigravity` スロットで `execution_mode: stream` を選ぶと、`agy` を stream-json モードで常駐させ、標準入出力の JSON で1ターンずつやり取りする。
+起動し直す時間がなくなり、回答の差分は届いた順に返す。会話表示は CLI 方式と同じ。
+`execution_mode` の値は `cli`（省略時）・`tmux`・`stream` の3つで、`stream` は antigravity だけが選べる。
+設定・動き・制限は[Antigravity 常駐ストリーム方式](antigravity-stream.md)を参照。
