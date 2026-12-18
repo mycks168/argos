@@ -203,7 +203,7 @@ class AntigravityStreamClient:
         self._registry = registry
         self._popen = popen
         self._key = _slot_key(slot)
-        self._store = AntigravitySessionStore(Path(settings.agent_state_path).expanduser())
+        self._store = AntigravitySessionStore(Path(settings.agent.state_path).expanduser())
         self._turn_timeout = parse_go_duration(settings.antigravity.print_timeout)
 
     @property

@@ -27,7 +27,7 @@ class RunnerAgentClient:
         self._settings = settings
         self._base_url = settings.agent_runner.url.rstrip("/")
         self._token = settings.agent_runner.token
-        self._slots = settings.agent_slots
+        self._slots = settings.agent.slots
         if not self._slots:
             raise ValueError("エージェントスロットが設定されていません")
         self._index = 0

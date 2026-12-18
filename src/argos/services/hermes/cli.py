@@ -52,9 +52,9 @@ class HermesCliClient:
     def __init__(self, settings: Settings) -> None:
         """設定から会話スロットを初期化する。"""
         self._settings = settings
-        self._store = HermesSessionStore(Path(settings.agent_state_path).expanduser())
+        self._store = HermesSessionStore(Path(settings.agent.state_path).expanduser())
         self._conversations: list[HermesConversation] = []
-        for slot in settings.agent_slots:
+        for slot in settings.agent.slots:
             if slot.provider.lower() != "hermes":
                 raise ValueError(f"Hermesクライアントでは扱えないスロットです: {slot.name} provider={slot.provider}")
             stored_session_id = self._store.load(_slot_key(slot)) if settings.hermes.resume_saved else ""

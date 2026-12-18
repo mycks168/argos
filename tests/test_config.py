@@ -921,6 +921,7 @@ GROUP_PREFIXES = {
     "conversation_history": "conversation_history_",
     "conversation_memory": "conversation_memory_",
     "remote_location": "remote_location_",
+    "agent": "agent_",
 }
 
 

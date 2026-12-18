@@ -68,9 +68,9 @@ class SystemPromptAgentClient:
         """実エージェントクライアントと設定を保持する。"""
         self._client = client
         self._settings = settings
-        self._slots = settings.agent_slots
+        self._slots = settings.agent.slots
         self._index = 0
-        self._store = SystemPromptStateStore(Path(settings.agent_system_prompt_state_path).expanduser())
+        self._store = SystemPromptStateStore(Path(settings.agent.system_prompt_state_path).expanduser())
         self._memory_store = ConversationStore(
             Path(settings.conversation_memory.path).expanduser(),
             settings.conversation_memory.enabled,
@@ -225,7 +225,7 @@ class RoutedAgentClient:
     def __init__(self, settings: Settings) -> None:
         """設定から各スロットのproviderクライアントを作成する。"""
         self._settings = settings
-        self._routes = [AgentRoute(slot=slot, client=create_provider_client(settings, slot)) for slot in settings.agent_slots]
+        self._routes = [AgentRoute(slot=slot, client=create_provider_client(settings, slot)) for slot in settings.agent.slots]
         if not self._routes:
             raise ValueError("エージェントスロットが設定されていません")
         self._index = 0
@@ -350,10 +350,10 @@ def build_agent_prompt(user_prompt: str, settings: Settings) -> str:
 def _load_system_prompt(settings: Settings) -> str:
     """既定指示、環境変数、外部ファイルからシステム指示を組み立てる。"""
     parts = [_default_system_prompt(settings)]
-    if settings.agent_system_prompt.strip():
-        parts.append(settings.agent_system_prompt.strip())
-    if settings.agent_system_prompt_file.strip():
-        file_prompt = _read_prompt_file(settings.agent_system_prompt_file)
+    if settings.agent.system_prompt.strip():
+        parts.append(settings.agent.system_prompt.strip())
+    if settings.agent.system_prompt_file.strip():
+        file_prompt = _read_prompt_file(settings.agent.system_prompt_file)
         if file_prompt:
             parts.append(file_prompt)
     return "\n\n".join(part for part in parts if part.strip())
@@ -361,14 +361,14 @@ def _load_system_prompt(settings: Settings) -> str:
 
 def _default_system_prompt(settings: Settings) -> str:
     """既定システム指示を返す。ARGOS_AGENT_DEFAULT_SYSTEM_PROMPT で全文を差し替えられる。"""
-    skills_dir = settings.agent_skills_dir.strip()
+    skills_dir = settings.agent.skills_dir.strip()
     skill_lines = ""
     if skills_dir:
         skill_lines = (
             f"\n- 最初に利用可能なスキル一覧として `{skills_dir}` に目を通す。"
             "依頼がスキルに該当する場合は、該当する `SKILL.md` を読んで従う。"
         )
-    override = settings.agent_default_system_prompt.strip()
+    override = settings.agent.default_system_prompt.strip()
     if override:
         return f"{override}{skill_lines}"
     return (

@@ -59,7 +59,7 @@ class CodexSessionStore(SlotSessionStore):
 
 def _session_store_path(settings: Settings) -> Path:
     """Argosのセッション保存ファイルを返す。"""
-    return Path(settings.agent_state_path).expanduser()
+    return Path(settings.agent.state_path).expanduser()
 
 
 def _legacy_session_store_paths(settings: Settings) -> tuple[Path, ...]:
@@ -97,7 +97,7 @@ class CodexCliClient:
         self._settings = settings
         self._store = CodexSessionStore(_session_store_path(settings), _legacy_session_store_paths(settings))
         self._conversations: list[CodexConversation] = []
-        for slot in settings.agent_slots:
+        for slot in settings.agent.slots:
             if slot.provider.lower() != "codex":
                 raise ValueError(f"Codexクライアントでは扱えないスロットです: {slot.name} provider={slot.provider}")
             store_path = _session_store_path(settings)

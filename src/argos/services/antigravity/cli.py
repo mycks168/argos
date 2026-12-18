@@ -62,9 +62,9 @@ class AntigravityCliClient:
     def __init__(self, settings: Settings) -> None:
         """設定から会話スロットを初期化する。"""
         self._settings = settings
-        self._store = AntigravitySessionStore(Path(settings.agent_state_path).expanduser())
+        self._store = AntigravitySessionStore(Path(settings.agent.state_path).expanduser())
         self._conversations: list[AntigravityConversation] = []
-        for slot in settings.agent_slots:
+        for slot in settings.agent.slots:
             if slot.provider.lower() != "antigravity":
                 raise ValueError(f"Antigravityクライアントでは扱えないスロットです: {slot.name} provider={slot.provider}")
             conversation_id = (
@@ -75,7 +75,7 @@ class AntigravityCliClient:
             log.info(
                 "Antigravity セッション保存設定: slot=%s path=%s key=%s loaded=%s",
                 slot.name,
-                Path(settings.agent_state_path).expanduser(),
+                Path(settings.agent.state_path).expanduser(),
                 _slot_key(slot)[:12],
                 bool(conversation_id),
             )

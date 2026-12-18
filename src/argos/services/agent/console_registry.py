@@ -183,7 +183,7 @@ class ConsoleRegistry:
 
     def _find_slot(self, name: str, provider: str) -> AgentSlot:
         """URLやsession名を利用者入力から組み立てない。"""
-        slot = next((slot for slot in self._settings.agent_slots if (slot.name, slot.provider) == (name, provider)), None)
+        slot = next((slot for slot in self._settings.agent.slots if (slot.name, slot.provider) == (name, provider)), None)
         if slot is None:
             raise ValueError("定義されたスロットが見つかりません")
         return slot

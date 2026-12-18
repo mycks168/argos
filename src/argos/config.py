@@ -10,7 +10,7 @@ from pathlib import Path
 
 from argos.yaml_config import apply_yaml_environment
 from argos.agent_slot_options import slot_execution_mode, slot_tmux_timeout
-from argos.config_groups import AcknowledgementSettings, AgentProgressSettings, AgentRunnerSettings, AgentUsageSettings, AndroidNoticeSettings, AntigravitySettings, AudioSettings, AuthSettings, CodexSettings, ConversationHistorySettings, ConversationMemorySettings, DashboardSettings, GreetingSettings, HermesSettings, KokoroSettings, LcdSettings, NoticeSettings, PttSettings, RemoteLocationSettings, RouterSettings, StartupSettings, SttSettings, TtsSettings, VoicevoxSettings, WakewordSettings, WhisperSettings, group_from_flat
+from argos.config_groups import AcknowledgementSettings, AgentProgressSettings, AgentRunnerSettings, AgentSettings, AgentUsageSettings, AndroidNoticeSettings, AntigravitySettings, AudioSettings, AuthSettings, CodexSettings, ConversationHistorySettings, ConversationMemorySettings, DashboardSettings, GreetingSettings, HermesSettings, KokoroSettings, LcdSettings, NoticeSettings, PttSettings, RemoteLocationSettings, RouterSettings, StartupSettings, SttSettings, TtsSettings, VoicevoxSettings, WakewordSettings, WhisperSettings, group_from_flat
 from argos.hardware.input_profiles import InputProfile, parse_profiles
 from argos.services.wakeword.verification import WakewordVerifyMode, parse_verify_mode
 
@@ -532,6 +532,11 @@ class Settings:
     def remote_location(self) -> RemoteLocationSettings:
         """リモートの現在地の設定値をまとめて返す。"""
         return group_from_flat(RemoteLocationSettings, self, "remote_location_")
+
+    @property
+    def agent(self) -> AgentSettings:
+        """エージェントとスロットの設定値をまとめて返す。"""
+        return group_from_flat(AgentSettings, self, "agent_")
 
     @property
     def lcd(self) -> LcdSettings:

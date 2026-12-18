@@ -334,7 +334,7 @@ class ArgosApp:
         )
         self._voicevox_speakers_by_slot_key = {
             _app_slot_key(slot.name, slot.provider): slot.voicevox_speaker
-            for slot in settings.agent_slots
+            for slot in settings.agent.slots
             if slot.voicevox_speaker is not None
         }
         self._kokoro = KokoroClient(
@@ -372,7 +372,7 @@ class ArgosApp:
         self._dashboard_state.set_audio_volume(self._audio.volume)
         self._dashboard_state.set_conversation_memory_enabled(settings.conversation_memory.enabled)
         self._dashboard_state.set_slots(
-            [(slot.name, slot.provider, resolve_agent_slot_model(settings, slot)) for slot in settings.agent_slots]
+            [(slot.name, slot.provider, resolve_agent_slot_model(settings, slot)) for slot in settings.agent.slots]
         )
         self._dashboard_state.restore_histories(self._conversation_store.load_histories())
         self._terminal_progress_audio_assets: OrderedDict[str, bytes] = OrderedDict()
@@ -589,7 +589,7 @@ class ArgosApp:
         """ARGOS を起動し、終了シグナルまで待機する。"""
         signal.signal(signal.SIGINT, self._handle_signal)
         signal.signal(signal.SIGTERM, self._handle_signal)
-        log.info("ARGOS 起動: provider=%s 現在のエージェントスロット=%s", self._settings.agent_provider, self._agent.current_name)
+        log.info("ARGOS 起動: provider=%s 現在のエージェントスロット=%s", self._settings.agent.provider, self._agent.current_name)
         if self._dashboard_server is not None:
             self._dashboard_server.start()
         if self._audio_priority is not None:
@@ -782,7 +782,7 @@ class ArgosApp:
         """会話リセット後に旧世代の回答を新しい会話へ混ぜない。"""
         from argos.services.agent.claude_tmux_client import ClaudeTmuxClient
 
-        slot = next((slot for slot in self._settings.agent_slots if slot.name == name and slot.provider == provider), None)
+        slot = next((slot for slot in self._settings.agent.slots if slot.name == name and slot.provider == provider), None)
         if slot is None or slot.slot_type == "remote" or slot.execution_mode != "tmux":
             return False
         state = ClaudeTmuxClient(self._settings, slot)._session.saved_state()
@@ -858,14 +858,14 @@ class ArgosApp:
 
     def _current_agent_model(self) -> str:
         """現在のスロット設定から表示・実行対象モデルを返す。"""
-        for slot in self._settings.agent_slots:
+        for slot in self._settings.agent.slots:
             if slot.name == self._agent.current_name and slot.provider == self._agent.current_provider:
                 return resolve_agent_slot_model(self._settings, slot)
         return ""
 
     def _current_agent_usage_provider(self) -> str:
         """現在スロットの利用枠取得に使うプロバイダを返す。"""
-        for slot in self._settings.agent_slots:
+        for slot in self._settings.agent.slots:
             if slot.name == self._agent.current_name and slot.provider == self._agent.current_provider:
                 if slot.slot_type == "remote" and slot.remote_provider.strip():
                     return slot.remote_provider.strip().lower()
@@ -1019,9 +1019,9 @@ class ArgosApp:
 
     def _previous_cycle_slot(self) -> AgentSlot | None:
         """PTT巡回対象のうち、現在の前の会話スロットを返す。スロットがなければNone。"""
-        candidates = [slot for slot in self._settings.agent_slots if slot.ptt_cycle]
+        candidates = [slot for slot in self._settings.agent.slots if slot.ptt_cycle]
         if not candidates:
-            candidates = list(self._settings.agent_slots)
+            candidates = list(self._settings.agent.slots)
         if not candidates:
             return None
         current = (self._agent.current_name, self._agent.current_provider)
@@ -1455,7 +1455,7 @@ class ArgosApp:
                 "usage_provider": slot.remote_provider.strip().lower() if slot.slot_type == "remote" and slot.remote_provider.strip() else slot.provider.strip().lower(),
                 "active": slot.name == current_name and slot.provider == current_provider,
             }
-            for slot in self._settings.agent_slots
+            for slot in self._settings.agent.slots
         ]
         return {
             "slots": slots,
@@ -1495,7 +1495,7 @@ class ArgosApp:
 
     def _terminal_slot_history(self, name: str, provider: str) -> dict[str, object]:
         """Argos間同期向けに指定スロットの会話履歴を返す。"""
-        known = any(slot.name == name and slot.provider == provider for slot in self._settings.agent_slots)
+        known = any(slot.name == name and slot.provider == provider for slot in self._settings.agent.slots)
         if not known:
             raise ValueError(f"エージェントスロットが見つかりません: {name} ({provider})")
         return {"messages": self._dashboard_state.slot_messages(name, provider)}
@@ -1703,7 +1703,7 @@ class ArgosApp:
             slot_provider = self._agent.current_provider
         if not any(
             slot.name == slot_name and slot.provider == slot_provider
-            for slot in self._settings.agent_slots
+            for slot in self._settings.agent.slots
         ):
             yield {"event": "error", "message": "エージェントスロットが見つかりません"}
             return
@@ -2170,7 +2170,7 @@ class ArgosApp:
                 tuple(dict.fromkeys((
                     self._speech.current_speaker_id(),
                     self._settings.voicevox.speaker,
-                    *(slot.voicevox_speaker for slot in self._settings.agent_slots if slot.voicevox_speaker is not None),
+                    *(slot.voicevox_speaker for slot in self._settings.agent.slots if slot.voicevox_speaker is not None),
                 ))),
             ),
             name="backchannel-prewarm",

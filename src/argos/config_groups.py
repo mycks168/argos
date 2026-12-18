@@ -10,6 +10,7 @@ from dataclasses import dataclass, fields
 from typing import TYPE_CHECKING, Any, TypeVar
 
 if TYPE_CHECKING:
+    from argos.config import AgentSlot
     from argos.hardware.input_profiles import InputProfile
     from argos.services.wakeword.verification import WakewordVerifyMode
 
@@ -377,3 +378,17 @@ class RemoteLocationSettings:
     url: str
     timeout_seconds: float
     token: str
+
+
+@dataclass(frozen=True)
+class AgentSettings:
+    """エージェントとスロットの設定値。"""
+
+    provider: str
+    state_path: str
+    slots: tuple[AgentSlot, ...]
+    default_system_prompt: str
+    system_prompt: str
+    system_prompt_file: str
+    system_prompt_state_path: str
+    skills_dir: str

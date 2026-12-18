@@ -286,7 +286,7 @@ class AgentRunner:
         self._settings = settings
         self._store = store
         self._client_factory = client_factory
-        self._slots = {_slot_key(slot): slot for slot in settings.agent_slots}
+        self._slots = {_slot_key(slot): slot for slot in settings.agent.slots}
         self._active_job_ids: set[str] = set()
         recovered = self._store.mark_interrupted_active_jobs_failed()
         if recovered:

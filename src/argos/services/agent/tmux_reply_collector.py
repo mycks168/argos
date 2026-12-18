@@ -35,7 +35,7 @@ class TmuxReplyCollector:
 
     def poll(self) -> None:
         """一つのスロットの不調で他の回答回収を止めない。"""
-        for slot in self.settings.agent_slots:
+        for slot in self.settings.agent.slots:
             if slot.slot_type == "remote" or slot.execution_mode != "tmux":
                 continue
             try:
