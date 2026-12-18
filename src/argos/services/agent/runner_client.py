@@ -22,11 +22,11 @@ class RunnerAgentClient:
 
     def __init__(self, settings: Settings) -> None:
         """設定からRunner接続情報とスロットを初期化する。"""
-        if not settings.agent_runner_url.strip():
+        if not settings.agent_runner.url.strip():
             raise ValueError("ARGOS_AGENT_RUNNER_URL が未設定です")
         self._settings = settings
-        self._base_url = settings.agent_runner_url.rstrip("/")
-        self._token = settings.agent_runner_token
+        self._base_url = settings.agent_runner.url.rstrip("/")
+        self._token = settings.agent_runner.token
         self._slots = settings.agent_slots
         if not self._slots:
             raise ValueError("エージェントスロットが設定されていません")

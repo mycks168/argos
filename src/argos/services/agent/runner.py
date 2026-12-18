@@ -294,7 +294,7 @@ class AgentRunner:
 
     def prune_jobs(self) -> list[str]:
         """設定の日数より前に届け終わったジョブを消す。日数が0以下なら消さない。"""
-        days = self._settings.agent_runner_job_retention_days
+        days = self._settings.agent_runner.job_retention_days
         if days <= 0:
             return []
         removed = self._store.prune_delivered(days * 86400)

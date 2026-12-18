@@ -72,8 +72,8 @@ class SystemPromptAgentClient:
         self._index = 0
         self._store = SystemPromptStateStore(Path(settings.agent_system_prompt_state_path).expanduser())
         self._memory_store = ConversationStore(
-            Path(settings.conversation_memory_path).expanduser(),
-            settings.conversation_memory_enabled,
+            Path(settings.conversation_memory.path).expanduser(),
+            settings.conversation_memory.enabled,
         )
 
     def __getattr__(self, name: str) -> object:
@@ -291,7 +291,7 @@ class RoutedAgentClient:
 
 def create_agent_client(settings: Settings) -> AgentClient:
     """設定に応じてLLMエージェントクライアントを作成する。"""
-    if settings.agent_runner_url.strip():
+    if settings.agent_runner.url.strip():
         from argos.services.agent.runner_client import RunnerAgentClient
 
         return SystemPromptAgentClient(RunnerAgentClient(settings), settings)

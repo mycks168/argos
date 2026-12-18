@@ -319,3 +319,61 @@ class HermesSettings:
     pass_session_id: bool
     resume_saved: bool
     extra_args: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class AgentRunnerSettings:
+    """Agent Runnerの設定値。"""
+
+    url: str
+    token: str
+    host: str
+    port: int
+    state_dir: str
+    job_retention_days: float
+
+
+@dataclass(frozen=True)
+class AgentProgressSettings:
+    """エージェントの進捗案内の設定値。"""
+
+    voice: bool
+    first_delay_seconds: float
+    interval_seconds: float
+    start_phrases: tuple[str, ...]
+    wait_phrases: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class AgentUsageSettings:
+    """エージェントの利用量表示の設定値。"""
+
+    commands: tuple[AgentUsageCommand, ...]
+    refresh_seconds: float
+    command_timeout_seconds: float
+
+
+@dataclass(frozen=True)
+class ConversationHistorySettings:
+    """会話履歴の設定値。"""
+
+    enabled: bool
+    path: str
+    max_messages: int
+
+
+@dataclass(frozen=True)
+class ConversationMemorySettings:
+    """会話の記憶の設定値。"""
+
+    enabled: bool
+    path: str
+
+
+@dataclass(frozen=True)
+class RemoteLocationSettings:
+    """リモートの現在地の設定値。"""
+
+    url: str
+    timeout_seconds: float
+    token: str

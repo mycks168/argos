@@ -94,6 +94,7 @@ flowchart TD
 | ダッシュボード・Android 通知 | `dashboard`・`android_notice` を分野のクラスにし、`app.py` はこれを使う（2026-12-19） |
 | 認証・ウェイクワード | `auth`・`wakeword` を分野のクラスにし、`app.py`・`auth_coordinator.py`・`speech_controller.py` はこれを使う（2026-12-19） |
 | 各エージェントの CLI | `codex`・`antigravity`・`hermes` を分野のクラスにし、各 CLI クライアントと tmux 起動コマンドはこれを使う（2026-12-19） |
+| Runner・進捗・会話履歴 | `agent_runner`・`agent_progress`・`agent_usage`・`conversation_history`・`conversation_memory`・`remote_location` を分野のクラスにした。Runner の起動処理にテストを足した（2026-12-19） |
 
 分野ごとのクラスは `src/argos/config_groups.py` に置く。
 互換のための期間は、値の元を `Settings` の `lcd_*` などの項目に残し、プロパティでまとめて返す。

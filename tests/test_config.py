@@ -915,6 +915,12 @@ GROUP_PREFIXES = {
     "codex": "codex_",
     "antigravity": "antigravity_",
     "hermes": "hermes_",
+    "agent_runner": "agent_runner_",
+    "agent_progress": "agent_progress_",
+    "agent_usage": "agent_usage_",
+    "conversation_history": "conversation_history_",
+    "conversation_memory": "conversation_memory_",
+    "remote_location": "remote_location_",
 }
 
 

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from argos.yaml_config import apply_yaml_environment
 from argos.agent_slot_options import slot_execution_mode, slot_tmux_timeout
-from argos.config_groups import AcknowledgementSettings, AndroidNoticeSettings, AntigravitySettings, AudioSettings, AuthSettings, CodexSettings, DashboardSettings, GreetingSettings, HermesSettings, KokoroSettings, LcdSettings, NoticeSettings, PttSettings, RouterSettings, StartupSettings, SttSettings, TtsSettings, VoicevoxSettings, WakewordSettings, WhisperSettings, group_from_flat
+from argos.config_groups import AcknowledgementSettings, AgentProgressSettings, AgentRunnerSettings, AgentUsageSettings, AndroidNoticeSettings, AntigravitySettings, AudioSettings, AuthSettings, CodexSettings, ConversationHistorySettings, ConversationMemorySettings, DashboardSettings, GreetingSettings, HermesSettings, KokoroSettings, LcdSettings, NoticeSettings, PttSettings, RemoteLocationSettings, RouterSettings, StartupSettings, SttSettings, TtsSettings, VoicevoxSettings, WakewordSettings, WhisperSettings, group_from_flat
 from argos.hardware.input_profiles import InputProfile, parse_profiles
 from argos.services.wakeword.verification import WakewordVerifyMode, parse_verify_mode
 
@@ -502,6 +502,36 @@ class Settings:
     def hermes(self) -> HermesSettings:
         """Hermes Agent CLIの設定値をまとめて返す。"""
         return group_from_flat(HermesSettings, self, "hermes_")
+
+    @property
+    def agent_runner(self) -> AgentRunnerSettings:
+        """Agent Runnerの設定値をまとめて返す。"""
+        return group_from_flat(AgentRunnerSettings, self, "agent_runner_")
+
+    @property
+    def agent_progress(self) -> AgentProgressSettings:
+        """エージェントの進捗案内の設定値をまとめて返す。"""
+        return group_from_flat(AgentProgressSettings, self, "agent_progress_")
+
+    @property
+    def agent_usage(self) -> AgentUsageSettings:
+        """エージェントの利用量表示の設定値をまとめて返す。"""
+        return group_from_flat(AgentUsageSettings, self, "agent_usage_")
+
+    @property
+    def conversation_history(self) -> ConversationHistorySettings:
+        """会話履歴の設定値をまとめて返す。"""
+        return group_from_flat(ConversationHistorySettings, self, "conversation_history_")
+
+    @property
+    def conversation_memory(self) -> ConversationMemorySettings:
+        """会話の記憶の設定値をまとめて返す。"""
+        return group_from_flat(ConversationMemorySettings, self, "conversation_memory_")
+
+    @property
+    def remote_location(self) -> RemoteLocationSettings:
+        """リモートの現在地の設定値をまとめて返す。"""
+        return group_from_flat(RemoteLocationSettings, self, "remote_location_")
 
     @property
     def lcd(self) -> LcdSettings:

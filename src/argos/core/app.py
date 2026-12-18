@@ -281,7 +281,7 @@ class ArgosApp:
                 settings.stt.gateway_opus_bitrate,
                 start_options=build_start_options(
                     # 最初の返事は進捗音声の開始メッセージとして読み上げる。読み上げないなら作らせない。
-                    ack_enabled=settings.agent_progress_voice,
+                    ack_enabled=settings.agent_progress.voice,
                     backchannel_phrases=settings.stt.gateway_backchannel_phrases,
                     backchannel_min_interval_ms=settings.stt.gateway_backchannel_min_interval_ms,
                     backchannel_silence_ms=settings.stt.gateway_backchannel_silence_ms,
@@ -318,8 +318,8 @@ class ArgosApp:
         )
         self._agent = create_agent_client(settings)
         self._agent_usage = AgentUsageProvider(
-            settings.agent_usage_commands,
-            settings.agent_usage_command_timeout_seconds,
+            settings.agent_usage.commands,
+            settings.agent_usage.command_timeout_seconds,
         )
         self._tts_filter = TtsFilterClient(settings.tts.filter_url, settings.tts.filter_token)
         self._acknowledgement = AcknowledgementClient(settings.acknowledgement.url, settings.acknowledgement.token)
@@ -363,14 +363,14 @@ class ArgosApp:
                 release_delay=settings.audio.yield_release_seconds,
             )
         self._lcd = self._create_lcd_display(settings)
-        self._dashboard_state = DashboardState(max_messages=settings.conversation_history_max_messages)
+        self._dashboard_state = DashboardState(max_messages=settings.conversation_history.max_messages)
         self._conversation_store = ConversationStore(
-            Path(settings.conversation_history_path).expanduser(),
-            settings.conversation_history_enabled,
-            settings.conversation_history_max_messages,
+            Path(settings.conversation_history.path).expanduser(),
+            settings.conversation_history.enabled,
+            settings.conversation_history.max_messages,
         )
         self._dashboard_state.set_audio_volume(self._audio.volume)
-        self._dashboard_state.set_conversation_memory_enabled(settings.conversation_memory_enabled)
+        self._dashboard_state.set_conversation_memory_enabled(settings.conversation_memory.enabled)
         self._dashboard_state.set_slots(
             [(slot.name, slot.provider, resolve_agent_slot_model(settings, slot)) for slot in settings.agent_slots]
         )
@@ -573,9 +573,9 @@ class ArgosApp:
             default_font_size=settings.dashboard.default_font_size,
             default_layout=settings.dashboard.default_layout,
             location_provider=settings.location_provider,
-            remote_location_url=settings.remote_location_url,
-            remote_location_timeout_seconds=settings.remote_location_timeout_seconds,
-            remote_location_token=settings.remote_location_token,
+            remote_location_url=settings.remote_location.url,
+            remote_location_timeout_seconds=settings.remote_location.timeout_seconds,
+            remote_location_token=settings.remote_location.token,
             upload_dir=Path(settings.dashboard.upload_dir).expanduser(),
             upload_max_bytes=settings.dashboard.upload_max_bytes,
             upload_keep=settings.dashboard.upload_keep,
@@ -878,7 +878,7 @@ class ArgosApp:
             return
         self._agent_usage_monitor = PeriodicMonitor(
             "agent-usage",
-            max(10.0, self._settings.agent_usage_refresh_seconds),
+            max(10.0, self._settings.agent_usage.refresh_seconds),
             self._refresh_agent_usage,
             self._shutdown,
         )
@@ -1606,16 +1606,16 @@ class ArgosApp:
 
         端末が別のスロットへ切り替えた後は、元のスロットの進捗音声を端末で鳴らさない。
         """
-        timeout_seconds = max(0.0, self._settings.agent_progress_first_delay_seconds)
+        timeout_seconds = max(0.0, self._settings.agent_progress.first_delay_seconds)
         while True:
             try:
                 item = stream_state.events.get(timeout=timeout_seconds)
             except queue.Empty:
-                phrase = _select_progress_wait_phrase(self._settings.agent_progress_wait_phrases)
+                phrase = _select_progress_wait_phrase(self._settings.agent_progress.wait_phrases)
                 progress_event = None if has_left_slot() else self._terminal_progress_event(phrase, slot_key)
                 if progress_event is not None:
                     yield progress_event
-                timeout_seconds = max(0.1, self._settings.agent_progress_interval_seconds)
+                timeout_seconds = max(0.1, self._settings.agent_progress.interval_seconds)
                 continue
             if isinstance(item, Exception):
                 raise item
@@ -1651,12 +1651,12 @@ class ArgosApp:
         first_reply を渡すと（端末のストリーミング）、stt-gateway が作った最初の返事を開始の声かけに使う。
         """
         target_name, target_provider = target_slot
-        if not want_audio or not self._settings.agent_progress_voice:
+        if not want_audio or not self._settings.agent_progress.voice:
             return self._terminal_agent_stream(prompt, target_name, target_provider), None
         start_phrase = (first_reply() if first_reply is not None else None) or _select_progress_start_phrase(
             prompt,
             self._acknowledgement,
-            self._settings.agent_progress_start_phrases,
+            self._settings.agent_progress.start_phrases,
         )
         progress_event = self._terminal_progress_event(start_phrase, slot_key)
         if progress_event is not None:
@@ -1934,7 +1934,7 @@ class ArgosApp:
         elif action == "restart_argos":
             return self._request_restart()
         elif action == "compact_agent_session":
-            if not self._settings.conversation_memory_enabled:
+            if not self._settings.conversation_memory.enabled:
                 raise ValueError("会話履歴の引き継ぎが無効です")
             self._start_session_compaction()
             return {
@@ -2382,7 +2382,7 @@ class ArgosApp:
         first_reply: Callable[[], str | None] | None = None,
     ) -> AgentProgressAnnouncer | None:
         """設定に応じてエージェント待機中の進捗音声を開始する。"""
-        if not self._settings.agent_progress_voice:
+        if not self._settings.agent_progress.voice:
             return None
         def speak_if_current(text: str) -> None:
             """現在スロットの待機通知だけ読み上げる。"""
@@ -2390,12 +2390,12 @@ class ArgosApp:
                 self._speech.speak_status(text)
         announcer = AgentProgressAnnouncer(
             speak_status=speak_if_current,
-            first_delay_seconds=self._settings.agent_progress_first_delay_seconds,
-            interval_seconds=self._settings.agent_progress_interval_seconds,
+            first_delay_seconds=self._settings.agent_progress.first_delay_seconds,
+            interval_seconds=self._settings.agent_progress.interval_seconds,
             user_text=user_text,
             acknowledgement_client=self._acknowledgement,
-            start_phrases=self._settings.agent_progress_start_phrases,
-            wait_phrases=self._settings.agent_progress_wait_phrases,
+            start_phrases=self._settings.agent_progress.start_phrases,
+            wait_phrases=self._settings.agent_progress.wait_phrases,
             first_reply=first_reply,
         )
         announcer.start()
