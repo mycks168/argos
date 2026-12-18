@@ -148,7 +148,7 @@ class SpeechController:
 
     def known_speaker_ids(self) -> set[int]:
         """スロットごとの話者IDと、既定の話者IDをまとめて返す。"""
-        return {*self._voicevox_speakers_by_slot_key.values(), self._settings.voicevox_speaker}
+        return {*self._voicevox_speakers_by_slot_key.values(), self._settings.voicevox.speaker}
 
     def speak_status(self, text: str, should_cancel: Callable[[], bool] | None = None) -> None:
         """短い状態メッセージを読み上げる。読み上げている間は、話している最中として数える。"""
@@ -194,7 +194,7 @@ class SpeechController:
     def _speak_response_stream(self, deltas: Iterable[str], dashboard_message_id: str = "", slot_key: str = "") -> str:
         """応答差分を句読点で分割し、TTS へ順次投入する（数え上げの内側の処理）。"""
         full_response = ""
-        chunker = TextChunker(self._settings.tts_delimiters)
+        chunker = TextChunker(self._settings.tts.delimiters)
         if self._settings.dry_run:
             if not self.is_muted():
                 print("ARGOS> ", end="", flush=True)
@@ -256,7 +256,7 @@ class SpeechController:
             ("text", delta): エージェント応答の差分テキスト。
             ("audio", wav_bytes): 文単位で合成したWAVバイト列。
         """
-        chunker = TextChunker(self._settings.tts_delimiters)
+        chunker = TextChunker(self._settings.tts.delimiters)
         speech_filter = SpeechStreamFilter()
         for delta in deltas:
             if delta:
@@ -372,16 +372,16 @@ class SpeechController:
         （通知が通知を呼ぶ循環を防ぐ）。speakerを指定すると、その話者IDで生成する。
         """
         speaker_id = self._voicevox_speaker_for_slot(slot_key) if speaker is None else speaker
-        if self._settings.tts_cache_enabled:
+        if self._settings.tts.cache_enabled:
             cached = self._tts_cache.get(text, speaker_id)
             if cached is not None:
                 return cached
 
         voicevox_error: Exception | None = None
-        if self._settings.voicevox_url.strip():
+        if self._settings.voicevox.url.strip():
             try:
                 wav_data = self._voicevox.synthesize(text, speaker=speaker_id)
-                if self._settings.tts_cache_enabled:
+                if self._settings.tts.cache_enabled:
                     self._tts_cache.set(text, speaker_id, wav_data)
                 return wav_data
             except Exception as exc:
@@ -400,7 +400,7 @@ class SpeechController:
             raise error
         try:
             wav_data = self._kokoro.synthesize(text)
-            if self._settings.tts_cache_enabled:
+            if self._settings.tts.cache_enabled:
                 self._tts_cache.set(text, speaker_id, wav_data)
             return wav_data
         except Exception as exc:
@@ -412,7 +412,7 @@ class SpeechController:
     def _voicevox_speaker_for_slot(self, slot_key: str = "") -> int:
         """指定スロットまたは現在スロットのVOICEVOX話者IDを返す。"""
         key = slot_key or self._current_slot_key()
-        return self._voicevox_speakers_by_slot_key.get(key, self._settings.voicevox_speaker)
+        return self._voicevox_speakers_by_slot_key.get(key, self._settings.voicevox.speaker)
 
     def _wait_until_unmuted(self, generation: int) -> bool:
         """ミュート解除またはキャンセルまでTTSワーカーを待機させる。"""
