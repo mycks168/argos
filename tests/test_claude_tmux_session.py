@@ -123,3 +123,86 @@ def test_reset_owned_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ha
     assert not (tmp_path / "pending.json").exists()
     if has_journal:
         assert (tmp_path / f"events.{state.session_id}.jsonl").read_text() == "以前の回答"
+
+
+def _fake_tmux(alive: set[str]) -> Mock:
+    """has-session は alive に含まれる名前だけ成功し、new-session は pane ID を返す偽 tmux。"""
+    def run(arguments: list[str]) -> str:
+        if arguments[0] == "has-session":
+            if arguments[2].removeprefix("=") not in alive:
+                raise RuntimeError("tmux操作に失敗しました: operation=has-session")
+            return ""
+        if arguments[0] == "new-session":
+            alive.add(arguments[arguments.index("-s") + 1])
+            return "%5"
+        if arguments[0] == "kill-session":
+            alive.discard(arguments[2].removeprefix("="))
+            return ""
+        return ""
+    return Mock(side_effect=run)
+
+
+def test_claude_resumes_vanished_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """tmux ごと消えていたら、前の会話を引き継いだ新しい世代で起動し、未確定ターンを消す。"""
+    alive: set[str] = set()
+    command = _fake_tmux(alive)
+    monkeypatch.setattr("argos.services.agent.claude_tmux_session.run_tmux", command)
+    session = ClaudeTmuxSession(tmp_path, ClaudeTmuxSpec("試験", str(tmp_path), ("claude",)))
+    first, _ = session.open()
+    alive.clear()
+    (tmp_path / "pending.json").write_text("{}")
+    (tmp_path / "manual.json").write_text("{}")
+    second, is_created = session.open()
+    assert is_created and second.session_id != first.session_id
+    launch = command.call_args.args[0]
+    resume_at = launch.index("--resume")
+    assert launch[resume_at:resume_at + 3] == ["--resume", first.session_id, "--fork-session"]
+    assert launch[launch.index("--session-id") + 1] == second.session_id
+    assert not (tmp_path / "pending.json").exists() and not (tmp_path / "manual.json").exists()
+
+
+@pytest.mark.parametrize("provider,flag", [("codex", "resume"), ("antigravity", "--conversation")])
+def test_native_resume_uses_saved_conversation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, provider: str, flag: str,
+) -> None:
+    """Codex・agy は前の世代の native 会話IDで再開する。"""
+    (tmp_path / ".agents").mkdir()
+    (tmp_path / ".agents" / "hooks.json").write_text('{"argos-tmux":{}}')
+    alive: set[str] = set()
+    command = _fake_tmux(alive)
+    monkeypatch.setattr("argos.services.agent.claude_tmux_session.run_tmux", command)
+    session = ClaudeTmuxSession(tmp_path, ClaudeTmuxSpec("試験", str(tmp_path), ("cli",), provider))
+    first, _ = session.open()
+    (tmp_path / "native.json").write_text(json.dumps({"generation": first.session_id, "native_id": "abc-123"}))
+    alive.clear()
+    session.open()
+    launch = command.call_args.args[0]
+    assert launch[launch.index(flag) + 1] == "abc-123"
+
+
+@pytest.mark.parametrize("native", ["", "壊れた", '{"generation": "other", "native_id": "abc"}', '{"generation": "G", "native_id": "a b"}', "[]"])
+def test_native_resume_falls_back_to_new_conversation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, native: str) -> None:
+    """会話IDが分からない・別世代・不正なら、新しい会話で起動する。"""
+    alive: set[str] = set()
+    command = _fake_tmux(alive)
+    monkeypatch.setattr("argos.services.agent.claude_tmux_session.run_tmux", command)
+    session = ClaudeTmuxSession(tmp_path, ClaudeTmuxSpec("試験", str(tmp_path), ("codex",), "codex"))
+    first, _ = session.open()
+    if native:
+        (tmp_path / "native.json").write_text(native.replace('"G"', json.dumps(first.session_id)))
+    alive.clear()
+    session.open()
+    assert "resume" not in command.call_args.args[0]
+
+
+def test_reset_after_session_vanished(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """tmux が消えていてもリセットでき、kill-session は呼ばない。"""
+    alive: set[str] = set()
+    command = _fake_tmux(alive)
+    monkeypatch.setattr("argos.services.agent.claude_tmux_session.run_tmux", command)
+    session = ClaudeTmuxSession(tmp_path, ClaudeTmuxSpec("試験", str(tmp_path), ("claude",)))
+    session.open()
+    alive.clear()
+    session.reset()
+    assert session.saved_state() is None
+    assert all(call.args[0][0] != "kill-session" for call in command.call_args_list)
