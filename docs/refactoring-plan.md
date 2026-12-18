@@ -88,9 +88,11 @@ flowchart TD
 | 分野 | 状態 |
 | --- | --- |
 | LCD | `config_groups.LcdSettings` を追加し、`Settings.lcd` で取り出せる。`hardware/lcd.py` は `LcdSettings` だけを受け取る（2026-12-19） |
+| あいさつ・起動演出 | `Settings.greeting`・`Settings.startup` で取り出し、`app.py` はこれを使う（2026-12-19） |
 
 分野ごとのクラスは `src/argos/config_groups.py` に置く。
 互換のための期間は、値の元を `Settings` の `lcd_*` などの項目に残し、プロパティでまとめて返す。
+まとめるときは `group_from_flat(分野のクラス, settings, "接頭辞_")` を使い、項目名は接頭辞を除いた名前にそろえる。
 
 ### 段階2: `ArgosApp` の分解
 

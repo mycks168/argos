@@ -9,6 +9,7 @@ from argos.config import (
     resolve_agent_slot_extra_args,
     resolve_agent_slot_model,
 )
+from argos.config_groups import GreetingSettings, StartupSettings, group_from_flat
 
 
 def test_input_device_profiles_load_from_environment(monkeypatch):
@@ -607,6 +608,7 @@ def test_load_greeting_settings(monkeypatch):
 
     assert settings.greeting_enabled is False
     assert settings.greeting_state_path == "/tmp/greeting.json"
+    assert settings.greeting == GreetingSettings(enabled=False, state_path="/tmp/greeting.json")
 
 
 def test_load_startup_settings(monkeypatch):
@@ -620,6 +622,14 @@ def test_load_startup_settings(monkeypatch):
     assert settings.startup_splash_enabled is False
     assert settings.startup_splash_seconds == 1.5
     assert settings.startup_sound_enabled is False
+    assert settings.startup == StartupSettings(splash_enabled=False, splash_seconds=1.5, sound_enabled=False)
+
+
+def test_group_from_flat_collects_prefixed_fields():
+    """接頭辞つきの項目だけを集めて分野のクラスを作る。"""
+    source = type("Source", (), {"greeting_enabled": True, "greeting_state_path": "/tmp/g.json", "other": 1})()
+
+    assert group_from_flat(GreetingSettings, source, "greeting_") == GreetingSettings(enabled=True, state_path="/tmp/g.json")
 
 
 def test_load_auth_settings(monkeypatch):

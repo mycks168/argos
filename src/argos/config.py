@@ -10,7 +10,7 @@ from pathlib import Path
 
 from argos.yaml_config import apply_yaml_environment
 from argos.agent_slot_options import slot_execution_mode, slot_tmux_timeout
-from argos.config_groups import LcdSettings
+from argos.config_groups import GreetingSettings, LcdSettings, StartupSettings, group_from_flat
 from argos.hardware.input_profiles import InputProfile, parse_profiles
 from argos.services.wakeword.verification import WakewordVerifyMode, parse_verify_mode
 
@@ -421,19 +421,17 @@ class Settings:
     @property
     def lcd(self) -> LcdSettings:
         """LCD の設定値をまとめて返す。"""
-        return LcdSettings(
-            enabled=self.lcd_enabled,
-            width=self.lcd_width,
-            height=self.lcd_height,
-            x_offset=self.lcd_x_offset,
-            y_offset=self.lcd_y_offset,
-            dc_pin=self.lcd_dc_pin,
-            cs_pin=self.lcd_cs_pin,
-            reset_pin=self.lcd_reset_pin,
-            baudrate=self.lcd_baudrate,
-            font_path=self.lcd_font_path,
-            font_size=self.lcd_font_size,
-        )
+        return group_from_flat(LcdSettings, self, "lcd_")
+
+    @property
+    def greeting(self) -> GreetingSettings:
+        """起動時のあいさつの設定値をまとめて返す。"""
+        return group_from_flat(GreetingSettings, self, "greeting_")
+
+    @property
+    def startup(self) -> StartupSettings:
+        """起動時の画面と音の設定値をまとめて返す。"""
+        return group_from_flat(StartupSettings, self, "startup_")
 
 
 def resolve_agent_slot_model(settings: Settings, slot: AgentSlot) -> str:
