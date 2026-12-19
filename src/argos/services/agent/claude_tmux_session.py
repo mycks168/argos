@@ -54,6 +54,8 @@ class ClaudeTmuxState:
     session_name: str
     pane_id: str
     fingerprint: str
+    # この世代の起動時に再開した会話ID。新しい世代が記録を残さず消えたときの戻り先にする
+    resume_from: str = ""
 
 
 def run_tmux(arguments: list[str]) -> str:
@@ -77,6 +79,12 @@ def session_exists(session_name: str) -> bool:
     except RuntimeError:
         return False
     return True
+
+
+def claude_transcript_exists(session_id: str) -> bool:
+    """Claude の会話記録ファイルがあるかを返す。発話前のセッションは記録が無く、再開できない。"""
+    config_dir = Path(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude")).expanduser()
+    return any((config_dir / "projects").glob(f"*/{session_id}.jsonl"))
 
 
 def write_private_json(path: Path, value: str) -> None:
@@ -129,7 +137,22 @@ class ClaudeTmuxSession:
         return self._start(self._native_conversation_id(previous))
 
     def _native_conversation_id(self, previous: ClaudeTmuxState) -> str:
-        """前の世代でCLIが使っていた会話IDを返す。分からなければ空文字。"""
+        """前の世代でCLIが使っていた会話IDを返す。
+
+        前の世代が発話前に消えて会話の記録が無ければ、その世代が再開した会話IDへ戻る。
+        どちらも使えなければ空文字（新しい会話）を返す。
+        """
+        candidates = (self._current_conversation_id(previous), previous.resume_from)
+        for candidate in candidates:
+            if not re.fullmatch(r"[0-9A-Za-z-]{1,128}", candidate):
+                continue
+            if self._spec.provider == "claude" and not claude_transcript_exists(candidate):
+                continue
+            return candidate
+        return ""
+
+    def _current_conversation_id(self, previous: ClaudeTmuxState) -> str:
+        """前の世代そのものの会話IDを返す。Codex・agy はフックが記録した native ID を使う。"""
         if self._spec.provider == "claude":
             return previous.session_id
         try:
@@ -139,7 +162,7 @@ class ClaudeTmuxSession:
         if not isinstance(native, dict) or native.get("generation") != previous.session_id:
             return ""
         native_id = native.get("native_id")
-        return native_id if isinstance(native_id, str) and re.fullmatch(r"[0-9A-Za-z-]{1,128}", native_id) else ""
+        return native_id if isinstance(native_id, str) else ""
 
     def saved_state(self) -> ClaudeTmuxState | None:
         """状態参照のために新たなCLIを起動しない。"""
@@ -197,7 +220,7 @@ class ClaudeTmuxSession:
             "-s", identity.session_name, "-c", self._spec.cwd, "-x", "120", "-y", "35",
             *environment, *command,
         ])
-        state = ClaudeTmuxState(session_id, identity.session_name, pane_id, self._spec.fingerprint)
+        state = ClaudeTmuxState(session_id, identity.session_name, pane_id, self._spec.fingerprint, resume_id)
         write_private_json(self._state_path, json.dumps(asdict(state)))
         return state
 
