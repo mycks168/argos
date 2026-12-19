@@ -17,13 +17,13 @@ def interactive_command(settings: Settings, slot: AgentSlot) -> tuple[str, ...]:
         raise ValueError("tmuxスロットでは非対話・会話再開・設定上書きの引数は使えません")
     provider = slot.provider.strip().lower()
     if provider == "codex":
-        permissions = ("--dangerously-bypass-approvals-and-sandbox",) if settings.codex_bypass_sandbox else (
-            "--sandbox", settings.codex_sandbox, "--ask-for-approval", "never")
+        permissions = ("--dangerously-bypass-approvals-and-sandbox",) if settings.codex.bypass_sandbox else (
+            "--sandbox", settings.codex.sandbox, "--ask-for-approval", "never")
         arguments += (*permissions, "--no-daemon", "--no-alt-screen", "--dangerously-bypass-hook-trust")
     elif provider == "antigravity":
-        if settings.antigravity_skip_permissions:
+        if settings.antigravity.skip_permissions:
             arguments += ("--dangerously-skip-permissions",)
-        if settings.antigravity_sandbox:
+        if settings.antigravity.sandbox:
             arguments += ("--sandbox",)
     else:
         raise ValueError("対話型アダプターに未対応のproviderです")

@@ -62,20 +62,20 @@ class AntigravityCliClient:
     def __init__(self, settings: Settings) -> None:
         """設定から会話スロットを初期化する。"""
         self._settings = settings
-        self._store = AntigravitySessionStore(Path(settings.agent_state_path).expanduser())
+        self._store = AntigravitySessionStore(Path(settings.agent.state_path).expanduser())
         self._conversations: list[AntigravityConversation] = []
-        for slot in settings.agent_slots:
+        for slot in settings.agent.slots:
             if slot.provider.lower() != "antigravity":
                 raise ValueError(f"Antigravityクライアントでは扱えないスロットです: {slot.name} provider={slot.provider}")
             conversation_id = (
                 self._store.load(_slot_key(slot))
-                if settings.antigravity_continue_session and settings.antigravity_resume_saved
+                if settings.antigravity.continue_session and settings.antigravity.resume_saved
                 else ""
             )
             log.info(
                 "Antigravity セッション保存設定: slot=%s path=%s key=%s loaded=%s",
                 slot.name,
-                Path(settings.agent_state_path).expanduser(),
+                Path(settings.agent.state_path).expanduser(),
                 _slot_key(slot)[:12],
                 bool(conversation_id),
             )
@@ -133,7 +133,7 @@ class AntigravityCliClient:
 
         json_conversation_id, json_answer = _parse_json_output(stdout)
         conversation_id = json_conversation_id or _load_last_conversation_id(self._settings, conversation.slot)
-        if self._settings.antigravity_continue_session and conversation_id and conversation_id != conversation.conversation_id:
+        if self._settings.antigravity.continue_session and conversation_id and conversation_id != conversation.conversation_id:
             conversation.conversation_id = conversation_id
             self._store.save(_slot_key(conversation.slot), conversation_id)
 
@@ -159,22 +159,22 @@ class AntigravityCliClient:
     def _build_command(self, conversation: AntigravityConversation, prompt: str) -> list[str]:
         """Antigravity CLI のコマンドラインを構築する。"""
         command = [resolve_agent_slot_command(self._settings, conversation.slot)]
-        if self._settings.antigravity_skip_permissions:
+        if self._settings.antigravity.skip_permissions:
             command.append("--dangerously-skip-permissions")
-        if self._settings.antigravity_sandbox:
+        if self._settings.antigravity.sandbox:
             command.append("--sandbox")
-        if self._settings.antigravity_print_timeout:
-            command.extend(["--print-timeout", self._settings.antigravity_print_timeout])
+        if self._settings.antigravity.print_timeout:
+            command.extend(["--print-timeout", self._settings.antigravity.print_timeout])
         model = resolve_agent_slot_model(self._settings, conversation.slot)
         if model:
             command.extend(["--model", model])
-        if self._settings.antigravity_continue_session and conversation.conversation_id:
+        if self._settings.antigravity.continue_session and conversation.conversation_id:
             command.extend(["--conversation", conversation.conversation_id])
         extra_args = resolve_agent_slot_extra_args(self._settings, conversation.slot)
         if not any(arg == "--output-format" or arg.startswith("--output-format=") for arg in extra_args):
             command.extend(["--output-format", "json"])
         command.extend(extra_args)
-        command.extend(["--print", f"{self._settings.antigravity_prompt_prefix}{prompt}"])
+        command.extend(["--print", f"{self._settings.antigravity.prompt_prefix}{prompt}"])
         return command
 
 
@@ -204,7 +204,7 @@ def _parse_json_output(stdout: str) -> tuple[str, str]:
 
 def _load_last_conversation_id(settings: Settings, slot: AgentSlot) -> str:
     """Antigravity の最新会話キャッシュからスロットの会話IDを取得する。"""
-    cache_path = Path(settings.antigravity_home).expanduser() / "cache" / "last_conversations.json"
+    cache_path = Path(settings.antigravity.home).expanduser() / "cache" / "last_conversations.json"
     try:
         data = json.loads(cache_path.read_text(encoding="utf-8"))
     except (FileNotFoundError, OSError, json.JSONDecodeError):
@@ -241,7 +241,7 @@ def _find_transcript_path(settings: Settings, conversation_id: str) -> Path | No
     """会話IDに対応するtranscriptファイルを返す。"""
     if not conversation_id:
         return None
-    log_dir = Path(settings.antigravity_home).expanduser() / "brain" / conversation_id / ".system_generated" / "logs"
+    log_dir = Path(settings.antigravity.home).expanduser() / "brain" / conversation_id / ".system_generated" / "logs"
     for name in ("transcript_full.jsonl", "transcript.jsonl"):
         path = log_dir / name
         if path.exists():

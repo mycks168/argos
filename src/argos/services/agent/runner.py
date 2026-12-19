@@ -286,7 +286,7 @@ class AgentRunner:
         self._settings = settings
         self._store = store
         self._client_factory = client_factory
-        self._slots = {_slot_key(slot): slot for slot in settings.agent_slots}
+        self._slots = {_slot_key(slot): slot for slot in settings.agent.slots}
         self._active_job_ids: set[str] = set()
         recovered = self._store.mark_interrupted_active_jobs_failed()
         if recovered:
@@ -294,7 +294,7 @@ class AgentRunner:
 
     def prune_jobs(self) -> list[str]:
         """設定の日数より前に届け終わったジョブを消す。日数が0以下なら消さない。"""
-        days = self._settings.agent_runner_job_retention_days
+        days = self._settings.agent_runner.job_retention_days
         if days <= 0:
             return []
         removed = self._store.prune_delivered(days * 86400)

@@ -55,7 +55,7 @@ def _session_store_path(settings: Settings) -> Path:
     Returns:
         保存先ファイルのPathオブジェクト
     """
-    return Path(settings.agent_state_path).expanduser()
+    return Path(settings.agent.state_path).expanduser()
 
 
 def _slot_key(slot: AgentSlot) -> str:
@@ -81,7 +81,7 @@ class ClaudeCliClient:
         self._settings = settings
         self._store = ClaudeSessionStore(_session_store_path(settings))
         self._conversations: list[ClaudeConversation] = []
-        for slot in settings.agent_slots:
+        for slot in settings.agent.slots:
             if slot.provider.lower() not in {"claude", "claudecode"}:
                 raise ValueError(f"Claudeクライアントでは扱えないスロットです: {slot.name} provider={slot.provider}")
             slot_key = _slot_key(slot)

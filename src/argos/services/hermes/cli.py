@@ -52,12 +52,12 @@ class HermesCliClient:
     def __init__(self, settings: Settings) -> None:
         """設定から会話スロットを初期化する。"""
         self._settings = settings
-        self._store = HermesSessionStore(Path(settings.agent_state_path).expanduser())
+        self._store = HermesSessionStore(Path(settings.agent.state_path).expanduser())
         self._conversations: list[HermesConversation] = []
-        for slot in settings.agent_slots:
+        for slot in settings.agent.slots:
             if slot.provider.lower() != "hermes":
                 raise ValueError(f"Hermesクライアントでは扱えないスロットです: {slot.name} provider={slot.provider}")
-            stored_session_id = self._store.load(_slot_key(slot)) if settings.hermes_resume_saved else ""
+            stored_session_id = self._store.load(_slot_key(slot)) if settings.hermes.resume_saved else ""
             session_id = stored_session_id if _is_resume_session_id(stored_session_id) else ""
             if stored_session_id and not session_id:
                 log.warning("Hermes resume用ではないsession IDを無視します: slot=%s value=%s", slot.name, stored_session_id)
@@ -134,18 +134,18 @@ class HermesCliClient:
             prompt,
             "-Q",
             "--source",
-            self._settings.hermes_source,
+            self._settings.hermes.source,
         ]
         model = resolve_agent_slot_model(self._settings, conversation.slot)
         if model:
             command.extend(["--model", model])
-        if self._settings.hermes_provider:
-            command.extend(["--provider", self._settings.hermes_provider])
-        if self._settings.hermes_toolsets:
-            command.extend(["--toolsets", self._settings.hermes_toolsets])
-        if self._settings.hermes_skills:
-            command.extend(["--skills", self._settings.hermes_skills])
-        if self._settings.hermes_pass_session_id:
+        if self._settings.hermes.provider:
+            command.extend(["--provider", self._settings.hermes.provider])
+        if self._settings.hermes.toolsets:
+            command.extend(["--toolsets", self._settings.hermes.toolsets])
+        if self._settings.hermes.skills:
+            command.extend(["--skills", self._settings.hermes.skills])
+        if self._settings.hermes.pass_session_id:
             command.append("--pass-session-id")
         if conversation.session_id:
             command.extend(["--resume", conversation.session_id])
@@ -177,7 +177,7 @@ def _load_latest_session_id(settings: Settings, slot: AgentSlot) -> str:
     """Hermes session一覧から直近のresume用IDを取得する。"""
     hermes_command = resolve_agent_slot_command(settings, slot)
     for command in (
-        [hermes_command, "sessions", "list", "--source", settings.hermes_source, "--limit", "1"],
+        [hermes_command, "sessions", "list", "--source", settings.hermes.source, "--limit", "1"],
         [hermes_command, "sessions", "list", "--limit", "1"],
     ):
         try:

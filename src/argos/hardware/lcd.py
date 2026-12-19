@@ -9,7 +9,7 @@ from typing import Protocol
 
 from PIL import Image, ImageDraw, ImageFont
 
-from argos.config import Settings
+from argos.config_groups import LcdSettings
 
 
 log = logging.getLogger(__name__)
@@ -32,7 +32,7 @@ class Display(Protocol):
 class St7789TextDisplay:
     """ST7789 LCD に横向き日本語テキストを表示する。"""
 
-    def __init__(self, display: Display, settings: Settings, font: ImageFont.FreeTypeFont) -> None:
+    def __init__(self, display: Display, settings: LcdSettings, font: ImageFont.FreeTypeFont) -> None:
         """表示器、設定、IPAフォントを保持する。"""
         self._display = display
         self._settings = settings
@@ -41,9 +41,9 @@ class St7789TextDisplay:
         self._lines: list[str] = []
 
     @classmethod
-    def create(cls, settings: Settings) -> "St7789TextDisplay":
+    def create(cls, settings: LcdSettings) -> "St7789TextDisplay":
         """設定からLCD表示器を初期化する。"""
-        font = load_ipa_font(settings.lcd_font_path, settings.lcd_font_size)
+        font = load_ipa_font(settings.font_path, settings.font_size)
         display = create_st7789_display(settings)
         return cls(display, settings, font)
 
@@ -52,7 +52,7 @@ class St7789TextDisplay:
         if not text:
             return
         with self._lock:
-            logical_size = (self._settings.lcd_height, self._settings.lcd_width)
+            logical_size = (self._settings.height, self._settings.width)
             max_lines = max_display_lines(logical_size, self._font)
             self._lines.extend(wrap_text(text, self._font, logical_size[0] - 12))
             self._lines = self._lines[-max_lines:]
@@ -71,7 +71,7 @@ def load_ipa_font(font_path: str, font_size: int) -> ImageFont.FreeTypeFont:
     raise RuntimeError("IPA系フォントが見つかりません。ARGOS_LCD_FONT_PATH を設定してください。")
 
 
-def create_st7789_display(settings: Settings) -> Display:
+def create_st7789_display(settings: LcdSettings) -> Display:
     """Raspberry Pi のSPIから ST7789 表示オブジェクトを作成する。"""
     try:
         import board
@@ -81,19 +81,19 @@ def create_st7789_display(settings: Settings) -> Display:
         raise RuntimeError("LCD用ライブラリが見つかりません。`uv sync` を実行してください。") from exc
 
     spi = board.SPI()
-    cs = digitalio.DigitalInOut(_board_pin(board, settings.lcd_cs_pin))
-    dc = digitalio.DigitalInOut(_board_pin(board, settings.lcd_dc_pin))
-    reset = digitalio.DigitalInOut(_board_pin(board, settings.lcd_reset_pin))
+    cs = digitalio.DigitalInOut(_board_pin(board, settings.cs_pin))
+    dc = digitalio.DigitalInOut(_board_pin(board, settings.dc_pin))
+    reset = digitalio.DigitalInOut(_board_pin(board, settings.reset_pin))
     display = st7789.ST7789(
         spi,
         cs=cs,
         dc=dc,
         rst=reset,
-        width=settings.lcd_width,
-        height=settings.lcd_height,
-        x_offset=settings.lcd_x_offset,
-        y_offset=settings.lcd_y_offset,
-        baudrate=settings.lcd_baudrate,
+        width=settings.width,
+        height=settings.height,
+        x_offset=settings.x_offset,
+        y_offset=settings.y_offset,
+        baudrate=settings.baudrate,
     )
     disable_color_inversion(display)
     return display
@@ -104,16 +104,16 @@ def disable_color_inversion(display: object) -> None:
     display.write(ST7789_INVERSION_OFF, None)
 
 
-def render_text_image(text: str, settings: Settings, font: ImageFont.FreeTypeFont) -> Image.Image:
+def render_text_image(text: str, settings: LcdSettings, font: ImageFont.FreeTypeFont) -> Image.Image:
     """LCDへ送る横向きテキスト画像を作成する。"""
-    logical_size = (settings.lcd_height, settings.lcd_width)
+    logical_size = (settings.height, settings.width)
     lines = wrap_text(text, font, logical_size[0] - 12)
     return render_lines_image(lines[-max_display_lines(logical_size, font):], settings, font)
 
 
-def render_lines_image(lines: list[str], settings: Settings, font: ImageFont.FreeTypeFont) -> Image.Image:
+def render_lines_image(lines: list[str], settings: LcdSettings, font: ImageFont.FreeTypeFont) -> Image.Image:
     """複数行の履歴をLCDへ送る横向き画像として作成する。"""
-    logical_size = (settings.lcd_height, settings.lcd_width)
+    logical_size = (settings.height, settings.width)
     image = Image.new("RGB", logical_size, "#101820")
     draw = ImageDraw.Draw(image)
     draw.rectangle((0, 0, logical_size[0] - 1, logical_size[1] - 1), outline="#f4d35e")

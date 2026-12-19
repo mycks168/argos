@@ -203,8 +203,8 @@ class AntigravityStreamClient:
         self._registry = registry
         self._popen = popen
         self._key = _slot_key(slot)
-        self._store = AntigravitySessionStore(Path(settings.agent_state_path).expanduser())
-        self._turn_timeout = parse_go_duration(settings.antigravity_print_timeout)
+        self._store = AntigravitySessionStore(Path(settings.agent.state_path).expanduser())
+        self._turn_timeout = parse_go_duration(settings.antigravity.print_timeout)
 
     @property
     def current_name(self) -> str:
@@ -235,7 +235,7 @@ class AntigravityStreamClient:
         with process.turn_lock:
             completed = False
             try:
-                process.send(f"{self._settings.antigravity_prompt_prefix}{prompt}")
+                process.send(f"{self._settings.antigravity.prompt_prefix}{prompt}")
                 error = yield from self._read_turn(process)
                 completed = True
             finally:
@@ -272,9 +272,9 @@ class AntigravityStreamClient:
     def build_command(self, conversation_id: str) -> list[str]:
         """常駐起動用のコマンドラインを組み立てる。"""
         command = [resolve_agent_slot_command(self._settings, self._slot)]
-        if self._settings.antigravity_skip_permissions:
+        if self._settings.antigravity.skip_permissions:
             command.append("--dangerously-skip-permissions")
-        if self._settings.antigravity_sandbox:
+        if self._settings.antigravity.sandbox:
             command.append("--sandbox")
         model = resolve_agent_slot_model(self._settings, self._slot)
         if model:

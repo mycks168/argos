@@ -9,6 +9,7 @@ from argos.config import (
     resolve_agent_slot_extra_args,
     resolve_agent_slot_model,
 )
+from argos.config_groups import GreetingSettings, StartupSettings, group_from_flat
 
 
 def test_input_device_profiles_load_from_environment(monkeypatch):
@@ -607,6 +608,7 @@ def test_load_greeting_settings(monkeypatch):
 
     assert settings.greeting_enabled is False
     assert settings.greeting_state_path == "/tmp/greeting.json"
+    assert settings.greeting == GreetingSettings(enabled=False, state_path="/tmp/greeting.json")
 
 
 def test_load_startup_settings(monkeypatch):
@@ -620,6 +622,14 @@ def test_load_startup_settings(monkeypatch):
     assert settings.startup_splash_enabled is False
     assert settings.startup_splash_seconds == 1.5
     assert settings.startup_sound_enabled is False
+    assert settings.startup == StartupSettings(splash_enabled=False, splash_seconds=1.5, sound_enabled=False)
+
+
+def test_group_from_flat_collects_prefixed_fields():
+    """接頭辞つきの項目だけを集めて分野のクラスを作る。"""
+    source = type("Source", (), {"greeting_enabled": True, "greeting_state_path": "/tmp/g.json", "other": 1})()
+
+    assert group_from_flat(GreetingSettings, source, "greeting_") == GreetingSettings(enabled=True, state_path="/tmp/g.json")
 
 
 def test_load_auth_settings(monkeypatch):
@@ -882,3 +892,46 @@ def test_load_stt_backchannel_silence_ms(monkeypatch):
     assert load_settings().stt_gateway_backchannel_silence_ms == 0
     monkeypatch.setenv("STT_GATEWAY_BACKCHANNEL_SILENCE_MS", "99999")
     assert load_settings().stt_gateway_backchannel_silence_ms == 2000
+
+
+GROUP_PREFIXES = {
+    "lcd": "lcd_",
+    "greeting": "greeting_",
+    "startup": "startup_",
+    "voicevox": "voicevox_",
+    "kokoro": "kokoro_",
+    "whisper": "whisper_",
+    "tts": "tts_",
+    "notice": "notice_",
+    "acknowledgement": "acknowledgement_",
+    "audio": "audio_",
+    "ptt": "ptt_",
+    "stt": "stt_",
+    "router": "router_",
+    "dashboard": "dashboard_",
+    "android_notice": "android_notice_",
+    "auth": "auth_",
+    "wakeword": "wakeword_",
+    "codex": "codex_",
+    "antigravity": "antigravity_",
+    "hermes": "hermes_",
+    "agent_runner": "agent_runner_",
+    "agent_progress": "agent_progress_",
+    "agent_usage": "agent_usage_",
+    "conversation_history": "conversation_history_",
+    "conversation_memory": "conversation_memory_",
+    "remote_location": "remote_location_",
+    "agent": "agent_",
+}
+
+
+@pytest.mark.parametrize(("prop", "prefix"), GROUP_PREFIXES.items())
+def test_settings_groups_match_flat_fields(prop, prefix):
+    """分野のクラスは、接頭辞つきの項目の値をそのまま持つ。"""
+    import dataclasses
+
+    settings = load_settings()
+    group = getattr(settings, prop)
+
+    for field in dataclasses.fields(group):
+        assert getattr(group, field.name) == getattr(settings, prefix + field.name)

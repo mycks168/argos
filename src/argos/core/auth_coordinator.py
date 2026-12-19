@@ -125,7 +125,7 @@ class AuthCoordinator:
             self._status.force_resting()
             self._dashboard_state.add_error_notification("本人確認", "本人確認をしてください。")
             self._speak_status("本人確認をしてください。")
-            self._start_warning_timer(self._settings.auth_warning_delay_seconds)
+            self._start_warning_timer(self._settings.auth.warning_delay_seconds)
 
     def start_status_monitor(self) -> None:
         """認証期限切れを監視して待機表示をロック表示へ戻す。"""
@@ -136,10 +136,10 @@ class AuthCoordinator:
 
     def play_lock_warning(self) -> None:
         """本人確認ロック中の警告音を非同期に再生する。"""
-        if self._settings.dry_run or not self._settings.auth_warning_sound_enabled:
+        if self._settings.dry_run or not self._settings.auth.warning_sound_enabled:
             return
         try:
-            tone = build_auth_warning_tone(self._settings.voicevox_sample_rate)
+            tone = build_auth_warning_tone(self._settings.voicevox.sample_rate)
             threading.Thread(target=self._audio.play_wav, args=(tone,), daemon=True).start()
         except Exception as exc:
             log.exception("本人確認ロック警告音の再生に失敗しました")
@@ -197,7 +197,7 @@ class AuthCoordinator:
 
     def _start_warning_timer(self, delay_seconds: float, force_alert: bool = False) -> None:
         """未認証が続いた場合に警告音を繰り返すタイマーを開始する。"""
-        if self._settings.dry_run or not self._settings.auth_warning_sound_enabled:
+        if self._settings.dry_run or not self._settings.auth.warning_sound_enabled:
             return
         if self._warning_thread is not None and self._warning_thread.is_alive():
             return
@@ -220,7 +220,7 @@ class AuthCoordinator:
                 if self._warning_stop.wait(0.2):
                     return
                 continue
-            alert_mode = force_alert or time.monotonic() - started_at + delay_seconds >= self._settings.auth_alert_delay_seconds
+            alert_mode = force_alert or time.monotonic() - started_at + delay_seconds >= self._settings.auth.alert_delay_seconds
             if alert_mode:
                 self._status.set_alert_mode(True)
                 text = "警戒モードに入りました。本人確認してください。" if not alert_announced else "警戒モードです。本人確認してください。"
@@ -233,15 +233,15 @@ class AuthCoordinator:
                 return
             self._play_warning_sound()
             self._speak_status(text)
-            if self._warning_stop.wait(self._settings.auth_warning_interval_seconds):
+            if self._warning_stop.wait(self._settings.auth.warning_interval_seconds):
                 return
 
     def _play_warning_sound(self) -> None:
         """本人確認失敗時の警告音を鳴らす。"""
-        if self._settings.dry_run or not self._settings.auth_warning_sound_enabled:
+        if self._settings.dry_run or not self._settings.auth.warning_sound_enabled:
             return
         try:
-            self._audio.play_wav(build_auth_warning_tone(self._settings.voicevox_sample_rate))
+            self._audio.play_wav(build_auth_warning_tone(self._settings.voicevox.sample_rate))
         except Exception as exc:
             log.exception("本人確認警告音の再生に失敗しました")
             self._report_error("本人確認警告音", exc)

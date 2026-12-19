@@ -58,11 +58,11 @@ class ClaudeTmuxClient:
         self._response_target = "terminal"
         self.current_model = resolve_agent_slot_model(settings, slot)
         key = hashlib.sha256(json.dumps([slot.name, slot.provider, slot.cwd]).encode()).hexdigest()
-        directory = Path(settings.agent_state_path).expanduser().parent / "tmux-slots" / key
+        directory = Path(settings.agent.state_path).expanduser().parent / "tmux-slots" / key
         provider = slot.provider.strip().lower()
         command = claude_command(settings, slot) if provider in {"claude", "claudecode"} else interactive_command(settings, slot)
         native_provider = "claude" if provider == "claudecode" else provider
-        environment = (("CODEX_HOME", str(Path(settings.codex_home).expanduser())),) if provider == "codex" and settings.codex_home else ()
+        environment = (("CODEX_HOME", str(Path(settings.codex.home).expanduser())),) if provider == "codex" and settings.codex.home else ()
         self._session = ClaudeTmuxSession(directory, ClaudeTmuxSpec(slot.name, slot.cwd, command, native_provider, environment))
 
     @property

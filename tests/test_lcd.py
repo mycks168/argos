@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from argos.config import Settings, AgentSlot
+from argos.config_groups import LcdSettings
 from argos.hardware.lcd import St7789TextDisplay, disable_color_inversion, load_ipa_font, render_text_image, wrap_text
 
 
@@ -75,7 +76,7 @@ def test_render_text_image_returns_physical_lcd_size():
     settings = _settings()
     font = load_ipa_font("", settings.lcd_font_size)
 
-    image = render_text_image("こんにちは、ARGOSです", settings, font)
+    image = render_text_image("こんにちは、ARGOSです", settings.lcd, font)
 
     assert image.size == (76, 284)
 
@@ -96,7 +97,7 @@ def test_text_display_keeps_recent_history():
     """複数回の表示で直近行だけを履歴として保持する。"""
     settings = _settings()
     font = load_ipa_font("", settings.lcd_font_size)
-    display = St7789TextDisplay(FakeDisplay(), settings, font)
+    display = St7789TextDisplay(FakeDisplay(), settings.lcd, font)
 
     display.show_text("一行目です")
     display.show_text("二行目です")
@@ -116,3 +117,24 @@ def test_disable_color_inversion_sends_st7789_command():
     disable_color_inversion(display)
 
     assert calls == [(0x20, None)]
+
+
+def test_settings_lcd_groups_flat_lcd_fields():
+    """Settings.lcd は横並びの lcd_* 項目をそのまま LcdSettings にまとめる。"""
+    settings = _settings()
+
+    lcd = settings.lcd
+
+    assert lcd == LcdSettings(
+        enabled=settings.lcd_enabled,
+        width=76,
+        height=284,
+        x_offset=82,
+        y_offset=18,
+        dc_pin="D25",
+        cs_pin="D5",
+        reset_pin="D24",
+        baudrate=4_000_000,
+        font_path=settings.lcd_font_path,
+        font_size=settings.lcd_font_size,
+    )
