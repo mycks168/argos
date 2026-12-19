@@ -142,13 +142,22 @@ def _fake_tmux(alive: set[str]) -> Mock:
     return Mock(side_effect=run)
 
 
+def _write_transcript(tmp_path: Path, session_id: str) -> None:
+    """偽の Claude 会話記録を作る。"""
+    project = tmp_path / "claude" / "projects" / "-work"
+    project.mkdir(parents=True, exist_ok=True)
+    (project / f"{session_id}.jsonl").write_text("{}")
+
+
 def test_claude_resumes_vanished_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """tmux ごと消えていたら、前の会話を引き継いだ新しい世代で起動し、未確定ターンを消す。"""
     alive: set[str] = set()
     command = _fake_tmux(alive)
     monkeypatch.setattr("argos.services.agent.claude_tmux_session.run_tmux", command)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
     session = ClaudeTmuxSession(tmp_path, ClaudeTmuxSpec("試験", str(tmp_path), ("claude",)))
     first, _ = session.open()
+    _write_transcript(tmp_path, first.session_id)
     alive.clear()
     (tmp_path / "pending.json").write_text("{}")
     (tmp_path / "manual.json").write_text("{}")
@@ -206,3 +215,38 @@ def test_reset_after_session_vanished(tmp_path: Path, monkeypatch: pytest.Monkey
     session.reset()
     assert session.saved_state() is None
     assert all(call.args[0][0] != "kill-session" for call in command.call_args_list)
+
+
+def test_claude_falls_back_when_generation_left_no_transcript(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """再開した世代が発話前に消えたら、その世代が再開した会話へ戻る。どちらも無ければ新しい会話。"""
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    alive: set[str] = set()
+    command = _fake_tmux(alive)
+    monkeypatch.setattr("argos.services.agent.claude_tmux_session.run_tmux", command)
+    session = ClaudeTmuxSession(tmp_path, ClaudeTmuxSpec("試験", str(tmp_path), ("claude",)))
+    first, _ = session.open()
+    _write_transcript(tmp_path, first.session_id)
+    alive.clear()
+    second, _ = session.open()
+    assert second.resume_from == first.session_id
+    alive.clear()
+    third, _ = session.open()
+    launch = command.call_args.args[0]
+    assert launch[launch.index("--resume") + 1] == first.session_id
+    assert third.resume_from == first.session_id
+    (tmp_path / "claude" / "projects" / "-work" / f"{first.session_id}.jsonl").unlink()
+    alive.clear()
+    fourth, _ = session.open()
+    assert "--resume" not in command.call_args.args[0]
+    assert fourth.resume_from == ""
+
+
+def test_old_state_without_resume_from_loads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """resume_from の無い以前の台帳も読み込める。"""
+    monkeypatch.setattr("argos.services.agent.claude_tmux_session.run_tmux", _fake_tmux(set()))
+    session = ClaudeTmuxSession(tmp_path, ClaudeTmuxSpec("試験", str(tmp_path), ("claude",)))
+    state, _ = session.open()
+    legacy = asdict(state)
+    legacy.pop("resume_from")
+    (tmp_path / "session.json").write_text(json.dumps(legacy))
+    assert session.saved_state() == replace(state, resume_from="")
