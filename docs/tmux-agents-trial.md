@@ -81,6 +81,7 @@ ARGOS_TEST_CONSOLE_BROWSER=1 uv run --with playwright pytest tests/test_console_
 ARGOS・Runnerの再起動ではtmuxとCLIも終了する（寿命はARGOSと同じ）。次にスロットを開いたとき、前の会話IDで自動的に再開する。
 Claudeは`--resume 前のID --fork-session`で前の会話を引き継いだ新しいセッションIDになり、Codexは`resume 前のID`、agyは`--conversation 前のID`で起動する。
 Codex・agyは再開時にも接続確認の「準備完了」を1回送るため、会話に1往復が増える。
+Claudeは1回も発話していないセッションの記録を作らないため、記録が無ければ1つ前に再開した会話へ戻って再開する。
 中断されたターンは再送しない。tmuxセッションが消えた状態でもリセットできる。
 恒久的なsystemd連携（tmuxをARGOSと別の寿命で動かすこと）はしない。
 
