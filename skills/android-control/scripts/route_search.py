@@ -12,6 +12,7 @@ from route_geometry import Place, Point, Route
 
 DASHBOARD_HOST_ENV = "ARGOS_DASHBOARD_HOST"
 DASHBOARD_PORT_ENV = "ARGOS_DASHBOARD_PORT"
+DASHBOARD_TOKEN_ENV = "ARGOS_DASHBOARD_TOKEN"
 OSRM_URL_ENV = "OSRM_URL"
 DEFAULT_DASHBOARD_HOST = "127.0.0.1"
 DEFAULT_DASHBOARD_PORT = "8765"
@@ -59,6 +60,8 @@ class Services:
     osrm_url: str
     geocode_url: str = GSI_GEOCODE_URL
     overpass_url: str = OVERPASS_URL
+    # 閲覧キーを設定したダッシュボードは、トークンがないと現在地を返さない。
+    dashboard_token: str = ""
 
     @classmethod
     def from_environment(cls, environ: Mapping[str, str]) -> Services:
@@ -66,12 +69,12 @@ class Services:
         host = environ.get(DASHBOARD_HOST_ENV) or DEFAULT_DASHBOARD_HOST
         port = environ.get(DASHBOARD_PORT_ENV) or DEFAULT_DASHBOARD_PORT
         osrm_url = (environ.get(OSRM_URL_ENV) or DEFAULT_OSRM_URL).rstrip("/")
-        return cls(f"http://{host}:{port}", osrm_url)
+        return cls(f"http://{host}:{port}", osrm_url, dashboard_token=environ.get(DASHBOARD_TOKEN_ENV, ""))
 
 
 def current_location(services: Services) -> Point:
     """ARGOS のダッシュボードが持つ現在地（car-logger から取ったもの）。"""
-    payload = _get(services.dashboard_url + "/api/location", LOCATION_TIMEOUT_SECONDS)
+    payload = _get(services.dashboard_url + "/api/location", LOCATION_TIMEOUT_SECONDS, token=services.dashboard_token)
     if not isinstance(payload, dict) or not payload.get("available"):
         raise SearchError("今の場所が分からないよ")
     return Point(float(payload["lat"]), float(payload["lng"]))
@@ -130,9 +133,9 @@ def _to_place(element: dict) -> Place | None:
     return Place(str(name), Point(float(center["lat"]), float(center["lon"])))
 
 
-def _get(url: str, timeout_seconds: float) -> object:
+def _get(url: str, timeout_seconds: float, *, token: str = "") -> object:
     """通信の失敗を、読み上げられる SearchError にする。"""
     try:
-        return request_json(url, timeout_seconds)
+        return request_json(url, timeout_seconds, token=token)
     except HttpJsonError as failure:
         raise SearchError(f"検索のサービスにつながらないよ（{failure}）") from failure

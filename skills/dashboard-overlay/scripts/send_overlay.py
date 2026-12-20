@@ -5,6 +5,8 @@ import argparse
 import json
 import urllib.parse
 import urllib.request
+from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 from argos.yaml_config import project_environment
@@ -30,10 +32,39 @@ MAP_PRESETS = {
 }
 
 
-def fetch_current_location(dashboard_host, dashboard_port):
-    """ARGOSダッシュボードAPIから現在地を取得する。"""
-    url = f"http://{dashboard_host}:{dashboard_port}/api/location"
-    with urllib.request.urlopen(url, timeout=3) as res:
+DEFAULT_DASHBOARD_HOST = "127.0.0.1"
+DEFAULT_DASHBOARD_PORT = "8765"
+LOCATION_TIMEOUT_SECONDS = 3
+
+
+@dataclass(frozen=True)
+class DashboardConnection:
+    """ARGOSダッシュボードAPIの接続先と認証トークン。"""
+
+    host: str
+    port: str
+    token: str
+
+    @classmethod
+    def from_environment(cls, environ: Mapping[str, str]) -> "DashboardConnection":
+        """ARGOSと同じ設定（config.yamlと環境変数）から決める。"""
+        return cls(
+            host=environ.get("ARGOS_DASHBOARD_HOST") or DEFAULT_DASHBOARD_HOST,
+            port=str(environ.get("ARGOS_DASHBOARD_PORT") or DEFAULT_DASHBOARD_PORT),
+            token=environ.get("ARGOS_DASHBOARD_TOKEN") or "",
+        )
+
+
+def fetch_current_location(connection: DashboardConnection) -> tuple[float, float]:
+    """ARGOSダッシュボードAPIから現在地を取得する。
+
+    閲覧キーを設定したダッシュボードはトークンがないと現在地を返さないため、トークンを付けて問い合わせる。
+    """
+    url = f"http://{connection.host}:{connection.port}/api/location"
+    request = urllib.request.Request(url)
+    if connection.token:
+        request.add_header("Authorization", f"Bearer {connection.token}")
+    with urllib.request.urlopen(request, timeout=LOCATION_TIMEOUT_SECONDS) as res:
         payload = json.loads(res.read().decode("utf-8"))
     if not payload.get("available"):
         raise RuntimeError(f"現在地を取得できません: {payload}")
@@ -215,28 +246,25 @@ def main(argv=None):
     
     # 環境変数の読み込み
     env_vars = project_environment()
-    dashboard_token = env_vars.get("ARGOS_DASHBOARD_TOKEN")
+    connection = DashboardConnection.from_environment(env_vars)
     
     # OSRM_URLのデフォルト設定
     if not args.osrm_url:
         args.osrm_url = env_vars.get("OSRM_URL")
     
-    # デフォルトのURL設定
-    dashboard_host = env_vars.get("ARGOS_DASHBOARD_HOST") or "127.0.0.1"
-    dashboard_port = env_vars.get("ARGOS_DASHBOARD_PORT") or "8765"
-    dashboard_url = f"http://{dashboard_host}:{dashboard_port}/api/events"
+    dashboard_url = f"http://{connection.host}:{connection.port}/api/events"
     
     try:
         apply_preset(args)
         if not args.type:
             raise ValueError("--type または --preset を指定してください")
         if args.current_location:
-            args.cur_lat, args.cur_lng = fetch_current_location(dashboard_host, dashboard_port)
+            args.cur_lat, args.cur_lng = fetch_current_location(connection)
         payload = build_payload(args)
         if args.dry_run:
             print(json.dumps(payload, ensure_ascii=False))
             return 0
-        response_body = send_payload(payload, dashboard_url, dashboard_token)
+        response_body = send_payload(payload, dashboard_url, connection.token)
         print(f"Success: {response_body}")
         return 0
     except Exception as e:

@@ -47,22 +47,23 @@ def test_rain_radar_html_is_served():
 def test_resolve_radar_target_priority():
     """座標解決の優先順位（明示座標 → 地名検索 → 現在地 → 既定の地点）を確認する。"""
     mod = _load_rain_radar_module()
+    connection = mod.send_overlay.DashboardConnection(host="127.0.0.1", port="8765", token="secret")
 
     # 1. 明示座標が最優先
     assert mod.resolve_radar_target(
-        lat=35.0, lng=137.0, query="東京駅", label="テスト", dashboard_host="127.0.0.1", dashboard_port=8765
+        lat=35.0, lng=137.0, query="東京駅", label="テスト", connection=connection
     ) == (35.0, 137.0, "テスト")
 
     # 2. 地名検索
     with patch.object(mod, "geocode_place", return_value=(34.5, 135.5, "テスト駅")):
         assert mod.resolve_radar_target(
-            lat=None, lng=None, query="テスト駅", label="", dashboard_host="127.0.0.1", dashboard_port=8765
+            lat=None, lng=None, query="テスト駅", label="", connection=connection
         ) == (34.5, 135.5, "テスト駅")
 
     # 3. 現在地API成功時
     with patch.object(mod.send_overlay, "fetch_current_location", return_value=(35.5, 139.5)):
         assert mod.resolve_radar_target(
-            lat=None, lng=None, query="", label="", dashboard_host="127.0.0.1", dashboard_port=8765
+            lat=None, lng=None, query="", label="", connection=connection
         ) == (35.5, 139.5, "現在地")
 
     # 4. 現在地API失敗時は既定の地点（設定がなければ東京）
@@ -71,7 +72,7 @@ def test_resolve_radar_target_priority():
         patch.object(mod, "default_location", return_value=mod.FALLBACK_LOCATION),
     ):
         assert mod.resolve_radar_target(
-            lat=None, lng=None, query="", label="", dashboard_host="127.0.0.1", dashboard_port=8765
+            lat=None, lng=None, query="", label="", connection=connection
         ) == (35.6895, 139.6917, "東京")
 
 

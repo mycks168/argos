@@ -39,14 +39,14 @@ Restore the dashboard center pane to local ttyd + tmux:
 
 ## Local Details
 
-- ARGOS repo: `~/argos`
+- ARGOS repo: `/opt/argos`
 - tmux session: `argos-terminal`
 - ttyd bind: `127.0.0.1:7681`
 - dashboard URL: `http://127.0.0.1:8765`
 - dashboard event API: `POST /api/events` with `type: "overlay"`
-- dashboard token source: `~/argos/.env`, key `ARGOS_DASHBOARD_TOKEN`
+- dashboard token source: environment variable `ARGOS_DASHBOARD_TOKEN`, which ARGOS passes to agents (its value comes from `dashboard.token` in `/opt/argos/config.yaml`). There is no `.env` file.
 
-Never `source` `~/argos/.env`. Parse only the needed key because the file can contain shell-sensitive values.
+Never print the token.
 
 ## Verification
 

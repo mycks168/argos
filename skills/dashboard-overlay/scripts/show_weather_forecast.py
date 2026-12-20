@@ -107,12 +107,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--target-slot", choices=("center", "right"), default="center")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
-    env = project_environment()
-    host = env.get("ARGOS_DASHBOARD_HOST", "127.0.0.1")
-    port = env.get("ARGOS_DASHBOARD_PORT", "8765")
-    token = env.get("ARGOS_DASHBOARD_TOKEN", "")
+    connection = send_overlay.DashboardConnection.from_environment(project_environment())
     try:
-        if not args.dry_run and not token:
+        if not args.dry_run and not connection.token:
             raise ValueError("ARGOS_DASHBOARD_TOKEN が設定されていません。")
         if args.query.strip():
             target = geocode_place(args.query)
@@ -121,7 +118,7 @@ def main(argv: list[str] | None = None) -> int:
             lat, lng, label = target
         else:
             try:
-                lat, lng = send_overlay.fetch_current_location(host, port)
+                lat, lng = send_overlay.fetch_current_location(connection)
                 label = "現在地周辺"
             except Exception:
                 # 雨雲レーダーと同じ環境変数・設定ファイル・最終既定値を使う。
@@ -133,7 +130,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.dry_run:
             print(json.dumps(payload, ensure_ascii=False))
         else:
-            send_overlay.send_payload(payload, f"http://{host}:{port}/api/events", token)
+            send_overlay.send_payload(payload, f"http://{connection.host}:{connection.port}/api/events", connection.token)
             print(f"{label}の{PERIOD_NAMES[args.period]}の天気予報を出したよ。")
         return 0
     except Exception as exc:

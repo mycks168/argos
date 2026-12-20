@@ -321,7 +321,7 @@ Runner起動時に状態ディレクトリへ `running`/`queued` のジョブが
 
 - 実行は `subprocess.run`（シェルなし）で、終了コード0を成功とする。引数は型・長さ・範囲・選択肢を検証し、知らない引数と制御文字ははじく。`uv run` は起動に約1秒かかるため使わず、`{python}` で直接動かす。
 - ツールが増えると判断が遅くなる（入力1トークン約0.12ms、出力1トークン約9ms。1ツール60トークンなら50個で約+360ms）。説明と例は短くする。増えすぎたら、分類を選んでからツールを選ぶ2段階にする。
-- 同梱の定義：`argos-screen-layout`（`screen_layout`）、`dashboard-overlay`（`dashboard_clear`・`rain_radar`）、`timer`（`timer_start`・`timer_list`・`timer_cancel`）、`android-control`（`car_navigate`（`target` で送り先）・`car_show_place`・`car_route_overview`・`car_stop_navigation`・`car_show_screen`・`car_media`・`car_route_search`・`car_add_stop`）。
+- 同梱の定義：`argos-screen-layout`（`screen_layout`）、`dashboard-overlay`（`dashboard_clear`・`rain_radar`）、`timer`（`timer_start`・`timer_list`・`timer_cancel`）、`current-location`（`current_location`）、`android-control`（`car_navigate`（`target` で送り先）・`car_show_place`・`car_route_overview`・`car_stop_navigation`・`car_show_screen`・`car_media`・`car_route_search`・`car_add_stop`）。
 
 タイマー（`skills/timer`）：
 
@@ -597,6 +597,7 @@ Chromiumは接続待ち画面 `scripts/kiosk-splash.html` をsnapからアクセ
    - `ARGOS_LOCATION_PROVIDER=remote` の場合は `ARGOS_REMOTE_LOCATION_URL` から現在地JSONを取得する。
    - リモート現在地JSONは、緯度経度を直下に持つ形式と、`point` オブジェクト配下に持つ形式を扱える。
    - `ARGOS_REMOTE_LOCATION_TIMEOUT_SECONDS` でリモート現在地APIのタイムアウト秒数を指定する。
+   - 閲覧キーを設定しているときは、スキルのスクリプトもこのAPIへ `ARGOS_DASHBOARD_TOKEN` のBearerヘッダーを付けて問い合わせる（`dashboard-overlay` の `fetch_current_location`、`android-control` の `route_search.current_location`）。エージェントが現在地を知りたいときは、`current-location` スキルの `current_location` ツールを使う。返事は「現在地は緯度 35.07717、経度 136.99986（12/21 08:21 更新、取得元 remote）」の1行で、座標は小数5桁、更新時刻は日本時間。取れないときは終了コード1で理由を標準エラーに出す（HTTPの失敗はステータスコード、つながらないときは接続先、未取得は「まだ分からない」）。
    - 地図で `follow=1` を指定した場合、`map.html` はこのAPIを2秒ごとに呼び出して現在地マーカーを更新し、ズームレベルが変わる必要がある場合や現在地が画面外にはみ出そうになった時、または目的地の接近や離脱（最接近地点から一定距離離れて目的地ピンが削除された時）による表示の切り替え時のみ、表示範囲を自動調整する。接近しきい値 `near_threshold` や離脱しきい値 `far_offset` をクエリパラメータでカスタマイズできる。
    - ナビ地図（`nav.html`）はこのAPIを2秒ごとに呼び出し、現在地を常に画面中央へ追従させる。`orientation=north` では北を上に固定し、`orientation=heading` では取得できた進行方向を上にする。進行方向が取得できない場合は北上表示に近い挙動へフォールバックする。
 
