@@ -54,7 +54,6 @@ def test_load_manifest_lists_core_and_planned_services():
     assert "argos" in names
     assert "argos-agent-runner" in names
     assert "tts-filter" in names
-    assert "argos-acknowledgement-api" in names
     assert "stt-gateway" in names
     assert "wakeword-models" in names
 

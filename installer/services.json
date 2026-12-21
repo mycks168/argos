@@ -58,17 +58,6 @@
       "enabled_by_default": true
     },
     {
-      "name": "argos-acknowledgement-api",
-      "description": "状態通知や相槌文言を選ぶAPI",
-      "kind": "system",
-      "bundle": "bundled",
-      "source": "services/argos-acknowledgement-api",
-      "unit": "systemd/argos-acknowledgement-api.service",
-      "current_path": "/opt/argos/services/argos-acknowledgement-api",
-      "endpoint": "http://127.0.0.1:23032",
-      "enabled_by_default": true
-    },
-    {
       "name": "argos-reminder",
       "description": "日時や位置条件でARGOSダッシュボードへ通知するリマインダー",
       "kind": "user",

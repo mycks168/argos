@@ -1,4 +1,4 @@
 interface:
   display_name: "ARGOS Acknowledgement"
-  short_description: "ARGOSの初期待機応答をACK API側で修正する"
-  default_prompt: "ARGOSの最初の返事がおかしいので、argos-acknowledgement-api側のルール、テスト、READMEを更新してください。"
+  short_description: "ARGOSの最初の一言の選び方を、規則ファイルで直す"
+  default_prompt: "ARGOSの最初の返事がおかしいので、src/argos/services/acknowledgement/rules.yml の規則とテストを更新してください。"
