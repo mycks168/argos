@@ -49,7 +49,7 @@ from argos.hardware.audio import (
     cleanup_stale_recordings,
 )
 from argos.hardware.audio_priority import PriorityStreamWatcher
-from argos.hardware.button import ButtonPtt
+from argos.hardware.button import ButtonPtt, PttHandlers
 from argos.hardware.bluetooth_media import BluetoothMediaInput
 from argos.hardware.input_profiles import ProfileInput, matches_device, parse_profiles, product_id
 from argos.hardware.gpio import GpioPttInput
@@ -406,18 +406,24 @@ class ArgosApp:
         )
         self._security_alert = SecurityAlertDispatcher(settings.auth.alert_command)
         self._button = ButtonPtt(
-            on_press=self._on_ptt_press,
-            on_release=self._on_ptt_release,
-            on_double_click=self._on_double_click,
-            on_cancel=self._on_cancel,
+            PttHandlers(
+                on_press=self._on_ptt_press,
+                on_release=self._on_ptt_release,
+                on_double_click=self._on_double_click,
+                on_cancel=self._on_cancel,
+            ),
             should_record_short_press=self._is_auth_locked,
+            timing=settings.ptt.double_click,
         )
         self._bluetooth_button = ButtonPtt(
-            on_press=self._on_ptt_press,
-            on_release=self._on_ptt_release,
-            on_double_click=self._on_double_click,
-            on_cancel=self._on_cancel,
+            PttHandlers(
+                on_press=self._on_ptt_press,
+                on_release=self._on_ptt_release,
+                on_double_click=self._on_double_click,
+                on_cancel=self._on_cancel,
+            ),
             should_record_short_press=self._is_auth_locked,
+            timing=settings.ptt.double_click,
         )
         self._shutdown = threading.Event()
         self._restart_requested = False
@@ -1065,11 +1071,14 @@ class ArgosApp:
         for profile in self._input_profiles:
             identity = profile.id
             self._profile_buttons[identity] = ButtonPtt(
-                lambda identity=identity: self._profile_record(identity, True),
-                lambda identity=identity: self._profile_record(identity, False),
-                self._on_double_click,
-                lambda identity=identity: self._cancel_profile_record(identity),
+                PttHandlers(
+                    on_press=lambda identity=identity: self._profile_record(identity, True),
+                    on_release=lambda identity=identity: self._profile_record(identity, False),
+                    on_double_click=self._on_double_click,
+                    on_cancel=lambda identity=identity: self._cancel_profile_record(identity),
+                ),
                 should_record_short_press=self._is_auth_locked,
+                timing=self._settings.ptt.double_click,
             )
             self._profile_inputs.append(ProfileInput(
                 profile,

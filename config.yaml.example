@@ -54,6 +54,9 @@ ptt:
   bluetooth_mac: ''  # Bluetoothメディアボタンのアドレス。空なら無効
   knob_device: ''  # USBメディアノブのUSB機器ID（例: 514c:8850）。空なら無効
   devices: []  # USB・Bluetooth共通の製品ID別操作設定。記入例はdocs/input_devices.md
+  # ダブルクリック（スロット切り替え）とみなす時間の上限（秒）。反応の遅いBluetoothボタンでは長めにする
+  double_click_max_press_seconds: 0.35  # 1回の押下の長さ。これより長く押すと録音
+  double_click_max_gap_seconds: 0.5     # 1回目を離してから2回目を離すまで。長いほど短押し取消の確定も遅れる
 network:
   wifi_status_refresh_seconds: 10
 router:

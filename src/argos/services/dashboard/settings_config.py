@@ -190,6 +190,8 @@ DESCRIPTION_BY_KEY = {
     "audio.sample_rate": "録音音声の1秒あたりのサンプル数です。通常は16000のまま使います。",
     "ptt.gpio": "PTTボタンを接続したGPIOのBCM番号です。使わない場合は空にします。",
     "ptt.bluetooth_mac": "Bluetoothメディアボタンのアドレスです。再生の長押しは録音、短押しは音声キャンセル、曲送り・戻しはスロット切り替え。空なら使いません。",
+    "ptt.double_click_max_press_seconds": "ダブルクリックの1回の押下とみなす長さの上限（秒）です。これより長く押すと録音になります。既定0.35。変更後は本体再起動が必要です。",
+    "ptt.double_click_max_gap_seconds": "1回目を離してから2回目を離すまでの上限（秒）です（本人確認のロック中は2回目を押すまで）。長くするほど、短押しの取消の確定も遅れます。既定0.5。変更後は本体再起動が必要です。",
     "ptt.knob_device": "旧USBノブ設定です。同じ機器IDをptt.devicesへ登録するとそちらを優先します。空なら使いません。",
     "ptt.devices": "USB・Bluetooth共通の製品ID別操作設定です。id、preset（media_knobまたはmedia_ptt）、bindingsを配列で指定します。exclusiveは専用機器だけtrueにしてください。記入例はdocs/input_devices.md。変更後は本体再起動が必要です。",
     "tts.delimiters": "ストリーミング回答を読み上げ単位へ区切る文字です。",
