@@ -34,6 +34,8 @@ class DashboardState:
             self._current_slot_key: deque(maxlen=max_messages),
         }
         self._message_slots: dict[str, str] = {}
+        # 設定から外したスロットの保存済み履歴。画面には出さず、保存時に書き戻して失わないようにする
+        self._hidden_histories: dict[str, list[dict[str, Any]]] = {}
         self._notifications: deque[dict[str, Any]] = deque(maxlen=max_notifications)
         # 通知が追加されたときに呼ぶ関数（読み上げなど）。ロックの外で呼ぶ。
         self._notification_listeners: list[Callable[[dict[str, Any]], None]] = []
@@ -336,19 +338,30 @@ class DashboardState:
     def export_histories(self) -> dict[str, list[dict[str, Any]]]:
         """永続化用に全スロットの会話履歴を返す。"""
         with self._lock:
-            return {
+            histories = deepcopy(self._hidden_histories)
+            histories.update({
                 key: deepcopy(list(messages))
                 for key, messages in self._messages_by_slot.items()
                 if key != _slot_key("", "")
-            }
+            })
+            return histories
 
     def restore_histories(self, histories: dict[str, list[dict[str, Any]]]) -> None:
-        """保存済みの全スロット履歴を表示状態へ復元する。"""
+        """保存済みの履歴を、set_slots で設定したスロットの分だけ表示状態へ復元する。
+
+        設定に無いスロットの履歴は画面に出さずに保持し、そのスロットを設定へ戻したときに使えるよう保存し続ける。
+        """
         for key, messages in histories.items():
             if "\0" not in key:
                 continue
             provider, name = key.split("\0", 1)
-            if name and provider:
+            if not (name and provider):
+                continue
+            with self._lock:
+                is_configured = key in self._slots
+                if not is_configured:
+                    self._hidden_histories[key] = deepcopy(list(messages))
+            if is_configured:
                 self.replace_slot_messages(name, provider, messages)
 
     def append_message(self, message_id: str, delta: str) -> None:
