@@ -10,7 +10,7 @@ from pathlib import Path
 
 from argos.yaml_config import apply_yaml_environment
 from argos.agent_slot_options import slot_execution_mode, slot_tmux_timeout
-from argos.config_groups import AcknowledgementSettings, AgentProgressSettings, AgentRunnerSettings, AgentSettings, AgentUsageSettings, AndroidNoticeSettings, AntigravitySettings, AudioSettings, AuthSettings, CodexSettings, ConversationHistorySettings, ConversationMemorySettings, DashboardSettings, ExtensionsSettings, GreetingSettings, HermesSettings, KokoroSettings, LcdSettings, NoticeSettings, PttSettings, RemoteLocationSettings, RouterSettings, StartupSettings, SttSettings, TtsSettings, VoicevoxSettings, WakewordSettings, WhisperSettings, group_from_flat
+from argos.config_groups import AgentProgressSettings, AgentRunnerSettings, AgentSettings, AgentUsageSettings, AndroidNoticeSettings, AntigravitySettings, AudioSettings, AuthSettings, CodexSettings, ConversationHistorySettings, ConversationMemorySettings, DashboardSettings, ExtensionsSettings, GreetingSettings, HermesSettings, KokoroSettings, LcdSettings, NoticeSettings, PttSettings, RemoteLocationSettings, RouterSettings, StartupSettings, SttSettings, TtsSettings, VoicevoxSettings, WakewordSettings, WhisperSettings, group_from_flat
 from argos.extensions import tool_overrides
 from argos.hardware.button import DoubleClickTiming
 from argos.hardware.input_profiles import InputProfile, parse_profiles
@@ -257,8 +257,6 @@ class Settings:
     antigravity_continue_session: bool = False
     antigravity_resume_saved: bool = False
     antigravity_prompt_prefix: str = ""
-    acknowledgement_url: str = ""
-    acknowledgement_token: str = ""
     hermes_command: str = "hermes"
     hermes_model: str = ""
     hermes_provider: str = ""
@@ -457,11 +455,6 @@ class Settings:
     def notice(self) -> NoticeSettings:
         """通知の読み上げの設定値をまとめて返す。"""
         return group_from_flat(NoticeSettings, self, "notice_")
-
-    @property
-    def acknowledgement(self) -> AcknowledgementSettings:
-        """相づち APIの設定値をまとめて返す。"""
-        return group_from_flat(AcknowledgementSettings, self, "acknowledgement_")
 
     @property
     def audio(self) -> AudioSettings:
@@ -980,8 +973,6 @@ def load_settings() -> Settings:
             "ARGOS_ANTIGRAVITY_PROMPT_PREFIX",
             "",
         ),
-        acknowledgement_url=os.environ.get("ARGOS_ACKNOWLEDGEMENT_URL", ""),
-        acknowledgement_token=os.environ.get("ARGOS_ACKNOWLEDGEMENT_TOKEN", ""),
         hermes_command=os.environ.get("ARGOS_HERMES_COMMAND", "hermes"),
         hermes_model=os.environ.get("ARGOS_HERMES_MODEL", ""),
         hermes_provider=os.environ.get("ARGOS_HERMES_PROVIDER", ""),

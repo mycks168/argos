@@ -18,7 +18,6 @@ ARGOS本体だけでなく、周辺サービスとスキルを含めて、1つ�
 | `argos-window-layout` | `/opt/argos` | systemd user（任意） | Waydroidのアプリとダッシュボードの左右配置を再起動後に復元（labwc専用） |
 | `argos-waydroid-watchdog` | `/opt/argos` | systemd user（任意） | Waydroidの音声の部品が壊れたら、原因の記録を残して自動で再起動する見張り |
 | `tts-filter` | `/opt/argos/services/tts-filter` | systemd system | 読み上げ前の辞書変換 |
-| `argos-acknowledgement-api` | `/opt/argos/services/argos-acknowledgement-api` | systemd system | 相槌、状態通知文言の選択 |
 | `argos-reminder` | `/opt/argos/services/argos-reminder` | systemd user | 時刻、位置条件の通知 |
 | `gps-server` | `/opt/argos/services/gps-server` | systemd system | GPS位置情報API |
 | `screen-recorder` | `/opt/argos/services/screen-recorder` | systemd user | ダッシュボード録画API |
@@ -53,7 +52,6 @@ argos/
   src/argos/                 # ARGOS本体
   services/
     tts-filter/
-    argos-acknowledgement-api/
     argos-reminder/
     agent-limit/
     gps-server/
@@ -164,6 +162,6 @@ uv run argos-install --apply --no-enable \
 
 ## 注意点
 
-- `tts-filter`、`argos-acknowledgement-api`、`argos-reminder`、`agent-limit` はARGOSリポジトリ内の同梱サービスとして扱う。
+- `tts-filter`、`argos-reminder`、`agent-limit` はARGOSリポジトリ内の同梱サービスとして扱う。
 - `screen-recorder` と `argos-agent-scheduler` は任意同梱サービス候補として扱い、既定有効化の対象外とする。
 - `stt-gateway` とOSRMは現環境ではGPUサーバー側にあり、ARGOS本体へ含めるより外部依存として扱う方が現実的。

@@ -57,7 +57,7 @@ from argos.hardware.lcd import St7789TextDisplay
 from argos.core.backchannel_player import BackchannelPlayer
 from argos.router.fast_router import FastRouter
 from argos.router.registry import ToolError, ToolRegistry
-from argos.services.acknowledgement import AcknowledgementClient
+from argos.services.acknowledgement.selector import AcknowledgementSelector
 from argos.services.agent import create_agent_client
 from argos.services.agent.runner_client import RunnerSlotBusyError
 from argos.services.agent.console_protocol import ConsoleCommand, ConsoleResponse, ObservedTerminalInput, split_terminal_input
@@ -121,13 +121,13 @@ class RunnerDeliveryAcknowledger(Protocol):
 
 def _select_progress_start_phrase(
     user_text: str,
-    acknowledgement_client: AcknowledgementClient | None,
+    acknowledgement: AcknowledgementSelector | None,
     phrases: tuple[str, ...],
 ) -> str:
     """発話内容を考慮して処理開始時の短い案内文を選ぶ。"""
     candidates = phrases or DEFAULT_AGENT_PROGRESS_START_PHRASES
-    if acknowledgement_client is not None and user_text:
-        return acknowledgement_client.select_phrase(user_text, candidates)
+    if acknowledgement is not None and user_text:
+        return acknowledgement.select_phrase(user_text, candidates)
     return random.choice(candidates)
 
 
@@ -181,7 +181,7 @@ class AgentProgressAnnouncer:
         first_delay_seconds: float,
         interval_seconds: float,
         user_text: str = "",
-        acknowledgement_client: AcknowledgementClient | None = None,
+        acknowledgement: AcknowledgementSelector | None = None,
         start_phrases: tuple[str, ...] = DEFAULT_AGENT_PROGRESS_START_PHRASES,
         wait_phrases: tuple[str, ...] = DEFAULT_AGENT_PROGRESS_WAIT_PHRASES,
         first_reply: Callable[[], str | None] | None = None,
@@ -195,7 +195,7 @@ class AgentProgressAnnouncer:
         self._first_delay_seconds = first_delay_seconds
         self._interval_seconds = interval_seconds
         self._user_text = user_text
-        self._acknowledgement_client = acknowledgement_client
+        self._acknowledgement = acknowledgement
         self._start_phrases = start_phrases or DEFAULT_AGENT_PROGRESS_START_PHRASES
         self._wait_phrases = wait_phrases or DEFAULT_AGENT_PROGRESS_WAIT_PHRASES
         self._first_reply = first_reply
@@ -211,7 +211,7 @@ class AgentProgressAnnouncer:
         if not phrase:
             phrase = _select_progress_start_phrase(
                 self._user_text,
-                self._acknowledgement_client,
+                self._acknowledgement,
                 self._start_phrases,
             )
         self._speak_status(phrase)
@@ -323,7 +323,7 @@ class ArgosApp:
             settings.agent_usage.command_timeout_seconds,
         )
         self._tts_filter = TtsFilterClient(settings.tts.filter_url, settings.tts.filter_token)
-        self._acknowledgement = AcknowledgementClient(settings.acknowledgement.url, settings.acknowledgement.token)
+        self._acknowledgement = AcknowledgementSelector()
         self._voicevox = VoicevoxClient(
             settings.voicevox.url,
             settings.voicevox.speaker,
@@ -2403,7 +2403,7 @@ class ArgosApp:
             first_delay_seconds=self._settings.agent_progress.first_delay_seconds,
             interval_seconds=self._settings.agent_progress.interval_seconds,
             user_text=user_text,
-            acknowledgement_client=self._acknowledgement,
+            acknowledgement=self._acknowledgement,
             start_phrases=self._settings.agent_progress.start_phrases,
             wait_phrases=self._settings.agent_progress.wait_phrases,
             first_reply=first_reply,
