@@ -61,7 +61,7 @@ class SpeechController:
         self._is_current_slot = is_current_slot
         self._report_error = report_error
         self._shutdown = shutdown
-        self._mute_condition = threading.Condition()
+        self._mute_lock = threading.Lock()
         self._muted = muted
         self._last_tts_finished_at = 0.0
         # 応答・状態案内を読み上げている間の数。画面の状態表示は別のスロットの処理で
@@ -74,15 +74,14 @@ class SpeechController:
 
     def is_muted(self) -> bool:
         """読み上げミュート中ならTrueを返す。"""
-        with self._mute_condition:
+        with self._mute_lock:
             return self._muted
 
     def set_muted(self, muted: bool) -> bool:
         """ミュート状態を更新し、変化したかを返す。ミュート時は再生中の音声を止める。"""
-        with self._mute_condition:
+        with self._mute_lock:
             changed = self._muted != muted
             self._muted = muted
-            self._mute_condition.notify_all()
         if muted:
             self._audio.cancel()
         return changed
@@ -313,7 +312,7 @@ class SpeechController:
             if slot_key and not self._is_current_slot(slot_key):
                 self._drain_tts_queue(tts_queue)
                 return
-            if not self._wait_until_unmuted(generation):
+            if self._should_stop_speaking(generation):
                 self._drain_tts_queue(tts_queue)
                 return
             self._show_lcd(chunk)
@@ -337,7 +336,7 @@ class SpeechController:
             if self._current_generation() != generation:
                 self._drain_tts_queue(tts_queue)
                 return
-            if not self._wait_until_unmuted(generation):
+            if self._should_stop_speaking(generation):
                 self._drain_tts_queue(tts_queue)
                 return
             try:
@@ -414,12 +413,12 @@ class SpeechController:
         key = slot_key or self._current_slot_key()
         return self._voicevox_speakers_by_slot_key.get(key, self._settings.voicevox.speaker)
 
-    def _wait_until_unmuted(self, generation: int) -> bool:
-        """ミュート解除またはキャンセルまでTTSワーカーを待機させる。"""
-        with self._mute_condition:
-            while self._muted and self._current_generation() == generation and not self._shutdown.is_set():
-                self._mute_condition.wait(timeout=0.2)
-        return self._current_generation() == generation and not self._shutdown.is_set()
+    def _should_stop_speaking(self, generation: int) -> bool:
+        """読み上げをやめるべきかを返す。
+
+        ミュート中は解除を待たずにやめる。待つと応答が終わらず、状態が「考え中」のまま残るため。
+        """
+        return self.is_muted() or self._current_generation() != generation or self._shutdown.is_set()
 
     def _wake_dashboard_display(self) -> None:
         """読み上げ開始に合わせてダッシュボードのスクリーンセーバーを解除する。"""
