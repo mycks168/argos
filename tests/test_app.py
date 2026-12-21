@@ -2379,28 +2379,52 @@ def test_pending_slot_response_uses_chunked_cancelable_tts(monkeypatch):
     ]
 
 
-def test_stream_response_waits_while_muted(monkeypatch):
-    """ミュート中はTTS再生を待機し、解除後に読み上げる。"""
-    import threading
-    import time
-
+def test_stream_response_skips_speech_while_muted(monkeypatch):
+    """ミュート中は読み上げずに応答を終え、解除しても前の応答は読まない。"""
     _patch_app(monkeypatch)
     settings = Settings(**{**_settings().__dict__, "dry_run": False})
     app = ArgosApp(settings)
     app._set_muted(True)
 
-    worker = threading.Thread(target=lambda: app._speech.speak_response_stream(["一文目。"]), daemon=True)
-    worker.start()
-    time.sleep(0.05)
+    assert app._speech.speak_response_stream(["一文目。", "二文目。"]) == "一文目。二文目。"
+    app._set_muted(False)
 
     assert app._audio.played == []
-    assert worker.is_alive()
 
-    app._set_muted(False)
-    worker.join(timeout=1)
 
-    assert not worker.is_alive()
+def test_mute_during_speech_drops_remaining_chunks(monkeypatch):
+    """読み上げの途中でミュートしたら、残りの文は読まずに終える。"""
+    _patch_app(monkeypatch)
+    settings = Settings(**{**_settings().__dict__, "dry_run": False})
+    app = ArgosApp(settings)
+    original_play = app._audio.play_wav
+
+    def play_then_mute(data: bytes) -> None:
+        original_play(data)
+        app._speech.set_muted(True)
+
+    app._audio.play_wav = play_then_mute
+    app._speech.speak_response_stream(["一文目。", "二文目。"])
+
     assert app._audio.played == ["正規化:一文目。".encode()]
+
+
+def test_mute_between_synthesis_and_playback_skips_playback(monkeypatch):
+    """音声を作り終えたあと、再生する前にミュートされたら再生しない。"""
+    _patch_app(monkeypatch)
+    settings = Settings(**{**_settings().__dict__, "dry_run": False})
+    app = ArgosApp(settings)
+    original_synthesize = app._speech._synthesize_tts
+
+    def synthesize_then_mute(text: str, slot_key: str = "") -> bytes:
+        wav_data = original_synthesize(text, slot_key)
+        app._speech.set_muted(True)
+        return wav_data
+
+    app._speech._synthesize_tts = synthesize_then_mute
+    app._speech.speak_response_stream(["一文目。"])
+
+    assert app._audio.played == []
 
 
 def test_speak_response_plays_normalized_voice(monkeypatch):
