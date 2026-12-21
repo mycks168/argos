@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 if TYPE_CHECKING:
     from argos.config import AgentSlot
+    from argos.hardware.button import DoubleClickTiming
     from argos.hardware.input_profiles import InputProfile
     from argos.services.wakeword.verification import WakewordVerifyMode
 
@@ -143,6 +144,7 @@ class PttSettings:
     bluetooth_mac: str
     knob_device: str
     devices: tuple[InputProfile, ...]
+    double_click: DoubleClickTiming
 
 
 @dataclass(frozen=True)

@@ -12,6 +12,7 @@ from argos.yaml_config import apply_yaml_environment
 from argos.agent_slot_options import slot_execution_mode, slot_tmux_timeout
 from argos.config_groups import AcknowledgementSettings, AgentProgressSettings, AgentRunnerSettings, AgentSettings, AgentUsageSettings, AndroidNoticeSettings, AntigravitySettings, AudioSettings, AuthSettings, CodexSettings, ConversationHistorySettings, ConversationMemorySettings, DashboardSettings, ExtensionsSettings, GreetingSettings, HermesSettings, KokoroSettings, LcdSettings, NoticeSettings, PttSettings, RemoteLocationSettings, RouterSettings, StartupSettings, SttSettings, TtsSettings, VoicevoxSettings, WakewordSettings, WhisperSettings, group_from_flat
 from argos.extensions import tool_overrides
+from argos.hardware.button import DoubleClickTiming
 from argos.hardware.input_profiles import InputProfile, parse_profiles
 from argos.services.wakeword.verification import WakewordVerifyMode, parse_verify_mode
 
@@ -70,6 +71,17 @@ def _bool_env_with_fallback(name: str, fallback_name: str, default: bool) -> boo
     if os.environ.get(name) is not None:
         return _bool_env(name, default)
     return _bool_env(fallback_name, default)
+
+
+def _ptt_double_click_timing() -> DoubleClickTiming:
+    """PTTのダブルクリック判定時間を読み込む。未設定の項目は既定値にする。"""
+    defaults = DoubleClickTiming()
+    return DoubleClickTiming(
+        max_press_seconds=float(
+            os.environ.get("ARGOS_PTT_DOUBLE_CLICK_MAX_PRESS_SECONDS", str(defaults.max_press_seconds))
+        ),
+        max_gap_seconds=float(os.environ.get("ARGOS_PTT_DOUBLE_CLICK_MAX_GAP_SECONDS", str(defaults.max_gap_seconds))),
+    )
 
 
 def _float_env_with_fallback(name: str, fallback_name: str, default: float) -> float:
@@ -231,6 +243,7 @@ class Settings:
     # USBメディアノブのUSB機器ID（例: 514c:8850）。空なら使わない。
     ptt_knob_device: str = ""
     ptt_devices: tuple[InputProfile, ...] = ()
+    ptt_double_click: DoubleClickTiming = DoubleClickTiming()
     claude_model: str = ""
     # ダッシュボード閲覧用アクセスキー。空なら閲覧制限なし。
     dashboard_view_key: str = ""
@@ -944,6 +957,7 @@ def load_settings() -> Settings:
         ptt_bluetooth_mac=os.environ.get("ARGOS_PTT_BLUETOOTH_MAC", "").strip(),
         ptt_knob_device=os.environ.get("ARGOS_PTT_KNOB_DEVICE", "").strip(),
         ptt_devices=parse_profiles(os.environ.get("ARGOS_PTT_DEVICES_JSON", "[]")),
+        ptt_double_click=_ptt_double_click_timing(),
         silence_rms_threshold=float(os.environ.get("SILENCE_RMS_THRESHOLD", "200")),
         dry_run=_bool_env("DRY_RUN", False),
         codex_home=os.environ.get("ARGOS_CODEX_HOME", ""),

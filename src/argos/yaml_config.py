@@ -78,6 +78,8 @@ EXACT_MAPPINGS = {
     ("ptt", "gpio"): "ARGOS_PTT_GPIO",
     ("ptt", "bluetooth_mac"): "ARGOS_PTT_BLUETOOTH_MAC",
     ("ptt", "knob_device"): "ARGOS_PTT_KNOB_DEVICE",
+    ("ptt", "double_click_max_press_seconds"): "ARGOS_PTT_DOUBLE_CLICK_MAX_PRESS_SECONDS",
+    ("ptt", "double_click_max_gap_seconds"): "ARGOS_PTT_DOUBLE_CLICK_MAX_GAP_SECONDS",
     ("tts", "delimiters"): "ARGOS_TTS_DELIMITERS",
     ("tts.cache", "enabled"): "ARGOS_TTS_CACHE_ENABLED",
     ("tts.cache", "max_chars"): "ARGOS_TTS_CACHE_MAX_CHARS",

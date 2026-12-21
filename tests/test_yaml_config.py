@@ -48,6 +48,8 @@ tts:
 ptt:
   gpio: 17
   bluetooth_mac: DC:2C:26:08:75:08
+  double_click_max_press_seconds: 0.6
+  double_click_max_gap_seconds: 0.8
 network:
   wifi_status_refresh_seconds: 15
 runtime:
@@ -84,6 +86,8 @@ agent:
     assert values["ARGOS_LISTEN_MODE"] == "vad"
     assert values["SILENCE_RMS_THRESHOLD"] == "180"
     assert values["ARGOS_PTT_BLUETOOTH_MAC"] == "DC:2C:26:08:75:08"
+    assert values["ARGOS_PTT_DOUBLE_CLICK_MAX_PRESS_SECONDS"] == "0.6"
+    assert values["ARGOS_PTT_DOUBLE_CLICK_MAX_GAP_SECONDS"] == "0.8"
     assert values["ARGOS_TTS_DELIMITERS"] == "。！？"
     assert values["ARGOS_TTS_CACHE_ENABLED"] == "false"
     assert values["ARGOS_TTS_CACHE_MAX_CHARS"] == "40"

@@ -10,6 +10,7 @@ from argos.config import (
     resolve_agent_slot_model,
 )
 from argos.config_groups import GreetingSettings, StartupSettings, group_from_flat
+from argos.hardware.button import DoubleClickTiming
 
 
 def test_input_device_profiles_load_from_environment(monkeypatch):
@@ -149,6 +150,22 @@ def test_load_ptt_gpio_number(monkeypatch):
     settings = load_settings()
 
     assert settings.ptt_gpio == 17
+
+
+def test_ptt_double_click_timing_defaults_when_unset(monkeypatch):
+    """ダブルクリックの判定時間を書かなければ、既定値で判定する。"""
+    monkeypatch.delenv("ARGOS_PTT_DOUBLE_CLICK_MAX_PRESS_SECONDS", raising=False)
+    monkeypatch.delenv("ARGOS_PTT_DOUBLE_CLICK_MAX_GAP_SECONDS", raising=False)
+
+    assert load_settings().ptt.double_click == DoubleClickTiming()
+
+
+def test_load_ptt_double_click_timing(monkeypatch):
+    """反応の遅いボタン向けに延ばしたダブルクリックの判定時間を読み込む。"""
+    monkeypatch.setenv("ARGOS_PTT_DOUBLE_CLICK_MAX_PRESS_SECONDS", "0.6")
+    monkeypatch.setenv("ARGOS_PTT_DOUBLE_CLICK_MAX_GAP_SECONDS", "0.8")
+
+    assert load_settings().ptt.double_click == DoubleClickTiming(max_press_seconds=0.6, max_gap_seconds=0.8)
 
 
 def test_load_bluetooth_media_address(monkeypatch):
