@@ -8,7 +8,7 @@ import time
 import uuid
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol
 
 from argos.config import AgentSlot, Settings
@@ -89,13 +89,16 @@ class ConsoleRegistry:
         self._connections: dict[ConnectionId, ConsoleConnection] = {}
         self._lock = threading.Lock()
         self._remote_modes: dict[str, tuple[float, str]] = {}
+        self._connection_slots: dict[ConnectionId, str] = {}
+        # 端末からの送信の回答を回収中のスロット。同じスロットを複数の画面で開いても、回収は1つにする。
+        self._observing_slots: set[str] = set()
 
     def execution_mode(self, name: str, provider: str) -> str:
         """接続先の旧版互換性を維持しながら表示方式を取得する。"""
         slot = self._find_slot(name, provider)
         mode = slot.execution_mode
         if slot.slot_type == "remote":
-            key = f"{provider}\0{name}"
+            key = _slot_key(name, provider)
             cached = self._remote_modes.get(key)
             if cached is None or time.monotonic() - cached[0] > REMOTE_MODE_CACHE_SECONDS:
                 cached = (time.monotonic(), remote_execution_mode(slot))
@@ -118,8 +121,26 @@ class ConsoleRegistry:
         with self._lock:
             connections = list(self._connections.values())
             self._connections.clear()
+            self._connection_slots.clear()
         for connection in connections:
             connection.close()
+
+    @contextmanager
+    def observation(self, name: str, provider: str) -> Iterator[bool]:
+        """このスロットの回答の回収を引き受けられたかを返し、抜けるときに手放す。
+
+        ほかの画面がすでに回収中なら False を返す。回答は回収した側が履歴に残し、全画面へ配られる。
+        """
+        key = _slot_key(name, provider)
+        with self._lock:
+            is_owner = key not in self._observing_slots
+            self._observing_slots.add(key)
+        try:
+            yield is_owner
+        finally:
+            if is_owner:
+                with self._lock:
+                    self._observing_slots.discard(key)
 
     def observe(self, name: str, provider: str) -> Iterable[str]:
         """既に端末から送ったターンを、会話・読み上げ経路へ接続する。"""
@@ -146,7 +167,7 @@ class ConsoleRegistry:
     def _execute_connected(self, command: ReadConsole | WriteConsole | ResizeConsole | CloseConsole, connection: ConsoleConnection) -> ConsoleResponse:
         """読込をロック外で待ち、入力や他スロットを停止させない。"""
         if isinstance(command, ReadConsole):
-            return connection.read(command.offset)
+            return self._hide_observed_pending_turn(command.connection_id, connection.read(command.offset))
         if isinstance(command, WriteConsole):
             connection.write(command.data)
         elif isinstance(command, ResizeConsole):
@@ -154,14 +175,24 @@ class ConsoleRegistry:
         else:
             with self._lock:
                 self._connections.pop(command.connection_id, None)
+                self._connection_slots.pop(command.connection_id, None)
             connection.close()
         return ConsoleAck()
+
+    def _hide_observed_pending_turn(self, connection_id: ConnectionId, read: ConsoleRead) -> ConsoleRead:
+        """回収中のスロットでは回収待ちを伝えず、ほかの画面が観測ターンを送り直さないようにする。"""
+        if not read.has_pending_turn:
+            return read
+        with self._lock:
+            is_observing = self._connection_slots.get(connection_id) in self._observing_slots
+        return replace(read, has_pending_turn=False) if is_observing else read
 
     def _open(self, command: OpenConsole) -> ConsoleOpened:
         """未知のセッションや従来スロットをシェルとして開かない。"""
         slot = self._find_slot(command.name, command.provider)
         with self._lock:
             self._connections = {key: value for key, value in self._connections.items() if not value.is_closed}
+            self._connection_slots = {key: value for key, value in self._connection_slots.items() if key in self._connections}
             if len(self._connections) >= MAX_CONNECTIONS:
                 raise RuntimeError("端末接続数の上限に達しています")
             connection: ConsoleConnection
@@ -179,6 +210,7 @@ class ConsoleRegistry:
                 connection = LocalConsole(terminal, client)
             connection_id = ConnectionId(str(uuid.uuid4()))
             self._connections[connection_id] = connection
+            self._connection_slots[connection_id] = _slot_key(command.name, command.provider)
             return ConsoleOpened(connection_id)
 
     def _find_slot(self, name: str, provider: str) -> AgentSlot:
@@ -187,3 +219,8 @@ class ConsoleRegistry:
         if slot is None:
             raise ValueError("定義されたスロットが見つかりません")
         return slot
+
+
+def _slot_key(name: str, provider: str) -> str:
+    """スロットを名前と provider の組で見分けるためのキーを作る。"""
+    return f"{provider}\0{name}"

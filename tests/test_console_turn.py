@@ -1,5 +1,6 @@
 """送信済み端末入力が二重送信されず既存の音声経路を通ることを確認する。"""
 
+from contextlib import nullcontext
 from unittest.mock import Mock
 from urllib.error import HTTPError
 
@@ -32,6 +33,7 @@ def test_gateway_observation_and_auth(monkeypatch: pytest.MonkeyPatch) -> None:
     app = ArgosApp(_settings())
     gateway = _TerminalGateway(app)
     gateway._console = Mock()
+    gateway._console.observation.return_value = nullcontext(True)
     gateway._console.observe.return_value = iter(["回答"])
     gateway.console_request(CloseConsole(ConnectionId("test")))
     gateway._console.execute.assert_called_once()
@@ -42,6 +44,17 @@ def test_gateway_observation_and_auth(monkeypatch: pytest.MonkeyPatch) -> None:
         gateway.console_request(CloseConsole(ConnectionId("test")))
     gateway.close_console()
     gateway._console.close.assert_called_once()
+
+
+def test_gateway_skips_observation_owned_by_another_screen(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ほかの画面が回収中なら、観測ターンは何もせず静かに終わる。"""
+    _patch_app(monkeypatch)
+    gateway = _TerminalGateway(ArgosApp(_settings()))
+    gateway._console = Mock()
+    gateway._console.observation.return_value = nullcontext(False)
+
+    assert list(gateway.observe_turn("入力済み", False, "", "")) == []
+    gateway._console.observe.assert_not_called()
 
 
 def test_observe_http_handler(monkeypatch: pytest.MonkeyPatch) -> None:
