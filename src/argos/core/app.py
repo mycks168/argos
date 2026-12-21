@@ -2748,8 +2748,13 @@ class _TerminalGateway:
         """端末に送信済みの回答を既存の履歴・読み上げ経路へ接続する。"""
         name = slot_name or self._app._agent.current_name
         provider = slot_provider or self._app._agent.current_provider
-        source = ObservedTerminalInput(text, self._console.observe(name, provider))
-        return self._app._terminal_process_turn(text=source, want_audio=want_audio, slot_name=name, slot_provider=provider)
+        with self._console.observation(name, provider) as is_owner:
+            if not is_owner:
+                # 同じスロットを開いたほかの画面が回収中。回答はその画面の処理で履歴に残る。
+                log.info("端末からの送信はほかの画面が回収中のため見送ります: %s", name)
+                return
+            source = ObservedTerminalInput(text, self._console.observe(name, provider))
+            yield from self._app._terminal_process_turn(text=source, want_audio=want_audio, slot_name=name, slot_provider=provider)
 
     def background_turn(self, event_id: str, want_audio: bool, slot_name: str, slot_provider: str) -> Iterator[dict[str, object]]:
         """子の完了通知はスロットの入力状態や親ターンのロックを変更しない。"""
