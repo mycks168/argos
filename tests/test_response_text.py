@@ -48,6 +48,7 @@ def test_text_for_speech_omits_sources_and_urls() -> None:
 def test_restored_history_hides_legacy_citation_marker() -> None:
     """保存済み履歴に残る旧引用タグも再起動後の画面へ露出させない。"""
     state = DashboardState()
+    state.set_slots([("調査", "codex")])
     state.restore_histories(
         {
             "codex\0調査": [
@@ -165,3 +166,22 @@ def test_speech_stream_filter_hides_citations_and_sources() -> None:
     assert spoken.strip() == "回答。続き。"
     # 文中の「出典:」は一覧の始まりではないので読む。
     assert text_for_speech("本文\n出典: 公式サイト") == "本文\n出典: 公式サイト"
+
+
+def test_restore_hides_unconfigured_slots_but_keeps_their_history() -> None:
+    """設定に無いスロットは表示せず、その履歴は保存し続ける。"""
+    state = DashboardState()
+    state.set_slots([("Codex", "codex")])
+    removed = [{"role": "user", "text": "前に使っていたリモート"}]
+    state.restore_histories({
+        "codex\0Codex": [{"role": "user", "text": "こんにちは"}],
+        "remote\0mint codex": removed,
+        "壊れたキー": [],
+        "\0名前だけ": [],
+    })
+
+    assert [slot["name"] for slot in state.snapshot()["slots"]] == ["Codex"]
+    assert state.slot_messages("Codex", "codex")[0]["text"] == "こんにちは"
+    exported = state.export_histories()
+    assert exported["remote\0mint codex"] == removed
+    assert exported["codex\0Codex"][0]["text"] == "こんにちは"
