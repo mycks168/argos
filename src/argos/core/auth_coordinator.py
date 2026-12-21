@@ -87,16 +87,16 @@ class AuthCoordinator:
             return False
         if not transcript.strip():
             # 無言（PTT短押し想定）。キーワード照合はせず、失敗カウントも増やさない。
-            self._status.set(token, "locked", "ロック中")
+            self._status.set(token, "locked")
             return False
         result = self._auth.verify_keyword(transcript)
         log.info("本人確認キーワード照合: transcript=%r authenticated=%s message=%s", transcript, result.authenticated, result.message)
         if result.authenticated:
             self.stop_warning()
-            self._status.set(token, "ready", "待機中")
+            self._status.set(token, "ready")
             self._speak_status(result.message)
             return False
-        self._status.set(token, "locked", "ロック中")
+        self._status.set(token, "locked")
         self._dashboard_state.add_error_notification("本人確認", result.message)
         if result.alert:
             self._dispatch_security_alert("本人確認", "本人確認に複数回失敗しました。")
@@ -106,12 +106,12 @@ class AuthCoordinator:
         """顔認証が有効なら照合し、成功時は認証状態を延長する。"""
         if not self._auth.enabled or not self._face_auth.enabled or self._auth.is_authenticated():
             return False
-        self._status.set(token, "authenticating", "本人確認中")
+        self._status.set(token, "authenticating")
         result = self._face_auth.verify()
         if result.authenticated:
             self._auth.mark_activity()
             self.stop_warning()
-            self._status.set(token, "ready", "待機中")
+            self._status.set(token, "ready")
             return True
         detail = result.message
         if result.score is not None:

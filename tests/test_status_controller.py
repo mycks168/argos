@@ -26,7 +26,7 @@ def test_set_reflects_current_generation():
     controller = StatusController(state, _Auth(authenticated=True))
     token = controller.current_generation()
 
-    controller.set(token, "listening", "録音中")
+    controller.set(token, "listening")
 
     assert _code(state) == "listening"
 
@@ -36,13 +36,13 @@ def test_stale_generation_set_is_ignored():
     state = DashboardState()
     controller = StatusController(state, _Auth(authenticated=True))
     old_token = controller.current_generation()
-    controller.set(old_token, "thinking", "考え中")
+    controller.set(old_token, "thinking")
 
     new_token = controller.invalidate()
-    controller.set(new_token, "listening", "録音中")
+    controller.set(new_token, "listening")
 
     # 古い世代からの読み上げ中更新は現在の録音中を上書きしない
-    controller.set(old_token, "speaking", "読み上げ中")
+    controller.set(old_token, "speaking")
 
     assert _code(state) == "listening"
 
@@ -52,7 +52,7 @@ def test_finish_reverts_to_ready_when_authenticated():
     state = DashboardState()
     controller = StatusController(state, _Auth(authenticated=True))
     token = controller.current_generation()
-    controller.set(token, "speaking", "読み上げ中")
+    controller.set(token, "speaking")
 
     controller.finish(token)
 
@@ -64,7 +64,7 @@ def test_finish_reverts_to_locked_when_unauthenticated():
     state = DashboardState()
     controller = StatusController(state, _Auth(authenticated=False))
     token = controller.current_generation()
-    controller.set(token, "authenticating", "本人確認中")
+    controller.set(token, "authenticating")
 
     controller.finish(token)
 
@@ -79,7 +79,7 @@ def test_stale_finish_does_not_clobber_new_interaction():
 
     # 新しいPTT押下で世代が進み、録音中になる
     new_token = controller.invalidate()
-    controller.set(new_token, "listening", "録音中")
+    controller.set(new_token, "listening")
 
     # 前ターンのワーカーが遅れて finish しても待機中へ戻さない
     controller.finish(old_token)
@@ -92,7 +92,7 @@ def test_note_idle_waiting_skips_during_active_interaction():
     state = DashboardState()
     controller = StatusController(state, _Auth(authenticated=False))
     token = controller.current_generation()
-    controller.set(token, "authenticating", "本人確認中")
+    controller.set(token, "authenticating")
 
     controller.note_idle_waiting()
 
@@ -108,7 +108,7 @@ def test_note_idle_waiting_skips_when_authenticated():
 
     # 対話中に認証が成立し、待機中へ確定する
     auth.authenticated = True
-    controller.set(token, "ready", "待機中")
+    controller.set(token, "ready")
     controller.finish(token)
 
     # 認証成立後に警告ループが遅れて locked を書こうとしても無視される
@@ -150,7 +150,7 @@ def test_force_resting_ignores_generation():
     state = DashboardState()
     controller = StatusController(state, _Auth(authenticated=True))
     token = controller.current_generation()
-    controller.set(token, "speaking", "読み上げ中")
+    controller.set(token, "speaking")
 
     controller.invalidate()  # 世代を進める
     controller.force_resting()

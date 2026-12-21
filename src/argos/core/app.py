@@ -814,9 +814,9 @@ class ArgosApp:
     def _run_startup_sequence(self) -> None:
         """起動状態を画面へ出し、設定に応じて起動音を鳴らす。"""
         if self._settings.startup.splash_enabled:
-            self._status.set_display("booting", "起動中")
+            self._status.set_display("booting")
         else:
-            self._status.set_display("ready", "待機中")
+            self._status.set_display("ready")
         if self._settings.startup.sound_enabled and not self._settings.dry_run:
             try:
                 self._audio.play_wav(build_startup_chime(self._settings.voicevox.sample_rate))
@@ -825,7 +825,7 @@ class ArgosApp:
                 self._report_error("起動音", exc)
         if self._settings.startup.splash_enabled and self._settings.startup.splash_seconds > 0:
             time.sleep(self._settings.startup.splash_seconds)
-        self._status.set_display("ready", "待機中")
+        self._status.set_display("ready")
 
     def _greet_on_interaction(self) -> None:
         """設定に応じて発話処理前の挨拶を読み上げる。"""
@@ -978,17 +978,17 @@ class ArgosApp:
             self._wakeword_awaiting_verification.clear()
             generation = self._cancel_active_audio()
             if self._is_auth_locked():
-                self._status.set(generation, "auth_listening", "本人確認録音中")
+                self._status.set(generation, "auth_listening")
             else:
-                self._status.set(generation, "listening", "録音中")
+                self._status.set(generation, "listening")
             return
         generation = self._cancel_active_audio()
         if self._is_auth_locked():
-            self._status.set(generation, "auth_listening", "本人確認録音中")
+            self._status.set(generation, "auth_listening")
             # ロック中はPTT押下のたびにアラート音を鳴らす（認証実績の有無に依らない）。
             self._auth_coord.play_lock_warning()
         else:
-            self._status.set(generation, "listening", "録音中")
+            self._status.set(generation, "listening")
         stream = self._open_utterance_stream(self._settings.audio.sample_rate)
         if stream is None:
             self._recorder.start()
@@ -1007,9 +1007,9 @@ class ArgosApp:
             return
         generation = self._status.current_generation()
         if self._is_auth_locked():
-            self._status.set(generation, "authenticating", "本人確認中")
+            self._status.set(generation, "authenticating")
         else:
-            self._status.set(generation, "transcribing", "文字起こし中")
+            self._status.set(generation, "transcribing")
         self._worker = threading.Thread(target=self._process_recording, daemon=True)
         self._worker.start()
 
@@ -1247,9 +1247,9 @@ class ArgosApp:
             self._wakeword_awaiting_verification.set()
         generation = self._cancel_active_audio()
         if self._is_auth_locked():
-            self._status.set(generation, "auth_listening", "本人確認録音中")
+            self._status.set(generation, "auth_listening")
         else:
-            self._status.set(generation, "listening", "録音中")
+            self._status.set(generation, "listening")
         self._open_utterance_stream(WAKEWORD_SAMPLE_RATE)
         return True
 
@@ -1266,9 +1266,9 @@ class ArgosApp:
             return
         generation = self._status.current_generation()
         if self._is_auth_locked():
-            self._status.set(generation, "authenticating", "本人確認中")
+            self._status.set(generation, "authenticating")
         else:
-            self._status.set(generation, "transcribing", "文字起こし中")
+            self._status.set(generation, "transcribing")
         self._worker = threading.Thread(
             target=self._process_wakeword_recording, args=(wav_path, followup, stream), daemon=True
         )
@@ -1291,7 +1291,7 @@ class ArgosApp:
         if self._recorder.is_recording or self._wakeword_recording.is_set():
             return
         self._wakeword_listener.arm_followup()
-        self._status.set(self._status.current_generation(), "followup", "継続受付中")
+        self._status.set(self._status.current_generation(), "followup")
 
     def _process_wakeword_recording(
         self, wav_path: str, followup: bool = False, stream: SttStreamUtterance | None = None
@@ -1735,7 +1735,7 @@ class ArgosApp:
                 with tempfile.NamedTemporaryFile(prefix="argos-terminal-", suffix=".wav", delete=False) as tmp:
                     tmp.write(wav_bytes or b"")
                     tmp_path = tmp.name
-                self._status.set(token, "transcribing", "文字起こし中")
+                self._status.set(token, "transcribing")
                 try:
                     transcript = self._transcribe_wav(tmp_path)
                 except Exception as exc:
@@ -1760,7 +1760,7 @@ class ArgosApp:
                     yield {"event": "text", "delta": "本人確認しました。"}
                     yield {"event": "done", "text": "本人確認しました。"}
                 return
-            self._status.set(token, "thinking", "考え中")
+            self._status.set(token, "thinking")
             self._dashboard_state.add_message_to_slot(
                 slot_name,
                 slot_provider,
@@ -1801,7 +1801,7 @@ class ArgosApp:
                         if kind == "text":
                             chunk = str(payload)
                             if not full_response:
-                                self._status.set(token, "speaking", "読み上げ中")
+                                self._status.set(token, "speaking")
                             full_response += chunk
                             self._dashboard_state.append_message(dashboard_message_id, chunk)
                             yield {"event": "text", "delta": chunk}
@@ -1880,7 +1880,7 @@ class ArgosApp:
             backchannel_audio=self._backchannel.audio_for_terminal,
             run_turn=run_turn,
             claim_turn=self._terminal_turn_ids.claim,
-            show_status=lambda code, label: self._status.set(token, code, label),
+            show_status=lambda code: self._status.set(token, code),
             finish_status=lambda: self._status.finish(token),
             ack_timeout_seconds=self._settings.stt.gateway_ack_timeout_seconds,
         )
@@ -2229,7 +2229,7 @@ class ArgosApp:
         if self._route_with_tools(text, handle_generation, discard_first_reply):
             return
         self._dashboard_state.set_slot_busy(slot_name, slot_provider, True)
-        self._status.set(handle_generation, "thinking", "考え中")
+        self._status.set(handle_generation, "thinking")
         announcer = self._start_agent_progress(text, slot_key, first_reply)
         # 最初の返事を読み上げたときだけ、本回答が受け止めを繰り返さないよう補足を付ける。
         # ダッシュボードと会話の記録には、補足のない元の発話を残す。
@@ -2295,7 +2295,7 @@ class ArgosApp:
             # 確認が必要なツール（ナビ開始など）は、確認の流れができるまでエージェントへ渡す。
             log.info("確認が必要なツールのため、エージェントへ渡します: %s", spec.name)
             return False
-        self._status.set(generation, "thinking", "考え中")
+        self._status.set(generation, "thinking")
         try:
             result = self._tool_registry.run(spec.name, decision.args)
         except ToolError as exc:
@@ -2430,7 +2430,7 @@ class ArgosApp:
     def _report_error(self, source: str, exc: Exception) -> None:
         """内部エラーをダッシュボードへ短い通知として表示する。"""
         text = str(exc).strip() or exc.__class__.__name__
-        self._status.set_display("error", "処理エラー")
+        self._status.set_display("error")
         self._dashboard_state.add_error_notification(source, text[:300])
 
     def _set_muted(self, muted: bool) -> None:

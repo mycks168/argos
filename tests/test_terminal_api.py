@@ -998,7 +998,7 @@ def test_terminal_slot_switch_resets_old_slot_status(monkeypatch):
     _patch_app(monkeypatch)
     app = ArgosApp(_settings())
     token = app._status.current_generation()
-    app._status.set(token, "thinking", "考え中")
+    app._status.set(token, "thinking")
 
     app._terminal_next_slot()
 

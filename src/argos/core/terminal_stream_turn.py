@@ -13,6 +13,7 @@ import threading
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
+from argos.services.dashboard.status_labels import StatusCode
 from argos.services.stt.stream import SttStreamError, SttStreamUtterance
 
 log = logging.getLogger(__name__)
@@ -41,7 +42,7 @@ class TerminalStreamPorts:
     backchannel_audio: Callable[[str], bytes | None]
     run_turn: Callable[[str, Callable[[], str | None] | None], Iterator[TurnEvent]]
     claim_turn: Callable[[str], bool]
-    show_status: Callable[[str, str], None]
+    show_status: Callable[[StatusCode], None]
     finish_status: Callable[[], None]
     ack_timeout_seconds: float
 
@@ -63,7 +64,7 @@ class TerminalStreamTurn:
         if utterance is None:
             return False
         self._utterance = utterance
-        self._ports.show_status("listening", "録音中")
+        self._ports.show_status("listening")
         return True
 
     def feed(self, packet: bytes) -> None:
@@ -105,7 +106,7 @@ class TerminalStreamTurn:
 
     def _transcribe(self, utterance: SttStreamUtterance) -> str | None:
         """文字起こしを待つ。得られなければ None を返す。"""
-        self._ports.show_status("transcribing", "文字起こし中")
+        self._ports.show_status("transcribing")
         try:
             return utterance.finish()
         except SttStreamError as exc:

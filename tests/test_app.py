@@ -1,3 +1,4 @@
+import time
 import json
 import logging
 import tempfile
@@ -625,7 +626,7 @@ def test_pending_slot_response_resets_status(monkeypatch):
     _patch_app(monkeypatch)
     app = ArgosApp(_settings())
     token = app._status.current_generation()
-    app._status.set(token, "speaking", "読み上げ中")
+    app._status.set(token, "speaking")
 
     app._speak_pending_slot_response("応答本文", "codex\0作業")
 
@@ -1082,7 +1083,7 @@ def test_followup_expired_reverts_status(monkeypatch):
     """追いかけ受付窓が締め切られたら待機表示へ戻す。"""
     _patch_app(monkeypatch)
     app = ArgosApp(_settings())
-    app._status.set_display("followup", "継続受付中")
+    app._status.set_display("followup")
 
     app._on_wakeword_followup_expired()
 
@@ -2282,6 +2283,32 @@ def test_stream_response_splits_tts_chunks(monkeypatch):
         "正規化:三文目".encode(),
     ]
     assert app._dashboard_state.snapshot()["display_activity"]["sequence"] == 3
+
+
+def test_stream_response_returns_to_thinking_while_waiting_for_next_sentence(monkeypatch):
+    """次の文がしばらく来なければ「考え中」に戻り、次の文で「読み上げ中」になる。"""
+    _patch_app(monkeypatch)
+    monkeypatch.setattr("argos.core.speech_controller.SPEAKING_GAP_SECONDS", 0.05)
+    app = ArgosApp(Settings(**{**_settings().__dict__, "dry_run": False}))
+    statuses = []
+    original_set_status = app._dashboard_state.set_status
+    monkeypatch.setattr(
+        app._dashboard_state,
+        "set_status",
+        lambda code, label: (statuses.append((code, label)), original_set_status(code, label)),
+    )
+
+    def slow_deltas():
+        yield "一文目。"
+        time.sleep(0.3)
+        yield "二文目。"
+
+    app._speech.speak_response_stream(slow_deltas())
+
+    assert ("thinking", "考え中") in statuses
+    first_speaking = statuses.index(("speaking", "読み上げ中"))
+    thinking = statuses.index(("thinking", "考え中"), first_speaking)
+    assert ("speaking", "読み上げ中") in statuses[thinking:]
 
 
 def test_stream_response_shows_figures_but_does_not_read_them(monkeypatch):

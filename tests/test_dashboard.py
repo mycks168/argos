@@ -369,7 +369,7 @@ def test_dashboard_server_serves_html_snapshot_and_authenticated_events(tmp_path
         assert 'const isPttKey = event.code === "Space"' in html
         assert 'setVoiceState("recording");' in html
         assert 'voiceState === "recording"' in html
-        assert 'statusLabel.textContent = "録音中";' in html
+        assert 'statusLabel.textContent = statusLabels.listening;' in html
         assert 'if (!currentAgentSlotKey) return;' in html
         assert 'voiceState !== "recording" && currentAgentSlotKey' in html
         assert 'async function startVoiceRecording(isPushToTalk = false)' in html
@@ -380,8 +380,9 @@ def test_dashboard_server_serves_html_snapshot_and_authenticated_events(tmp_path
         assert "slotAudio.cancel()" in html
         assert "slotAudio.enqueue(slotKey, {data:base64Data}, playbackGeneration)" in html
         assert "await voicePlaybackChain" not in html
-        assert 'recording: {code: "listening", label: "録音中"}' in html
-        assert 'playing: {code: "speaking", label: "回答を再生中"}' in html
+        assert 'const browserStatusCode = {recording: "listening", processing: "thinking", playing: "speaking"}[voiceState]' in html
+        assert "__ARGOS_STATUS_LABELS__" not in html
+        assert '"thinking": "\\u8003\\u3048\\u4e2d"' in html
         assert '<script src="/static/browser_audio.js"></script>' in html
         assert 'data-layout="standard"' in html
 
@@ -453,7 +454,8 @@ def test_dashboard_server_serves_html_snapshot_and_authenticated_events(tmp_path
         assert 'id="mute-button"' in grid_html
         assert 'event.code === "Space"' in grid_html
         assert 'const status = slotElements.get(key)?.querySelector(".tile-status");' in grid_html
-        assert 'if (status) status.textContent = "録音中";' in grid_html
+        assert 'if (status) status.textContent = statusLabels.listening;' in grid_html
+        assert "__ARGOS_STATUS_LABELS__" not in grid_html
         assert 'if (isPushToTalk && pttReleasePending)' in grid_html
         assert '/^F(1[3-9]|2[0-4])$/' in grid_html
         assert "playPendingAudio(key)" in grid_html

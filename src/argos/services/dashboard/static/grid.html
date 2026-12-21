@@ -89,6 +89,8 @@
   <script src="/static/tmux_embed.js"></script>
   <script>
     const dashboardToken = __ARGOS_DASHBOARD_TOKEN__;
+    // 状態の表示名は本体と同じ表を使い、本体の画面と表示をそろえる。
+    const statusLabels = __ARGOS_STATUS_LABELS__;
     const grid = document.getElementById("grid");
     const connection = document.getElementById("connection");
     const muteButton = document.getElementById("mute-button");
@@ -151,7 +153,7 @@
           <div><div class="tile-title">${escapeHtml(slot.name)}</div>
             <div class="tile-meta">${escapeHtml(slot.provider)}${slot.model ? ` · ${escapeHtml(slot.model)}` : ""}</div></div>
           <div class="tile-actions">
-            <div class="tile-status">待機中</div>
+            <div class="tile-status">${escapeHtml(statusLabels.ready)}</div>
             <button type="button" class="maximize" aria-label="${escapeHtml(slot.name)}を最大化" title="最大化">⛶</button>
           </div>
         </div>
@@ -205,7 +207,7 @@
 
     function clearAttention(tile) {
       tile.dataset.attention = "false";
-      if (tile.dataset.busy !== "true") tile.querySelector(".tile-status").textContent = "待機中";
+      if (tile.dataset.busy !== "true") tile.querySelector(".tile-status").textContent = statusLabels.ready;
     }
 
     function toggleMaximize(tile) {
@@ -298,8 +300,8 @@
           const statusLabel = state.status?.code && state.status.code !== "ready" ? state.status.label : "実行中";
           tile.querySelector(".tile-status").textContent = statusLabel || "実行中";
         }
-        else if (recordingSlotKey === key && recorder?.state === "recording") tile.querySelector(".tile-status").textContent = "録音中";
-        else if (tile.dataset.attention !== "true") tile.querySelector(".tile-status").textContent = "待機中";
+        else if (recordingSlotKey === key && recorder?.state === "recording") tile.querySelector(".tile-status").textContent = statusLabels.listening;
+        else if (tile.dataset.attention !== "true") tile.querySelector(".tile-status").textContent = statusLabels.ready;
         tile.querySelectorAll("button, textarea").forEach(element => {
           element.disabled = Boolean(slot.busy) && key !== recordingSlotKey && !element.classList.contains("voice");
         });
@@ -396,7 +398,7 @@
       if (isPushToTalk) {
         pttReleasePending = false;
         const status = slotElements.get(key)?.querySelector(".tile-status");
-        if (status) status.textContent = "録音中";
+        if (status) status.textContent = statusLabels.listening;
       }
       try {
         recordingPlaybackGeneration = slotAudio.cancel();

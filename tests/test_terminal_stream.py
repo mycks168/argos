@@ -295,7 +295,7 @@ class Ports:
             backchannel_audio=lambda text: b"wav:" + text.encode() if text != "見送り" else None,
             run_turn=run_turn,
             claim_turn=self.turn_ids.claim,
-            show_status=lambda code, _label: self.statuses.append(code),
+            show_status=lambda code: self.statuses.append(code),
             finish_status=lambda: self.statuses.append("finished"),
             ack_timeout_seconds=1.5,
         )

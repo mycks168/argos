@@ -8,10 +8,11 @@ const html = fs.readFileSync(path.join(__dirname, "../../src/argos/services/dash
 
 /** 配布HTMLの状態選択式を、同じ評価環境で検証する。 */
 function displayCode(inFlightTextSlots, statusCode = "thinking", currentAgentSlotBusy = false) {
-  const context = {browserStatus:null, currentAgentSlotBusy, state:{status:{code:statusCode, label:"考え中"}},
-    inFlightTextSlots, currentAgentSlotKey:"current", isSlotTurnInFlight:() => false};
+  const context = {browserStatusCode:"", currentAgentSlotBusy, state:{status:{code:statusCode, label:"考え中"}},
+    inFlightTextSlots, currentAgentSlotKey:"current", isSlotTurnInFlight:() => false,
+    statusFor:code => ({code, label:code})};
   vm.createContext(context);
-  const begin = html.indexOf("const displayStatus = browserStatus");
+  const begin = html.indexOf("const displayStatus = browserStatusCode");
   const end = html.indexOf("status.dataset.code", begin);
   vm.runInContext(html.slice(begin, end), context);
   return vm.runInContext("displayStatus.code", context);
@@ -21,10 +22,10 @@ function displayCode(inFlightTextSlots, statusCode = "thinking", currentAgentSlo
 function browserCode(voiceState, hostPttRecording) {
   const context = {voiceState, hostPttRecording};
   vm.createContext(context);
-  const begin = html.indexOf("const browserStatus = {");
-  const end = html.indexOf("const displayStatus = browserStatus", begin);
+  const begin = html.indexOf("const browserStatusCode =");
+  const end = html.indexOf("const displayStatus = browserStatusCode", begin);
   vm.runInContext(html.slice(begin, end), context);
-  return vm.runInContext("browserStatus?.code ?? null", context);
+  return vm.runInContext("browserStatusCode || null", context);
 }
 
 test("アプリのPTTで録音している間は、母艦の返事を待たずに録音中の枠を出す", () => {
@@ -66,7 +67,10 @@ function recordingContext(hasAudio = true) {
   let stopped;
   let finishResponse;
   const inFlight = new Set();
+  const timers = [];
   const context = {Blob, URLSearchParams, console, dashboardToken:"", pttReleasePending:false,
+    speakingGapMs:500, speakingGapTimer:0, latestState:null, render() {}, statusLabels:{},
+    setTimeout:callback => timers.push(callback), clearTimeout() {},
     voiceState:"recording", voicePlaybackState:"idle", voiceOperationSequence:1,
     voiceRecorderOperation:1, voiceRecorderPlaybackGeneration:0,
     voiceSlotKey:"claude\u0000試験", currentAgentSlotKey:"claude\u0000試験",
@@ -86,7 +90,7 @@ function recordingContext(hasAudio = true) {
   const syncBegin = html.indexOf("function syncVoiceState(");
   const syncEnd = html.indexOf("function cancelBrowserAudio(", syncBegin);
   vm.runInContext(html.slice(stopBegin, stopEnd) + html.slice(syncBegin, syncEnd), context);
-  return {context, finish:() => finishResponse()};
+  return {context, finish:() => finishResponse(), timers};
 }
 
 test("録音停止で処理中へ移り、回答再生と完了後も録音中に戻らない", async () => {
@@ -108,4 +112,28 @@ test("録音データが空でも録音中を解除する", async () => {
   const {context} = recordingContext(false);
   await vm.runInContext("stopVoiceRecording()", context);
   assert.equal(context.voiceState, "idle");
+});
+
+test("文と文の間は少し待ってから考え中へ戻し、次の文が来れば読み上げ中のままにする", async () => {
+  const {context, finish, timers} = recordingContext();
+  const pending = vm.runInContext("stopVoiceRecording()", context);
+  await new Promise(resolve => setImmediate(resolve));
+  context.voicePlaybackState = "playing";
+  vm.runInContext("syncVoiceState()", context);
+  context.voicePlaybackState = "idle";
+  vm.runInContext("syncVoiceState()", context);
+  assert.equal(context.voiceState, "playing", "すぐには考え中へ戻さない");
+  vm.runInContext("syncVoiceState()", context);
+  assert.equal(timers.length, 1, "待っている間は待ち時間を延ばさない");
+  timers.shift()();
+  assert.equal(context.voiceState, "processing", "次の文が来なければ考え中へ戻す");
+  context.voicePlaybackState = "playing";
+  vm.runInContext("syncVoiceState()", context);
+  context.voicePlaybackState = "idle";
+  vm.runInContext("syncVoiceState()", context);
+  context.voicePlaybackState = "playing";
+  context.speakingGapTimer = 0;
+  vm.runInContext("finishSpeakingGap()", context);
+  assert.equal(context.voiceState, "playing", "次の文が来ていれば読み上げ中のまま");
+  finish(); await pending;
 });
