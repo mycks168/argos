@@ -1,0 +1,8 @@
+# 高速振り分け（argos.router）とエージェントの argos-tool が使うツール定義。
+# 書き方は docs/basic_design.md の「ツール置き場」を参照。保存すれば再起動なしで反映される。
+tools:
+  - name: current_location
+    description: ARGOSが持っている今いる場所の緯度・経度と更新時刻を答える
+    command: ["{python}", "{skill_dir}/scripts/current_location.py"]
+    reply: "{stdout}"
+    examples: [今どこにいる, 現在地の座標を教えて]

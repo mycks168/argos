@@ -74,8 +74,7 @@ def resolve_radar_target(
     lng: float | None,
     query: str,
     label: str,
-    dashboard_host: str,
-    dashboard_port: str | int,
+    connection: send_overlay.DashboardConnection,
 ) -> tuple[float, float, str]:
     """明示座標 → 地名検索 → ARGOS現在地 → 既定の地点（設定、なければ東京）の順で表示位置を決める。"""
     if lat is not None and lng is not None:
@@ -86,7 +85,7 @@ def resolve_radar_target(
             raise RuntimeError(f"指定された場所が見つかりません: {query}")
         return found[0], found[1], label or found[2]
     try:
-        cur_lat, cur_lng = send_overlay.fetch_current_location(dashboard_host, dashboard_port)
+        cur_lat, cur_lng = send_overlay.fetch_current_location(connection)
         return cur_lat, cur_lng, label or "現在地"
     except Exception:
         fallback = default_location()
@@ -121,18 +120,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="送信せずペイロードのみ出力する")
     args = parser.parse_args(argv)
 
-    env_vars = project_environment()
-    host = env_vars.get("ARGOS_DASHBOARD_HOST", "127.0.0.1")
-    port = env_vars.get("ARGOS_DASHBOARD_PORT", "8765")
-    token = env_vars.get("ARGOS_DASHBOARD_TOKEN", "")
+    connection = send_overlay.DashboardConnection.from_environment(project_environment())
 
     lat, lng, resolved_label = resolve_radar_target(
         lat=args.lat,
         lng=args.lng,
         query=args.query,
         label=args.label,
-        dashboard_host=host,
-        dashboard_port=port,
+        connection=connection,
     )
     radar_url = build_radar_url(lat, lng, resolved_label, args.zoom, play=not args.no_play)
     payload = {
@@ -147,12 +142,12 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(payload, indent=2, ensure_ascii=False))
         return 0
 
-    if not token:
+    if not connection.token:
         print("Error: ARGOS_DASHBOARD_TOKEN が設定されていません。", file=sys.stderr)
         return 1
 
-    dashboard_url = f"http://{host}:{port}/api/events"
-    send_overlay.send_payload(payload, dashboard_url, token)
+    dashboard_url = f"http://{connection.host}:{connection.port}/api/events"
+    send_overlay.send_payload(payload, dashboard_url, connection.token)
     print(f"雨雲レーダーを {args.target_slot} に表示しました: {resolved_label} ({lat:.4f}, {lng:.4f})")
     return 0
 

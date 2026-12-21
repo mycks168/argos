@@ -128,11 +128,9 @@ def main(argv=None):
     # 必要なら現在地を取得
     cur_lat, cur_lng = None, None
     if args.current_location:
-        env_vars = project_environment()
-        dashboard_host = env_vars.get("ARGOS_DASHBOARD_HOST") or "127.0.0.1"
-        dashboard_port = env_vars.get("ARGOS_DASHBOARD_PORT") or "8765"
+        connection = send_overlay.DashboardConnection.from_environment(project_environment())
         try:
-            cur_lat, cur_lng = send_overlay.fetch_current_location(dashboard_host, dashboard_port)
+            cur_lat, cur_lng = send_overlay.fetch_current_location(connection)
         except Exception as e:
             print(f"Warning: 現在地の取得に失敗しました: {e}")
             

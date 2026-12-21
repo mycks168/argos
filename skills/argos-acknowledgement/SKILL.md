@@ -18,7 +18,7 @@ description: Maintain ARGOS initial acknowledgement phrase selection. Use when t
 sudo systemctl restart argos-acknowledgement-api.service
 ```
 
-7. Verify the live API with `POST /select`. Source the token from `~/argos-acknowledgement-api/.env` or `~/argos/.env`, but never print secrets.
+7. Verify the live API with `POST /select`. Use the API token from `ACKNOWLEDGEMENT_API_TOKEN` in `/opt/argos/services/argos-acknowledgement-api/.env`, or the environment variable `ARGOS_ACKNOWLEDGEMENT_TOKEN` that ARGOS passes to agents. Never print secrets.
 
 ## Do Not
 

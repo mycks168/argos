@@ -11,15 +11,18 @@ from route_geometry import Point
 from route_search import CATEGORIES, SearchError, Services
 
 SERVICES = Services("http://argos:8765", "http://osrm:5001", "http://gsi/search", "http://overpass/api")
+# 偽の通信に渡されたトークン。現在地の取得で認証を付けたかを確かめる。
+sent_tokens: list[str] = []
 
 
 def answer_with(monkeypatch: pytest.MonkeyPatch, replies: dict[str, object]) -> list[str]:
     """URL の先頭で応答を選ぶ。呼ばれた URL を返す。"""
     called: list[str] = []
 
-    def fake(url: str, _timeout_seconds: float) -> object:
-        """決めておいた応答を返す。"""
+    def fake(url: str, _timeout_seconds: float, *, token: str = "") -> object:
+        """決めておいた応答を返し、送ったトークンを記録する。"""
         called.append(url)
+        sent_tokens.append(token)
         for prefix, reply in replies.items():
             if url.startswith(prefix):
                 if isinstance(reply, Exception):
@@ -37,12 +40,17 @@ def test_services_from_environment() -> None:
     custom = Services.from_environment({"ARGOS_DASHBOARD_HOST": "argos", "ARGOS_DASHBOARD_PORT": "9000",
                                         "OSRM_URL": "http://osrm:5000/"})
     assert (custom.dashboard_url, custom.osrm_url) == ("http://argos:9000", "http://osrm:5000")
+    assert Services.from_environment({"ARGOS_DASHBOARD_TOKEN": "secret"}).dashboard_token == "secret"
 
 
 def test_current_location(monkeypatch: pytest.MonkeyPatch) -> None:
     """ダッシュボードの現在地を使い、取れなければ読み上げられる失敗にする。"""
     answer_with(monkeypatch, {"http://argos": {"available": True, "lat": 35.1, "lng": 139.2}})
     assert route_search.current_location(SERVICES) == Point(35.1, 139.2)
+    sent_tokens.clear()
+    services = Services("http://argos:8765", "http://osrm:5001", dashboard_token="secret")
+    assert route_search.current_location(services) == Point(35.1, 139.2)
+    assert sent_tokens == ["secret"]
     answer_with(monkeypatch, {"http://argos": {"available": False}})
     with pytest.raises(SearchError, match="今の場所"):
         route_search.current_location(SERVICES)
