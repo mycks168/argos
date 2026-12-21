@@ -226,10 +226,11 @@ def test_build_argv_fills_fixed_placeholders(tmp_path):
 
 
 def test_default_dirs_and_bundled_definitions():
-    """既定の置き場は skills と ~/.config/argos/router-tools。同梱の定義はそのまま読める。"""
+    """既定の置き場は標準スキル・個人スキル・個人ツールの順。同梱の定義はそのまま読める。"""
     dirs = default_tool_dirs()
     assert dirs[0] == registry_module._argos_root() / "skills"
-    assert dirs[1] == Path("~/.config/argos/router-tools").expanduser()
+    assert dirs[1] == Path("~/.config/argos/skills").expanduser()
+    assert dirs[2] == Path("~/.config/argos/router-tools").expanduser()
     registry = ToolRegistry((dirs[0],))
     tools = registry.tools()
     assert {"car_navigate", "car_route_search", "screen_layout", "dashboard_clear", "rain_radar"} <= set(tools)
@@ -253,3 +254,91 @@ def test_stdout_placeholder_only_in_reply(tmp_path):
     bad = "tools: [{name: a, description: x, command: ['{stdout}'], reply: x}]"
     with pytest.raises(ToolError, match="知らない置き換え"):
         load_file(_write(tmp_path, "bad.yaml", bad))
+
+
+PERSONAL_TOOL = """
+tools:
+  - name: {name}
+    description: 個人で足したツール
+    command: ["{{python}}", "-c", "print('personal')"]
+    reply: "{{stdout}}"
+"""
+
+
+def test_personal_skill_tools_are_loaded_by_default(monkeypatch, tmp_path):
+    """個人スキルのフォルダに置いた router.yaml も、既定の置き場として読む。"""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    _write(tmp_path, ".config/argos/skills/mine/router.yaml", PERSONAL_TOOL.format(name="my_tool"))
+
+    registry = ToolRegistry()
+    tools = registry.tools()
+
+    assert tools["my_tool"].source == tmp_path / ".config/argos/skills/mine/router.yaml"
+    assert "car_navigate" in tools  # 標準のツールも並んで使える
+    assert registry.run("my_tool").reply == "personal"
+
+
+def test_personal_tool_with_standard_name_does_not_replace_it(monkeypatch, tmp_path):
+    """標準と同じ名前の個人ツールは使わず、重複の誤りとして記録する。"""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    path = _write(tmp_path, ".config/argos/skills/mine/router.yaml", PERSONAL_TOOL.format(name="car_navigate"))
+
+    registry = ToolRegistry()
+    tools = registry.tools()
+
+    assert tools["car_navigate"].source.is_relative_to(registry_module._argos_root() / "skills")
+    assert "car_navigate" in registry.errors[str(path)]
+
+
+def _standard_and_personal(tmp_path: Path) -> tuple[Path, Path, Path]:
+    """標準と個人の置き場に、同じ名前 my_tool のツールを置く。"""
+    _write(tmp_path, "standard/maps/router.yaml", PERSONAL_TOOL.format(name="my_tool").replace("personal", "standard"))
+    personal = _write(tmp_path, "personal/mine/router.yaml", PERSONAL_TOOL.format(name="my_tool"))
+    return tmp_path / "standard", tmp_path / "personal", personal
+
+
+def test_override_replaces_named_tool_with_later_definition(tmp_path):
+    """extensions.overrides に書いた名前だけ、後から読んだ個人の定義で置き換え、置き換えたことを記録する。"""
+    standard_dir, personal_dir, personal = _standard_and_personal(tmp_path)
+
+    registry = ToolRegistry((standard_dir, personal_dir), overrides=("my_tool",))
+
+    assert registry.tools()["my_tool"].source == personal
+    assert registry.run("my_tool").reply == "personal"
+    assert registry.replaced == {"my_tool": standard_dir / "maps/router.yaml"}
+    assert registry.errors == {}
+
+
+def test_without_override_duplicate_stays_error(tmp_path):
+    """名前を書いていなければ、今までどおり標準を使い、個人側は重複の誤りにする。"""
+    standard_dir, personal_dir, personal = _standard_and_personal(tmp_path)
+
+    registry = ToolRegistry((standard_dir, personal_dir))
+
+    assert registry.run("my_tool").reply == "standard"
+    assert registry.replaced == {}
+    assert "重複" in registry.errors[str(personal)]
+
+
+def test_override_replaces_only_once(tmp_path):
+    """置き換えは1回だけ。3つ目の同じ名前は重複の誤りにし、どれが使われるかを曖昧にしない。"""
+    standard_dir, personal_dir, personal = _standard_and_personal(tmp_path)
+    third = _write(tmp_path, "personal/extra.yaml", PERSONAL_TOOL.format(name="my_tool").replace("personal", "third"))
+
+    registry = ToolRegistry((standard_dir, personal_dir), overrides=("my_tool",))
+
+    assert registry.tools()["my_tool"].source == personal
+    assert "重複" in registry.errors[str(third)]
+
+
+def test_unused_overrides_are_reported_with_reason(tmp_path):
+    """置き換える個人のツールがない名前と、どこにもない名前は、理由を添えて記録する。"""
+    _write(tmp_path, "standard/maps/router.yaml", PERSONAL_TOOL.format(name="my_tool"))
+
+    registry = ToolRegistry((tmp_path / "standard",), overrides=("my_tool", "no_such_tool"))
+
+    assert "my_tool" in registry.tools()
+    assert registry.errors == {
+        "extensions.overrides の my_tool": "置き換える個人のツールがないため、標準のまま使います",
+        "extensions.overrides の no_such_tool": "その名前のツールがありません",
+    }

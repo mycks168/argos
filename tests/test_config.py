@@ -908,6 +908,7 @@ GROUP_PREFIXES = {
     "ptt": "ptt_",
     "stt": "stt_",
     "router": "router_",
+    "extensions": "extensions_",
     "dashboard": "dashboard_",
     "android_notice": "android_notice_",
     "auth": "auth_",

@@ -3,8 +3,8 @@
 高速振り分け（argos.router.fast_router）と、エージェント向けの `argos-tool` コマンドの両方が
 このモジュールを通してツールを動かす。引数の検証、実行するコマンド、ログを1か所にそろえるため。
 
-ツールは、スキルのフォルダの `router.yaml` と、追加の置き場（既定 `~/.config/argos/router-tools/*.yaml`）
-に書く。ファイルの更新時刻を見て読み直すので、ツールを足しても ARGOS の再起動は要らない。
+ツールは、標準スキル・個人スキル（`~/.config/argos/skills`）のフォルダの `router.yaml` と、
+個人ツールの置き場（`~/.config/argos/router-tools/*.yaml`）に書く。ファイルの更新時刻を見て読み直すので、ツールを足しても ARGOS の再起動は要らない。
 """
 
 from __future__ import annotations
@@ -23,6 +23,8 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+
+from argos.extensions import personal_router_tools_dir, personal_skills_dir
 
 log = logging.getLogger(__name__)
 
@@ -201,8 +203,13 @@ def _argos_root() -> Path:
 
 
 def default_tool_dirs() -> tuple[Path, ...]:
-    """ツール定義を探す既定の場所。スキルのフォルダと、利用者の追加の置き場。"""
-    return (_argos_root() / "skills", Path("~/.config/argos/router-tools").expanduser())
+    """ツール定義を探す既定の場所。標準スキル、個人スキル、個人ツールの順。
+
+    同じ名前のツールは先に読んだ方を使い、後の方は誤りとして記録する。標準を先にするのは、
+    個人の定義が知らないうちに標準のツールを置き換えないようにするため。置き換えたいときは
+    config.yaml の extensions.overrides に名前を書く（ToolRegistry の overrides）。
+    """
+    return (_argos_root() / "skills", personal_skills_dir(), personal_router_tools_dir())
 
 
 def _trusted(path: Path) -> bool:
@@ -363,16 +370,63 @@ def load_file(path: Path) -> list[ToolSpec]:
     return [parse_tool(item, path) for item in data["tools"]]
 
 
+@dataclass
+class _LoadedTools:
+    """定義ファイルを順に読んで組み立てるツール一覧と、読み飛ばし・置き換えの記録。"""
+
+    overrides: frozenset[str]
+    tools: dict[str, ToolSpec] = field(default_factory=dict)
+    errors: dict[str, str] = field(default_factory=dict)
+    # 置き換えたツール名 → 置き換えられた（先に読んだ）定義ファイル
+    replaced: dict[str, Path] = field(default_factory=dict)
+
+    def add_file(self, path: Path) -> None:
+        """定義ファイル1つを読み、ツールを足す。読めなければ誤りとして記録する。"""
+        if not _trusted(path):
+            self.errors[str(path)] = "持ち主または書き込み権限が安全でないため読みません"
+            return
+        try:
+            specs = load_file(path)
+        except ToolError as exc:
+            self.errors[str(path)] = str(exc)
+            log.warning("ツール定義を読み飛ばします: %s: %s", path, exc)
+            return
+        for spec in specs:
+            self.add_spec(spec, path)
+
+    def add_spec(self, spec: ToolSpec, path: Path) -> None:
+        """ツールを1つ足す。同じ名前は、置き換えを許した名前で1回目のときだけ後の方を使う。"""
+        existing = self.tools.get(spec.name)
+        if existing is None:
+            self.tools[spec.name] = spec
+            return
+        if spec.name in self.overrides and spec.name not in self.replaced:
+            self.replaced[spec.name] = existing.source
+            self.tools[spec.name] = spec
+            log.info("ツール %s を %s の定義で置き換えます", spec.name, path)
+            return
+        self.errors[str(path)] = f"ツール名 {spec.name} が {existing.source} と重複しています"
+        log.warning("ツール名が重複しています: %s (%s)", spec.name, path)
+
+    def report_unused_overrides(self) -> None:
+        """置き換えを許したのに置き換えなかった名前を、理由とともに記録する。"""
+        for name in sorted(self.overrides - set(self.replaced)):
+            reason = "置き換える個人のツールがないため、標準のまま使います" if name in self.tools else "その名前のツールがありません"
+            self.errors[f"extensions.overrides の {name}"] = reason
+
+
 class ToolRegistry:
     """ツール定義を置き場から読み、更新されたら読み直す。"""
 
-    def __init__(self, dirs: tuple[Path, ...] | None = None) -> None:
-        """探す場所を受け取る。省略時は既定の置き場。"""
+    def __init__(self, dirs: tuple[Path, ...] | None = None, overrides: tuple[str, ...] = ()) -> None:
+        """探す場所と、後から読んだ定義で置き換えてよいツール名を受け取る。場所の省略時は既定の置き場。"""
         self._dirs = tuple(dirs) if dirs is not None else default_tool_dirs()
+        self._overrides = frozenset(overrides)
         self._lock = threading.Lock()
         self._stamp: tuple[tuple[str, float, int], ...] | None = None
         self._tools: dict[str, ToolSpec] = {}
         self.errors: dict[str, str] = {}
+        self.replaced: dict[str, Path] = {}
 
     def _current_stamp(self, files: list[Path]) -> tuple[tuple[str, float, int], ...]:
         """ファイルの一覧と更新時刻・大きさ。変わったら読み直す。"""
@@ -392,27 +446,13 @@ class ToolRegistry:
         with self._lock:
             if stamp == self._stamp:
                 return dict(self._tools)
-            tools: dict[str, ToolSpec] = {}
-            errors: dict[str, str] = {}
+            loaded = _LoadedTools(self._overrides)
             for path in files:
-                if not _trusted(path):
-                    errors[str(path)] = "持ち主または書き込み権限が安全でないため読みません"
-                    continue
-                try:
-                    specs = load_file(path)
-                except ToolError as exc:
-                    errors[str(path)] = str(exc)
-                    log.warning("ツール定義を読み飛ばします: %s: %s", path, exc)
-                    continue
-                for spec in specs:
-                    if spec.name in tools:
-                        errors[str(path)] = f"ツール名 {spec.name} が {tools[spec.name].source} と重複しています"
-                        log.warning("ツール名が重複しています: %s (%s)", spec.name, path)
-                        continue
-                    tools[spec.name] = spec
-            self._tools, self.errors, self._stamp = tools, errors, stamp
-            log.info("ツール定義を読み込みました: %d個（読み飛ばし %d件）", len(tools), len(errors))
-            return dict(tools)
+                loaded.add_file(path)
+            loaded.report_unused_overrides()
+            self._tools, self.errors, self.replaced, self._stamp = loaded.tools, loaded.errors, loaded.replaced, stamp
+            log.info("ツール定義を読み込みました: %d個（読み飛ばし %d件）", len(loaded.tools), len(loaded.errors))
+            return dict(loaded.tools)
 
     def get(self, name: str) -> ToolSpec:
         """名前でツールを返す。なければ ToolError。"""

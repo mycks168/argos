@@ -236,7 +236,7 @@ def test_argos_tool_list_and_run(tmp_path, monkeypatch, capsys):
     registry = _registry(tmp_path)
     (tmp_path / "broken.yaml").write_text("tools: [{name: x}]", encoding="utf-8")
     (tmp_path / "broken.yaml").chmod(0o644)
-    monkeypatch.setattr(argos_tool, "ToolRegistry", lambda: registry)
+    monkeypatch.setattr(argos_tool, "ToolRegistry", lambda **_options: registry)
 
     assert argos_tool.main(["list"]) == 0
     out = capsys.readouterr().out
@@ -265,7 +265,7 @@ def test_argos_tool_list_and_run(tmp_path, monkeypatch, capsys):
 
 def test_argos_tool_list_empty(tmp_path, monkeypatch, capsys):
     """ツールが無ければ、そう出す。"""
-    monkeypatch.setattr(argos_tool, "ToolRegistry", lambda: ToolRegistry((tmp_path,)))
+    monkeypatch.setattr(argos_tool, "ToolRegistry", lambda **_options: ToolRegistry((tmp_path,)))
     assert argos_tool.main(["list"]) == 0
     assert "使えるツールはありません" in capsys.readouterr().out
 
@@ -275,7 +275,7 @@ def test_argos_tool_passes_config_yaml_to_tools(tmp_path, monkeypatch, capsys):
     config = tmp_path / "config.yaml"
     config.write_text("android:\n  url: http://100.64.0.10:8790\nlocation:\n  osrm_url: http://from-yaml\n", encoding="utf-8")
     monkeypatch.setattr(os, "environ", {"ARGOS_CONFIG_FILE": str(config), "OSRM_URL": "http://from-process"})
-    monkeypatch.setattr(argos_tool, "ToolRegistry", lambda: ToolRegistry((tmp_path / "none",)))
+    monkeypatch.setattr(argos_tool, "ToolRegistry", lambda **_options: ToolRegistry((tmp_path / "none",)))
 
     assert argos_tool.main(["list"]) == 0
     capsys.readouterr()
@@ -298,3 +298,27 @@ def test_project_config_path_does_not_depend_on_working_directory(tmp_path, monk
     monkeypatch.delenv("ARGOS_CONFIG_FILE", raising=False)
     monkeypatch.chdir(tmp_path)
     assert project_config_path() == Path(argos_tool.__file__).resolve().parents[3] / "config.yaml"
+
+
+def test_argos_tool_applies_overrides_from_config_yaml(tmp_path, monkeypatch, capsys):
+    """argos-tool は config.yaml の extensions.overrides で置き換えを許し、一覧に置き換えた定義を出す。"""
+    config = tmp_path / "config.yaml"
+    config.write_text("extensions:\n  overrides: [map_zoom]\n", encoding="utf-8")
+    monkeypatch.setattr(os, "environ", {"ARGOS_CONFIG_FILE": str(config)})
+    standard = tmp_path / "standard"
+    standard.mkdir()
+    _registry(standard)
+    personal = tmp_path / "personal/mine/router.yaml"
+    personal.parent.mkdir(parents=True)
+    personal.write_text(
+        "tools:\n  - name: map_zoom\n    description: 自分の拡大\n"
+        "    command: [\"{python}\", \"-c\", \"print(1)\"]\n    reply: 拡大したよ。\n",
+        encoding="utf-8",
+    )
+    personal.chmod(0o644)
+    monkeypatch.setattr(
+        argos_tool, "ToolRegistry", lambda **options: ToolRegistry((standard, tmp_path / "personal"), **options)
+    )
+
+    assert argos_tool.main(["list"]) == 0
+    assert f"- map_zoom(): 自分の拡大（{personal} で置き換え）" in capsys.readouterr().out

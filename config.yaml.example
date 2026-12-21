@@ -65,6 +65,9 @@ router:
   timeout_seconds: 0.8
   tool_dirs: []           # 空なら skills/*/router.yaml と ~/.config/argos/router-tools/*.yaml
   history_limit: 5        # ARGOSだけで済ませた会話を、次のエージェント依頼に付ける件数
+extensions:
+  # 個人スキル（~/.config/argos/skills）・個人ツールで置き換える標準ツールの名前（docs/basic_design.md「高速振り分けとツール置き場」）
+  overrides: []
 runtime:
   dry_run: false
 wakeword:
