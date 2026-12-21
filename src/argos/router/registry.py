@@ -3,8 +3,8 @@
 高速振り分け（argos.router.fast_router）と、エージェント向けの `argos-tool` コマンドの両方が
 このモジュールを通してツールを動かす。引数の検証、実行するコマンド、ログを1か所にそろえるため。
 
-ツールは、スキルのフォルダの `router.yaml` と、追加の置き場（既定 `~/.config/argos/router-tools/*.yaml`）
-に書く。ファイルの更新時刻を見て読み直すので、ツールを足しても ARGOS の再起動は要らない。
+ツールは、標準スキル・個人スキル（`~/.config/argos/skills`）のフォルダの `router.yaml` と、
+個人ツールの置き場（`~/.config/argos/router-tools/*.yaml`）に書く。ファイルの更新時刻を見て読み直すので、ツールを足しても ARGOS の再起動は要らない。
 """
 
 from __future__ import annotations
@@ -23,6 +23,8 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+
+from argos.extension_paths import personal_router_tools_dir, personal_skills_dir
 
 log = logging.getLogger(__name__)
 
@@ -201,8 +203,12 @@ def _argos_root() -> Path:
 
 
 def default_tool_dirs() -> tuple[Path, ...]:
-    """ツール定義を探す既定の場所。スキルのフォルダと、利用者の追加の置き場。"""
-    return (_argos_root() / "skills", Path("~/.config/argos/router-tools").expanduser())
+    """ツール定義を探す既定の場所。標準スキル、個人スキル、個人ツールの順。
+
+    同じ名前のツールは先に読んだ方を使い、後の方は誤りとして記録する。標準を先にするのは、
+    個人の定義が知らないうちに標準のツールを置き換えないようにするため。
+    """
+    return (_argos_root() / "skills", personal_skills_dir(), personal_router_tools_dir())
 
 
 def _trusted(path: Path) -> bool:

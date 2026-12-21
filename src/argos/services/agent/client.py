@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Protocol
 
 from argos.config import AgentSlot, Settings, resolve_agent_slot_model
+from argos.extension_paths import personal_skills_dir
 from argos.services.agent.prompt_state import SystemPromptStateStore
 from argos.services.antigravity import AntigravityCliClient
 from argos.services.claude.cli import ClaudeCliClient
@@ -361,13 +362,7 @@ def _load_system_prompt(settings: Settings) -> str:
 
 def _default_system_prompt(settings: Settings) -> str:
     """既定システム指示を返す。ARGOS_AGENT_DEFAULT_SYSTEM_PROMPT で全文を差し替えられる。"""
-    skills_dir = settings.agent.skills_dir.strip()
-    skill_lines = ""
-    if skills_dir:
-        skill_lines = (
-            f"\n- 最初に利用可能なスキル一覧として `{skills_dir}` に目を通す。"
-            "依頼がスキルに該当する場合は、該当する `SKILL.md` を読んで従う。"
-        )
+    skill_lines = _skill_instructions(settings)
     override = settings.agent.default_system_prompt.strip()
     if override:
         return f"{override}{skill_lines}"
@@ -383,6 +378,27 @@ def _default_system_prompt(settings: Settings) -> str:
         "図や表を出すときも、要点は必ず地の文で短く話す。地の文には強調などの装飾記号をなるべく使わない。\n"
         "- 作業では既存リポジトリの方針を優先し、勝手にコミットしない。"
         f"{skill_lines}"
+    )
+
+
+def _skill_dirs(settings: Settings) -> tuple[str, ...]:
+    """エージェントに知らせるスキルの置き場。標準の置き場と、作られていれば個人の置き場。"""
+    dirs = [settings.agent.skills_dir.strip()]
+    personal = personal_skills_dir()
+    if personal.is_dir():
+        dirs.append(str(personal))
+    return tuple(directory for directory in dirs if directory)
+
+
+def _skill_instructions(settings: Settings) -> str:
+    """スキルの置き場を読むよう求める指示の行を返す。置き場がなければ空文字。"""
+    dirs = _skill_dirs(settings)
+    if not dirs:
+        return ""
+    listed = "と".join(f"`{directory}`" for directory in dirs)
+    return (
+        f"\n- 最初に利用可能なスキル一覧として {listed} に目を通す。"
+        "依頼がスキルに該当する場合は、該当する `SKILL.md` を読んで従う。"
     )
 
 

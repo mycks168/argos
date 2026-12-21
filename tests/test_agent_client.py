@@ -235,6 +235,29 @@ def test_build_agent_prompt_adds_env_and_file_prompt(tmp_path):
     assert "/tmp/skills" in prompt
 
 
+def test_build_agent_prompt_lists_personal_skills_dir(monkeypatch, tmp_path):
+    """個人スキルの置き場があれば、標準の置き場と並べて読むよう指示する。"""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    personal = tmp_path / ".config/argos/skills"
+    personal.mkdir(parents=True)
+
+    prompt = build_agent_prompt("お願い", _settings())
+
+    assert f"`/opt/argos/skills`と`{personal}` に目を通す" in prompt
+
+
+def test_build_agent_prompt_skips_missing_personal_skills_dir(monkeypatch, tmp_path):
+    """個人スキルの置き場が無ければ指示に入れず、標準の置き場も空ならスキルの行自体を出さない。"""
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+    standard_only = build_agent_prompt("お願い", _settings())
+    without_skills = build_agent_prompt("お願い", Settings(**{**_settings().__dict__, "agent_skills_dir": ""}))
+
+    assert "`/opt/argos/skills` に目を通す" in standard_only
+    assert ".config/argos/skills" not in standard_only
+    assert "スキル一覧" not in without_skills
+
+
 def test_system_prompt_agent_client_wraps_ask_once(tmp_path):
     """共通プロンプトラッパーは同一スロットの初回だけ指示を付与する。"""
 

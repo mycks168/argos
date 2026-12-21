@@ -300,7 +300,8 @@ Runner起動時に状態ディレクトリへ `running`/`queued` のジョブが
 
 天気予報は `dashboard-overlay` の `weather_forecast` を使う。雨雲の実況・短時間予測を出す `rain_radar` と分離し、それぞれの説明にも区別を記す。`place`（任意の地名）と `period`（today/tomorrow/week、既定today）を受け、現在地または国土地理院の住所検索で得た座標からOpen-Meteoの7日間の日別予報を取得する（[API仕様](https://open-meteo.com/en/docs)）。天気コード・最高最低気温・時間別降水確率の1日最大値をMarkdown表で中央に表示し、取得日時・日本時間・出典を付ける。欠測は「—」。地名省略時に現在地を取得できなければ、雨雲レーダーの `default_location()` を共用し、環境変数 `ARGOS_DASHBOARD_RAIN_RADAR_DEFAULT` → 設定 `dashboard.rain_radar_default` → 東京の順で取得する（`ARGOS_CONFIG_FILE` も共通）。設定地点名を画面・返事に使い、現在地と偽らない。明示地名の検索失敗は代替せずエージェントへ渡す。接続先は固定HTTPS、API取得8秒、ツール全体20秒。ダッシュボードへの表示は既存Bearer認証を使う。キャッシュ・自動更新なし。Open-Meteo無料APIの非商用条件に留意し、商用配布時は契約・提供元を見直す。
 
-- ツールは、各スキルのフォルダの `router.yaml` と、`~/.config/argos/router-tools/*.yaml` に書く（`router.tool_dirs`、`ARGOS_ROUTER_TOOL_DIRS` はセミコロン区切りで、指定すれば既定の場所の代わりに使う）。1つのフォルダで、エージェント向けの `SKILL.md` と、高速振り分け向けの `router.yaml` を並べる。
+- ツールは、標準スキル（`skills/`）と個人スキル（`~/.config/argos/skills/`）の各フォルダの `router.yaml` と、個人ツールの置き場 `~/.config/argos/router-tools/*.yaml` に書く。この順に読み、同じ名前のツールは先に読んだ方を使って、後の方は重複の誤りとして読み飛ばす（個人の定義が知らないうちに標準を置き換えないため）。`router.tool_dirs`（`ARGOS_ROUTER_TOOL_DIRS`、セミコロン区切り）を指定すれば、既定の場所の代わりに使う。1つのフォルダで、エージェント向けの `SKILL.md` と、高速振り分け向けの `router.yaml` を並べる。
+- 個人スキルは、利用者が自分の機能を足すための置き場で、ARGOS のリポジトリの外にあるので更新しても消えない。置き場の場所は固定で、設定では変えない（ツールの登録とエージェントへの指示が同じ場所を見るようにするため。`argos.extension_paths`）。
 - 発話のたびに定義ファイルの一覧・更新時刻・大きさを確かめ、変わっていたら読み直す。ツールを足しても ARGOS の再起動は要らない。
 - 書き間違いのあるファイルは、そのファイルだけ読み飛ばし、理由をログと `argos-tool list` に出す。同じ名前のツールは、先に読んだほうを使う。
 - 定義はコマンドを実行する設定なので、ARGOSを動かすユーザーが持ち主で、グループ・他人が書き込めないファイルだけを読む。
@@ -893,7 +894,7 @@ ARGOS_TTS_DELIMITERS=。！？!?、，
 
 Argos が管理するセッションIDは `ARGOS_AGENT_STATE_PATH` に保存する。既定値は `~/.argos/agent-sessions.json` とする。これはCodexの設定ではなくArgos自身の状態なので、`CODEX_HOME` には保存しない。旧 `CODEX_HOME/argos-sessions.json` が存在する場合は互換のため読み込み、保存は新しい `ARGOS_AGENT_STATE_PATH` へ行う。
 
-ARGOS は各スロットの会話開始時だけ、車載音声アシスタントとしての振る舞い、短い日本語回答、画面で使える表現（Markdown、mermaidの図、SVG、画像）と読み上げとの使い分け、スキル配置場所などの共通システム指示をエージェントへ付与する。注入済み状態は `ARGOS_AGENT_SYSTEM_PROMPT_STATE_PATH` に保存し、同じスロットの2回目以降の発話では通常のユーザー発話だけを送る。`/reset` で現在スロットを新規会話にした場合は注入済み状態も消し、次の発話で再度システム指示を付与する。追加指示は `ARGOS_AGENT_SYSTEM_PROMPT` または `ARGOS_AGENT_SYSTEM_PROMPT_FILE` で指定でき、スキル配置場所は `ARGOS_AGENT_SKILLS_DIR` で指定する。組み込みの車載向け既定指示そのものを差し替えたい場合は `ARGOS_AGENT_DEFAULT_SYSTEM_PROMPT` に全文を設定する（別用途へ転用する際に使う。空なら既定文面を使う）。
+ARGOS は各スロットの会話開始時だけ、車載音声アシスタントとしての振る舞い、短い日本語回答、画面で使える表現（Markdown、mermaidの図、SVG、画像）と読み上げとの使い分け、スキル配置場所などの共通システム指示をエージェントへ付与する。注入済み状態は `ARGOS_AGENT_SYSTEM_PROMPT_STATE_PATH` に保存し、同じスロットの2回目以降の発話では通常のユーザー発話だけを送る。`/reset` で現在スロットを新規会話にした場合は注入済み状態も消し、次の発話で再度システム指示を付与する。追加指示は `ARGOS_AGENT_SYSTEM_PROMPT` または `ARGOS_AGENT_SYSTEM_PROMPT_FILE` で指定でき、スキル配置場所は `ARGOS_AGENT_SKILLS_DIR` で指定する。個人スキルの置き場 `~/.config/argos/skills` があれば、標準の置き場と並べて指示に入れる（会話の開始時に置き場があるかを確かめる）。組み込みの車載向け既定指示そのものを差し替えたい場合は `ARGOS_AGENT_DEFAULT_SYSTEM_PROMPT` に全文を設定する（別用途へ転用する際に使う。空なら既定文面を使う）。
 
 Codex固有の `CODEX_HOME` は `ARGOS_CODEX_HOME` で全体設定として指定する。`ARGOS_CODEX_MODEL` はスロットにモデルがない場合の後方互換フォールバックとして扱う。
 
