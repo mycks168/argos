@@ -63,6 +63,32 @@ def test_registry_local(registry: ConsoleRegistry, monkeypatch: pytest.MonkeyPat
     registry.close()
 
 
+def test_registry_single_observer_hides_pending_turn(registry: ConsoleRegistry, monkeypatch: pytest.MonkeyPatch) -> None:
+    """回収を引き受けられるのは1画面だけで、回収中はほかの画面へ回収待ちを伝えない。"""
+    terminal, client = Mock(), Mock()
+    terminal.is_closed = False
+    terminal.read.return_value = TerminalChunk(b"", 0, False)
+    client.has_pending_manual_turn.return_value = True
+    client.background_ids.return_value = ()
+    monkeypatch.setattr("argos.services.agent.console_registry.ClaudeTmuxClient", Mock(return_value=client))
+    monkeypatch.setattr("argos.services.agent.console_registry.TerminalPty", Mock(return_value=terminal))
+    monkeypatch.setattr("argos.services.agent.console_registry.run_tmux", Mock())
+    opened = registry.execute(OpenConsole("試験", "claude", TerminalSize(90, 30)))
+    assert isinstance(opened, ConsoleOpened)
+    read = ReadConsole(opened.connection_id, 0)
+
+    assert registry.execute(read) == ConsoleRead(0, "", False, has_pending_turn=True)
+    with registry.observation("試験", "claude") as is_owner:
+        assert is_owner is True
+        with registry.observation("試験", "claude") as is_second_owner:
+            assert is_second_owner is False
+        assert registry.execute(read) == ConsoleRead(0, "", False, has_pending_turn=False)
+    assert registry.execute(read) == ConsoleRead(0, "", False, has_pending_turn=True)
+    with registry.observation("試験", "claude") as is_owner_again:
+        assert is_owner_again is True
+    registry.close()
+
+
 def test_registry_limits_and_modes(registry: ConsoleRegistry, monkeypatch: pytest.MonkeyPatch) -> None:
     """未定義・従来方式・接続上限を明示的に拒否する。"""
     with pytest.raises(ValueError):
