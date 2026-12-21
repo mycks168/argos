@@ -23,6 +23,9 @@ from argos.services.tts.chunker import TextChunker
 
 log = logging.getLogger(__name__)
 
+# 1文を読み終えて、次の文がこの秒数来なければ「考え中」に戻す。文の間の短い切れ目で表示がちらつかないようにする。
+SPEAKING_GAP_SECONDS = 0.5
+
 
 class SpeechController:
     """TTS合成・再生と、その中断制御・ミュート・LCD表示を担う。"""
@@ -300,10 +303,18 @@ class SpeechController:
             log.exception("端末ターンのTTSに失敗しました")
             return None
 
+    def _next_tts_chunk(self, tts_queue: queue.Queue[str | None], generation: int) -> str | None:
+        """次の文を待つ。しばらく来なければ、エージェントがまだ考えているとして「考え中」に戻す。"""
+        try:
+            return tts_queue.get(timeout=SPEAKING_GAP_SECONDS)
+        except queue.Empty:
+            self._status.set(generation, "thinking")
+            return tts_queue.get()
+
     def _tts_worker(self, tts_queue: queue.Queue[str | None], generation: int, slot_key: str = "") -> None:
         """TTS チャンクを順に合成して再生する。"""
         while True:
-            chunk = tts_queue.get()
+            chunk = self._next_tts_chunk(tts_queue, generation)
             if chunk is None:
                 return
             if self._current_generation() != generation:
@@ -316,7 +327,7 @@ class SpeechController:
                 self._drain_tts_queue(tts_queue)
                 return
             self._show_lcd(chunk)
-            self._status.set(generation, "speaking", "読み上げ中")
+            self._status.set(generation, "speaking")
             try:
                 normalized = self._tts_filter.normalize(chunk)
             except Exception as exc:

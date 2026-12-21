@@ -18,11 +18,7 @@ import threading
 from typing import Callable
 
 from argos.services.dashboard.state import DashboardState
-
-
-READY = ("ready", "待機中")
-LOCKED = ("locked", "ロック中")
-ALERT = ("alert", "警戒中")
+from argos.services.dashboard.status_labels import StatusCode, status_label
 
 
 class StatusController:
@@ -51,13 +47,13 @@ class StatusController:
         with self._lock:
             return self._generation
 
-    def set(self, token: int, code: str, label: str) -> None:
+    def set(self, token: int, code: StatusCode) -> None:
         """指定世代が現行なら前景状態を反映する。stale な世代は無視する。"""
         with self._lock:
             if token != self._generation:
                 return
             self._active = True
-            self._write_locked(code, label)
+            self._write_locked(code)
 
     def finish(self, token: int) -> None:
         """前景対話の完了。まだ現行世代なら休止状態へ戻す。stale なら何もしない。"""
@@ -94,24 +90,24 @@ class StatusController:
         with self._lock:
             self._alert = True
             if not self._active:
-                self._write_locked(*ALERT)
+                self._write_locked("alert")
 
-    def set_display(self, code: str, label: str) -> None:
+    def set_display(self, code: StatusCode) -> None:
         """世代に依存しない一過性の状態表示(起動中、処理エラーなど)。"""
         with self._lock:
-            self._write_locked(code, label)
+            self._write_locked(code)
 
     def _apply_resting_locked(self) -> None:
         """認証状態と警戒フラグから休止状態を決めて反映する。"""
         if self._is_authenticated():
             self._alert = False
-            self._write_locked(*READY)
+            self._write_locked("ready")
         elif self._alert:
-            self._write_locked(*ALERT)
+            self._write_locked("alert")
         else:
-            self._write_locked(*LOCKED)
+            self._write_locked("locked")
 
-    def _write_locked(self, code: str, label: str) -> None:
+    def _write_locked(self, code: StatusCode) -> None:
         """状態コードが変化する場合だけ状態ストアへ反映する。
 
         キャッシュではなく実状態を参照するため、外部イベントAPIやテストが直接
@@ -119,4 +115,4 @@ class StatusController:
         """
         if code == self._state.status_code():
             return
-        self._state.set_status(code, label)
+        self._state.set_status(code, status_label(code))

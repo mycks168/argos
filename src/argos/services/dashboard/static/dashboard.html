@@ -1228,7 +1228,7 @@
       </div>
 
       <div id="status" class="status" data-code="ready">
-        <span class="status-dot"></span><span id="status-label">待機中</span>
+        <span class="status-dot"></span><span id="status-label"></span>
       </div>
 
       <div class="agent-selector-wrap">
@@ -1363,6 +1363,12 @@
     const overlayCloseButtons = Array.from(document.querySelectorAll(".overlay-close"));
     const screensaverTimeoutMs = Math.max(0, Number(__ARGOS_DASHBOARD_SCREENSAVER_SECONDS__) * 1000);
     const defaultFontSize = __ARGOS_DASHBOARD_DEFAULT_FONT_SIZE__;
+    // 状態の表示名は本体と同じ表を使い、本体の画面と表示をそろえる。
+    const statusLabels = __ARGOS_STATUS_LABELS__;
+    statusLabel.textContent = statusLabels.ready;
+    // 1文を読み終えて、次の文がこの時間来なければ「考え中」に戻す。文の間の短い切れ目でちらつかないようにする。
+    const speakingGapMs = 500;
+    let speakingGapTimer = 0;
     const fontSizeStorageKey = "argos-dashboard-font-size";
     const spNotificationSeenAtStorageKey = "argos-sp-notification-seen-at";
     const fontSizeOptions = new Set(["small", "medium", "large", "xlarge"]);
@@ -1695,17 +1701,14 @@
       currentAgentSlotBusy = Boolean(activeAgentSlot?.busy);
       slotAudio.select(currentAgentSlotKey);
       syncVoiceState();
-      const browserStatus = {
-        recording: {code: "listening", label: "録音中"},
-        processing: {code: "thinking", label: "音声を処理中"},
-        playing: {code: "speaking", label: "回答を再生中"},
-      }[voiceState] || (hostPttRecording ? {code: "listening", label: "録音中"} : null);
-      const displayStatus = browserStatus || (
+      const browserStatusCode = {recording: "listening", processing: "thinking", playing: "speaking"}[voiceState]
+        || (hostPttRecording ? "listening" : "");
+      const displayStatus = browserStatusCode ? statusFor(browserStatusCode) : (
         currentAgentSlotBusy && state.status.code === "ready"
-          ? {code: "thinking", label: "考え中"}
+          ? statusFor("thinking")
           : ((state.status.code === "speaking" && !currentAgentSlotBusy) || (
               state.status.code === "thinking" && inFlightTextSlots.size > 0 && !isSlotTurnInFlight(currentAgentSlotKey))
-            ? {code:"ready", label:"待機中"} : state.status)
+            ? statusFor("ready") : state.status)
       );
       status.dataset.code = displayStatus.code;
       document.body.dataset.statusCode = displayStatus.code || "ready";
@@ -2078,11 +2081,11 @@
       if (nextState === "recording") {
         status.dataset.code = "listening";
         document.body.dataset.statusCode = "listening";
-        statusLabel.textContent = "録音中";
+        statusLabel.textContent = statusLabels.listening;
       } else if (nextState === "idle" && status.dataset.code === "listening") {
         status.dataset.code = "ready";
         document.body.dataset.statusCode = "ready";
-        statusLabel.textContent = "待機中";
+        statusLabel.textContent = statusLabels.ready;
       }
       voiceInputButton.dataset.state = nextState;
       const labels = {
@@ -2098,8 +2101,28 @@
     // 端末の処理中とブラウザの実再生を、選択中スロットについて判定する。
     function syncVoiceState() {
       if (voiceState === "recording") return;
-      setVoiceState(voicePlaybackState === "playing" ? "playing"
-        : (isSlotTurnInFlight(currentAgentSlotKey) ? "processing" : "idle"));
+      const nextState = nextVoiceState();
+      if (voiceState === "playing" && nextState === "processing") {
+        if (!speakingGapTimer) speakingGapTimer = setTimeout(finishSpeakingGap, speakingGapMs);
+        return;
+      }
+      clearTimeout(speakingGapTimer);
+      speakingGapTimer = 0;
+      setVoiceState(nextState);
+    }
+    function nextVoiceState() {
+      return voicePlaybackState === "playing" ? "playing"
+        : (isSlotTurnInFlight(currentAgentSlotKey) ? "processing" : "idle");
+    }
+    // 次の文が来ないまま待ち時間が過ぎたら、読み上げ中から考え中（または待機中）へ切り替える。
+    function finishSpeakingGap() {
+      speakingGapTimer = 0;
+      if (voiceState !== "playing") return;
+      setVoiceState(nextVoiceState());
+      if (latestState) render(latestState);
+    }
+    function statusFor(code) {
+      return {code, label: statusLabels[code] || code};
     }
     function cancelBrowserAudio() {
       slotAudio.cancel();

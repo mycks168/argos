@@ -35,6 +35,7 @@ from argos.services.dashboard.settings_config import (
     save_settings_form,
 )
 from argos.services.dashboard.state import DashboardState
+from argos.services.dashboard.status_labels import STATUS_LABELS
 from argos.services.dashboard.terminal_stream_endpoint import is_valid_turn_id, serve_terminal_stream
 from argos.services.dashboard.tls import ensure_self_signed_certificate
 from argos.services.dashboard.websocket_channel import ServerWebSocket
@@ -108,6 +109,11 @@ class DashboardTlsConfig:
 
 
 DEFAULT_DASHBOARD_TLS_CONFIG = DashboardTlsConfig()
+
+
+def _status_labels_json() -> str:
+    """状態の表示名の表を、画面のスクリプトへ埋め込める JSON にする。"""
+    return json.dumps(STATUS_LABELS, ensure_ascii=True)
 
 
 def _normalize_font_size(value: str) -> str:
@@ -658,6 +664,7 @@ def _create_handler(
             html_text = html_text.replace("__ARGOS_DASHBOARD_SP_NOTICE_SECONDS__", json.dumps(sp_notice_seconds))
             html_text = html_text.replace("__ARGOS_DASHBOARD_DEFAULT_FONT_SIZE__", json.dumps(_normalize_font_size(default_font_size)))
             html_text = html_text.replace("__ARGOS_DASHBOARD_LAYOUT__", json.dumps(layout))
+            html_text = html_text.replace("__ARGOS_STATUS_LABELS__", _status_labels_json())
             html_text = html_text.replace(
                 "__ARGOS_IDLE_CONFIG__",
                 json.dumps({"url": idle_url, "timeoutMs": screensaver_seconds * 1000}, ensure_ascii=True).replace("<", "\\u003c"),
@@ -694,6 +701,7 @@ def _create_handler(
                 "__ARGOS_DASHBOARD_TOKEN__",
                 json.dumps(token, ensure_ascii=False),
             )
+            html_text = html_text.replace("__ARGOS_STATUS_LABELS__", _status_labels_json())
             html_text = html_text.replace(
                 "__ARGOS_IDLE_CONFIG__",
                 json.dumps({"url": idle_url, "timeoutMs": screensaver_seconds * 1000}, ensure_ascii=True).replace("<", "\\u003c"),

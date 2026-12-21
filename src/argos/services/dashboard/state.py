@@ -12,6 +12,7 @@ from copy import deepcopy
 from datetime import datetime
 from typing import Any
 
+from argos.services.dashboard.status_labels import status_label
 from argos.services.response_text import strip_citations
 
 log = logging.getLogger(__name__)
@@ -41,7 +42,7 @@ class DashboardState:
         self._notification_listeners: list[Callable[[dict[str, Any]], None]] = []
         self._subscribers: set[queue.Queue[int]] = set()
         self._revision = 0
-        self._status = {"code": "ready", "label": "待機中", "updated_at": _now_iso()}
+        self._status = {"code": "ready", "label": status_label("ready"), "updated_at": _now_iso()}
         self._agent = {"name": "", "provider": "", "usage_provider": "", "updated_at": _now_iso()}
         self._slots: dict[str, dict[str, Any]] = {}
         self._slot_order: list[str] = []
