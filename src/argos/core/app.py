@@ -295,7 +295,8 @@ class ArgosApp:
         self._utterance_stream_lock = threading.Lock()
         # 高速振り分け。ツール置き場は発話のたびに更新を確かめるので、ツールを足しても再起動は要らない。
         self._tool_registry = ToolRegistry(
-            tuple(Path(d).expanduser() for d in settings.router.tool_dirs) if settings.router.tool_dirs else None
+            tuple(Path(d).expanduser() for d in settings.router.tool_dirs) if settings.router.tool_dirs else None,
+            overrides=settings.extensions.overrides,
         )
         self._fast_router: FastRouter | None = (
             FastRouter(

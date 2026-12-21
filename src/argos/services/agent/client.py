@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Protocol
 
 from argos.config import AgentSlot, Settings, resolve_agent_slot_model
-from argos.extension_paths import personal_skills_dir
+from argos.extensions import personal_skills_dir
 from argos.services.agent.prompt_state import SystemPromptStateStore
 from argos.services.antigravity import AntigravityCliClient
 from argos.services.claude.cli import ClaudeCliClient

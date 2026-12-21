@@ -179,6 +179,13 @@ class RouterSettings:
 
 
 @dataclass(frozen=True)
+class ExtensionsSettings:
+    """個人拡張の設定値。"""
+
+    overrides: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class DashboardSettings:
     """HDMI ダッシュボードの設定値。"""
 

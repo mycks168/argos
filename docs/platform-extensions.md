@@ -30,7 +30,7 @@ ARGOS本体を、自分のサービスや車載機器の構成を知らなくて
 | 音声会話・スロット・端末接続 | `src/argos/core/`、STT/TTS/agentサービス、Terminal API | 本体の中核。機器・提供元の実装はアダプターとして分離する |
 | 画面・通知・認証 | dashboard、notice、auth | 本体の共通機能。追加機能も共通の表示・通知口を使う |
 | 現在地 | `services/dashboard/location.py` がlocal/remoteを条件分岐。`server.py` の `/api/location` が直接呼ぶ | 情報を読む共通機能へ分離。標準はgpsd、個別JSON形式は外側で変換する |
-| ツールの登録と実行 | `router/registry.py`、`argos-tool` | 共通基盤は既存。標準と個人用の同名ツールは先勝ちで、明示的な差し替えがない |
+| ツールの登録と実行 | `router/registry.py`、`argos-tool` | 共通基盤は既存。標準と個人用の同名ツールは先勝ちで、`extensions.overrides` で名前を指定したものだけ差し替える |
 | 高速振り分け | `router/fast_router.py`、本体の `_route_with_tools` | 実行の入口の一つ。エージェントと同じツールを使う構造を維持する |
 | タイマー | 同梱スキルのコマンドとsystemdユーザータイマー | 標準同梱候補。本体共通の通知・表示口で完結できる |
 | Google Tasks・情報収集 | 個人用ツール、定期ジョブ | 任意拡張。アカウント、対象テーマ、地域、配信時刻は個人設定 |
@@ -43,6 +43,7 @@ ARGOS本体を、自分のサービスや車載機器の構成を知らなくて
 スキルを伴わないツール定義を置く `~/.config/argos/router-tools/*.yaml`。
 個人スキルの置き場は標準の `/opt/argos/skills` と並べてエージェントへ知らせる。
 同名ツールは標準を先に読み、後から読んだ個人側を採用せずエラーとしている。
+`extensions.overrides` に名前を書いたツールだけ、個人側の定義で置き換える。
 
 ### 実装を追って確認した差
 

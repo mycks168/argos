@@ -17,6 +17,7 @@ import json
 import os
 import sys
 
+from argos.extensions import tool_overrides
 from argos.router.registry import ToolError, ToolRegistry
 from argos.yaml_config import project_environment
 
@@ -31,6 +32,8 @@ def _describe(registry: ToolRegistry) -> str:
             for p in spec.params
         )
         mark = "（実行前に利用者へ確認）" if spec.safety == "confirm" else ""
+        if spec.name in registry.replaced:
+            mark += f"（{spec.source} で置き換え）"
         lines.append(f"- {spec.name}({params}): {spec.description}{mark}")
     for path, error in registry.errors.items():
         lines.append(f"! 読み飛ばし {path}: {error}")
@@ -53,7 +56,7 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
         return 2
-    registry = ToolRegistry()
+    registry = ToolRegistry(overrides=tool_overrides(os.environ))
 
     if options.command == "list":
         if options.json:

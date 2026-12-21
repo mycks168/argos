@@ -10,7 +10,8 @@ from pathlib import Path
 
 from argos.yaml_config import apply_yaml_environment
 from argos.agent_slot_options import slot_execution_mode, slot_tmux_timeout
-from argos.config_groups import AcknowledgementSettings, AgentProgressSettings, AgentRunnerSettings, AgentSettings, AgentUsageSettings, AndroidNoticeSettings, AntigravitySettings, AudioSettings, AuthSettings, CodexSettings, ConversationHistorySettings, ConversationMemorySettings, DashboardSettings, GreetingSettings, HermesSettings, KokoroSettings, LcdSettings, NoticeSettings, PttSettings, RemoteLocationSettings, RouterSettings, StartupSettings, SttSettings, TtsSettings, VoicevoxSettings, WakewordSettings, WhisperSettings, group_from_flat
+from argos.config_groups import AcknowledgementSettings, AgentProgressSettings, AgentRunnerSettings, AgentSettings, AgentUsageSettings, AndroidNoticeSettings, AntigravitySettings, AudioSettings, AuthSettings, CodexSettings, ConversationHistorySettings, ConversationMemorySettings, DashboardSettings, ExtensionsSettings, GreetingSettings, HermesSettings, KokoroSettings, LcdSettings, NoticeSettings, PttSettings, RemoteLocationSettings, RouterSettings, StartupSettings, SttSettings, TtsSettings, VoicevoxSettings, WakewordSettings, WhisperSettings, group_from_flat
+from argos.extensions import tool_overrides
 from argos.hardware.input_profiles import InputProfile, parse_profiles
 from argos.services.wakeword.verification import WakewordVerifyMode, parse_verify_mode
 
@@ -366,6 +367,7 @@ class Settings:
     router_timeout_seconds: float = 0.8
     router_tool_dirs: tuple[str, ...] = ()
     router_history_limit: int = 5
+    extensions_overrides: tuple[str, ...] = ()
     # 相槌を打つまでに続く無音の長さ（ミリ秒）。0なら stt-gateway の既定に任せる。
     stt_gateway_backchannel_silence_ms: int = 0
     tts_cache_enabled: bool = True
@@ -467,6 +469,11 @@ class Settings:
     def router(self) -> RouterSettings:
         """高速振り分けの設定値をまとめて返す。"""
         return group_from_flat(RouterSettings, self, "router_")
+
+    @property
+    def extensions(self) -> ExtensionsSettings:
+        """個人拡張の設定値をまとめて返す。"""
+        return group_from_flat(ExtensionsSettings, self, "extensions_")
 
     @property
     def dashboard(self) -> DashboardSettings:
@@ -856,6 +863,7 @@ def load_settings() -> Settings:
         router_timeout_seconds=min(5.0, max(0.1, float(os.environ.get("ARGOS_ROUTER_TIMEOUT_SECONDS", "0.8")))),
         router_tool_dirs=_router_tool_dirs(),
         router_history_limit=min(20, max(0, int(os.environ.get("ARGOS_ROUTER_HISTORY_LIMIT", "5")))),
+        extensions_overrides=tool_overrides(os.environ),
         stt_gateway_backchannel_silence_ms=_stt_backchannel_silence_ms(),
         tts_filter_url=os.environ.get("TTS_FILTER_URL", ""),
         tts_filter_token=os.environ.get("TTS_FILTER_BEARER_TOKEN", ""),

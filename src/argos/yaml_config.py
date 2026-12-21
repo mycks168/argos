@@ -55,6 +55,7 @@ LIST_MAPPINGS = {
     ("audio", "yield_to_apps"): ("AUDIO_YIELD_TO_APPS", ","),
     ("wakeword", "aliases"): ("ARGOS_WAKEWORD_ALIASES", ","),
     ("router", "tool_dirs"): ("ARGOS_ROUTER_TOOL_DIRS", ";"),
+    ("extensions", "overrides"): ("ARGOS_EXTENSIONS_OVERRIDES", ";"),
     ("agent", "progress_start_phrases"): ("ARGOS_AGENT_PROGRESS_START_PHRASES", ";"),
     ("agent", "progress_wait_phrases"): ("ARGOS_AGENT_PROGRESS_WAIT_PHRASES", ";"),
     ("stt", "backchannel_phrases"): ("STT_GATEWAY_BACKCHANNEL_PHRASES", ";"),

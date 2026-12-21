@@ -183,16 +183,20 @@ def test_router_disabled_in_dry_run_and_created_when_enabled(monkeypatch):
     app = ArgosApp(settings)
     assert app._fast_router is not None
     assert app._tool_registry.tools() == {}
+    overridden = ArgosApp(dataclasses.replace(settings, extensions_overrides=("map_zoom",)))
+    assert overridden._tool_registry._overrides == frozenset({"map_zoom"})
 
 
 def test_load_router_settings(monkeypatch):
     """router.* の設定を読み、不正なモードはエラーにする。"""
     for name in ("ARGOS_ROUTER_ENABLED", "ARGOS_ROUTER_MODE", "ARGOS_ROUTER_URL", "ARGOS_ROUTER_MODEL",
-                 "ARGOS_ROUTER_TIMEOUT_SECONDS", "ARGOS_ROUTER_TOOL_DIRS", "ARGOS_ROUTER_HISTORY_LIMIT"):
+                 "ARGOS_ROUTER_TIMEOUT_SECONDS", "ARGOS_ROUTER_TOOL_DIRS", "ARGOS_ROUTER_HISTORY_LIMIT",
+                 "ARGOS_EXTENSIONS_OVERRIDES"):
         monkeypatch.delenv(name, raising=False)
     settings = load_settings()
     assert (settings.router_enabled, settings.router_mode, settings.router_model) == (False, "shadow", "gemma4:e4b")
     assert settings.router_tool_dirs == () and settings.router_history_limit == 5
+    assert settings.extensions.overrides == ()
 
     monkeypatch.setenv("ARGOS_ROUTER_ENABLED", "true")
     monkeypatch.setenv("ARGOS_ROUTER_MODE", "Active")
@@ -200,7 +204,9 @@ def test_load_router_settings(monkeypatch):
     monkeypatch.setenv("ARGOS_ROUTER_TIMEOUT_SECONDS", "99")
     monkeypatch.setenv("ARGOS_ROUTER_TOOL_DIRS", "~/a; /b")
     monkeypatch.setenv("ARGOS_ROUTER_HISTORY_LIMIT", "100")
+    monkeypatch.setenv("ARGOS_EXTENSIONS_OVERRIDES", "map_zoom;car_navigate")
     settings = load_settings()
+    assert settings.extensions.overrides == ("map_zoom", "car_navigate")
     assert settings.router_enabled and settings.router_mode == "active"
     assert settings.router_url == "http://ollama-host:11434"
     assert settings.router_timeout_seconds == 5.0
