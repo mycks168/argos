@@ -5,13 +5,13 @@ description: ARGOSのリマインダーを登録、一覧、削除する。ユ�
 
 # ARGOS Reminder
 
-`~/argos-reminder` のCLIでARGOSへ通知するリマインダーを管理する。
+同梱サービス `/opt/argos/services/argos-reminder` のCLIで、ARGOSへ通知するリマインダーを管理する。
 
 ## 基本ルール
 
-- コマンドは `~/argos-reminder` で `uv run argos-reminder ...` として実行する。
+- コマンドは `/opt/argos/services/argos-reminder` に移動してから `uv run argos-reminder ...` として実行する（`cd /opt/argos/services/argos-reminder && uv run argos-reminder list` のように）。
 - 実行後のリマインダーIDは、ユーザーに求められた場合だけ伝える。通常は読み上げない。
-- `.env` にはBearer tokenが入るため、内容を表示しない。
+- `/opt/argos/services/argos-reminder/.env` にはBearer tokenが入るため、内容を表示しない。
 - `argos-reminder.service` が常駐して期限到達や位置到着を検出する。登録だけならサービス再起動は不要。
 - コード変更後だけ `systemctl --user restart argos-reminder.service` を行う。
 - ユーザーからリマインダーや通知の登録・追加を依頼された場合は、方針の確認をせずに即座に実行する。
