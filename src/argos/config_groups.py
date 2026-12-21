@@ -113,14 +113,6 @@ class NoticeSettings:
 
 
 @dataclass(frozen=True)
-class AcknowledgementSettings:
-    """相づち APIの設定値。"""
-
-    url: str
-    token: str
-
-
-@dataclass(frozen=True)
 class AudioSettings:
     """音声デバイスの設定値。"""
 

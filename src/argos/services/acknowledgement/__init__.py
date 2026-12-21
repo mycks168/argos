@@ -1,3 +1,1 @@
-from argos.services.acknowledgement.client import AcknowledgementClient
-
-__all__ = ["AcknowledgementClient"]
+"""処理開始の一言を選ぶ部品。"""

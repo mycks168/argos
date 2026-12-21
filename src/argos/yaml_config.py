@@ -42,7 +42,6 @@ SECTION_PREFIXES = {
     "voicevox": "VOICEVOX_",
     "kokoro": "ARGOS_KOKORO_",
     "whisper": "ARGOS_WHISPER_",
-    "acknowledgement": "ARGOS_ACKNOWLEDGEMENT_",
     "notice": "ARGOS_NOTICE_",
     "notice.android": "ARGOS_NOTICE_ANDROID_",
     "window_layout": "ARGOS_WINDOW_LAYOUT_",
