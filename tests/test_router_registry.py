@@ -233,14 +233,13 @@ def test_default_dirs_and_bundled_definitions():
     assert dirs[2] == Path("~/.config/argos/router-tools").expanduser()
     registry = ToolRegistry((dirs[0],))
     tools = registry.tools()
-    assert {"car_navigate", "car_route_search", "screen_layout", "dashboard_clear", "rain_radar"} <= set(tools)
+    assert {"screen_layout", "dashboard_clear", "rain_radar", "weather_forecast"} <= set(tools)
     assert registry.errors == {}
-    assert tools["car_navigate"].safety == "display"  # 運転中に確認を挟まない
     radar = tools["rain_radar"]
     assert radar.build_argv(radar.validate_args({}))[-1] == "center"  # 地名がなければ --query を渡さない
     assert radar.build_argv(radar.validate_args({"place": "テスト駅"}))[-1] == "--query=テスト駅"
     weather = tools["weather_forecast"]
-    assert weather.safety == "display"
+    assert weather.safety == "display"  # 運転中に確認を挟まない
     assert weather.build_argv(weather.validate_args({}))[-1].endswith("show_weather_forecast.py")
     assert weather.build_argv(weather.validate_args({"place": "名古屋", "period": "tomorrow"}))[-2:] == ["--query=名古屋", "--period=tomorrow"]
 
@@ -274,20 +273,20 @@ def test_personal_skill_tools_are_loaded_by_default(monkeypatch, tmp_path):
     tools = registry.tools()
 
     assert tools["my_tool"].source == tmp_path / ".config/argos/skills/mine/router.yaml"
-    assert "car_navigate" in tools  # 標準のツールも並んで使える
+    assert "screen_layout" in tools  # 標準のツールも並んで使える
     assert registry.run("my_tool").reply == "personal"
 
 
 def test_personal_tool_with_standard_name_does_not_replace_it(monkeypatch, tmp_path):
     """標準と同じ名前の個人ツールは使わず、重複の誤りとして記録する。"""
     monkeypatch.setenv("HOME", str(tmp_path))
-    path = _write(tmp_path, ".config/argos/skills/mine/router.yaml", PERSONAL_TOOL.format(name="car_navigate"))
+    path = _write(tmp_path, ".config/argos/skills/mine/router.yaml", PERSONAL_TOOL.format(name="screen_layout"))
 
     registry = ToolRegistry()
     tools = registry.tools()
 
-    assert tools["car_navigate"].source.is_relative_to(registry_module._argos_root() / "skills")
-    assert "car_navigate" in registry.errors[str(path)]
+    assert tools["screen_layout"].source.is_relative_to(registry_module._argos_root() / "skills")
+    assert "screen_layout" in registry.errors[str(path)]
 
 
 def _standard_and_personal(tmp_path: Path) -> tuple[Path, Path, Path]:

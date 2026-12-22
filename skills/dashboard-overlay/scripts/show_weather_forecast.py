@@ -24,25 +24,22 @@ PERIODS = {"today": (0, 1), "tomorrow": (1, 2), "week": (0, 7)}
 PERIOD_NAMES = {"today": "今日", "tomorrow": "明日", "week": "週間"}
 
 
+# Open-Meteo の WMO 天気コードと日本語の天気名。
+WEATHER_NAMES_BY_CODE = {
+    **dict.fromkeys((0,), "晴れ"),
+    **dict.fromkeys((1, 2), "晴れ時々曇り"),
+    **dict.fromkeys((3,), "曇り"),
+    **dict.fromkeys((45, 48), "霧"),
+    **dict.fromkeys((51, 53, 55, 56, 57), "霧雨"),
+    **dict.fromkeys((61, 63, 65, 66, 67, 80, 81, 82), "雨"),
+    **dict.fromkeys((71, 73, 75, 77, 85, 86), "雪"),
+    **dict.fromkeys((95, 96, 99), "雷雨"),
+}
+
+
 def weather_name(code: int | None) -> str:
-    """Open-MeteoのWMO天気コードを日本語へ変える。"""
-    if code == 0:
-        return "晴れ"
-    if code in (1, 2):
-        return "晴れ時々曇り"
-    if code == 3:
-        return "曇り"
-    if code in (45, 48):
-        return "霧"
-    if code in (51, 53, 55, 56, 57):
-        return "霧雨"
-    if code in (61, 63, 65, 66, 67, 80, 81, 82):
-        return "雨"
-    if code in (71, 73, 75, 77, 85, 86):
-        return "雪"
-    if code in (95, 96, 99):
-        return "雷雨"
-    return "不明"
+    """Open-MeteoのWMO天気コードを日本語へ変える。知らないコードは「不明」にする。"""
+    return WEATHER_NAMES_BY_CODE.get(code, "不明") if code is not None else "不明"
 
 
 def fetch_forecast(lat: float, lng: float) -> dict:
