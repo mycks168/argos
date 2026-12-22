@@ -496,7 +496,7 @@ agent:
 
 ```yaml
 extensions:
-  overrides: [car_navigate]   # 自分のツールで置き換える標準ツールの名前
+  overrides: [weather_forecast]   # 自分のツールで置き換える標準ツールの名前
 ```
 
 - 書いた名前だけが置き換わります。`argos-tool list` では、置き換えたツールに自分の定義ファイルの場所が出ます。
