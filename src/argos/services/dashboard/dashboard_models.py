@@ -5,11 +5,10 @@
 
 from __future__ import annotations
 
-from typing import NotRequired, TypeAlias, TypedDict
+from typing import NotRequired, TypedDict
 
-# JSON として送れる値。エージェントの利用枠や重ね表示の options のように、送り手ごとに中身が違うものに使う。
-JsonValue: TypeAlias = "str | int | float | bool | None | list[JsonValue] | dict[str, JsonValue]"
-JsonObject: TypeAlias = "dict[str, JsonValue]"
+from argos.json_types import JsonObject
+
 
 class Message(TypedDict):
     """会話の1件。"""

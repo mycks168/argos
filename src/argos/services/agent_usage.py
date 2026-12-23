@@ -6,9 +6,9 @@ import json
 import subprocess
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
 
 from argos.config import AgentUsageCommand
+from argos.json_types import JsonObject
 
 
 def _now_iso() -> str:
@@ -25,7 +25,7 @@ class UsageBucket:
     use_percentage: float = 0.0
     reset_at: str = ""
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonObject:
         """ダッシュボードへ渡す辞書へ変換する。"""
         return {
             "label": self.label,
@@ -48,7 +48,7 @@ class AgentUsageSnapshot:
     error: str = ""
     updated_at: str = ""
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonObject:
         """ダッシュボードへ渡す辞書へ変換する。"""
         return {
             "provider": self.provider,
@@ -162,7 +162,7 @@ def _parse_bucket(
 
 def _to_float(value: object) -> float:
     """値をfloatに変換する。"""
-    if value is None:
+    if not isinstance(value, (int, float, str)):
         return 0.0
     try:
         return float(value)

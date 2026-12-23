@@ -15,7 +15,8 @@ import shutil
 import time
 import uuid
 from pathlib import Path
-from typing import Any
+
+from argos.json_types import JsonObject
 
 log = logging.getLogger(__name__)
 
@@ -25,7 +26,7 @@ DEFAULT_KEEP = 50
 def save_debug_recording(
     output_dir: str | Path,
     wav_path: str | Path,
-    summary: dict[str, Any],
+    summary: JsonObject,
     kind: str,
     *,
     keep: int = DEFAULT_KEEP,

@@ -9,12 +9,12 @@ from __future__ import annotations
 
 import hmac
 import json
-from collections.abc import Mapping
 import logging
+from collections.abc import Mapping
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler
-from typing import Any
 
+from argos.json_types import JsonObject
 
 log = logging.getLogger(__name__)
 
@@ -30,7 +30,7 @@ def bearer_header_matches(header: str, token: str) -> bool:
 class JsonRequestHandler(BaseHTTPRequestHandler):
     """JSONボディの読み取りとJSONレスポンス送信を共通化する基底ハンドラ。"""
 
-    def _read_json(self, max_bytes: int, *, allow_empty: bool = False) -> dict[str, Any]:
+    def _read_json(self, max_bytes: int, *, allow_empty: bool = False) -> JsonObject:
         """リクエストボディをJSONオブジェクトとして読む。
 
         Args:

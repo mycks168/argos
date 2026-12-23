@@ -245,9 +245,9 @@ class ClaudeTmuxSession:
             "hooks": {event: handler for event in ("SessionStart", "Stop", "StopFailure", "SubagentStop")},
         }))
         # 前の会話を全部引き継いだ新しいセッションIDで起動し、フックの世代を取り違えない
-        resume = ("--resume", resume_id, "--fork-session") if resume_id else ()
+        claude_resume = ("--resume", resume_id, "--fork-session") if resume_id else ()
         command = (
-            *self._spec.command, *resume, "--session-id", session_id,
+            *self._spec.command, *claude_resume, "--session-id", session_id,
             "--settings", str(settings_path), "--disallowedTools=AskUserQuestion",
             "--append-system-prompt", QUESTION_INSTRUCTION,
         )

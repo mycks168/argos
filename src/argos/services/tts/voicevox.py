@@ -43,9 +43,10 @@ class VoicevoxClient:
         ラッパーが Ogg Opus を返したら WAV にデコードして返す。
         """
         speaker_id = self._speaker if speaker is None else speaker
+        query: dict[str, str | int] = {"text": text, "speaker": speaker_id}
         query_response = requests.post(
             f"{self._base_url}/audio_query",
-            params={"text": text, "speaker": speaker_id},
+            params=query,
             headers=self._headers(),
             timeout=10,
         )

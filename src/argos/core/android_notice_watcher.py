@@ -8,7 +8,7 @@ import subprocess
 import threading
 from collections import OrderedDict
 from collections.abc import Callable
-from typing import Any
+from typing import TypedDict
 
 from argos.services.android_notice.parser import AndroidMessage, parse_notifications
 from argos.services.android_notice.rules import AndroidApp, MuteRule, is_muted
@@ -34,6 +34,16 @@ def clean_text(text: str) -> str:
     return re.sub(r"\s+", " ", _URL_PATTERN.sub("", text)).strip()
 
 
+
+class AndroidNotice(TypedDict):
+    """通知欄へ出す Android の通知1件。DashboardState.add_notification の引数になる。"""
+
+    title: str
+    text: str
+    source: str
+    speech_title: str
+    speech_text: str
+
 class AndroidNoticeWatcher:
     """Androidの通知を見張り、新しいメッセージを、会話ごとにまとめて通知欄へ出す。
 
@@ -51,7 +61,7 @@ class AndroidNoticeWatcher:
         enabled: bool,
         apps: tuple[AndroidApp, ...],
         mute_rules: tuple[MuteRule, ...] = (),
-        post: Callable[[dict[str, Any]], Any],
+        post: Callable[[AndroidNotice], object],
         fetch: Callable[[], str | None] = fetch_dumpsys,
         summarize: Callable[[str], str | None] | None = None,
         summarize_min_chars: int = 40,
@@ -101,7 +111,7 @@ class AndroidNoticeWatcher:
                 log.exception("Androidの通知の確認に失敗しました")
             self._stop.wait(self._interval)
 
-    def poll(self) -> list[dict[str, Any]]:
+    def poll(self) -> list[AndroidNotice]:
         """通知を1回確認し、通知欄へ出した通知の内容を返す。"""
         raw = self._fetch()
         if raw is None:
@@ -111,7 +121,7 @@ class AndroidNoticeWatcher:
             # 起動前から出ていた通知は、まとめて読むと長くうるさいので、知らせない。
             self._primed = True
             return []
-        posted: list[dict[str, Any]] = []
+        posted: list[AndroidNotice] = []
         for (package, conversation), messages in groups.items():
             notice = self._build_notice(self._apps[package], conversation, messages)
             self._post(notice)
@@ -145,7 +155,7 @@ class AndroidNoticeWatcher:
         while len(self._seen) > self._max_remembered:
             self._seen.popitem(last=False)
 
-    def _build_notice(self, app: AndroidApp, conversation: str, messages: list[AndroidMessage]) -> dict[str, Any]:
+    def _build_notice(self, app: AndroidApp, conversation: str, messages: list[AndroidMessage]) -> AndroidNotice:
         """会話1つ分の新しいメッセージから、通知欄に出す内容と読み上げる文を作る。"""
         senders = list(dict.fromkeys(message.sender for message in messages if message.sender))
         other_senders = [sender for sender in senders if sender != conversation]

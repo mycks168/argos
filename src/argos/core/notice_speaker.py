@@ -40,7 +40,7 @@ class NoticeSpeaker:
         *,
         enabled: bool,
         synthesize: Callable[[str, int], bytes],
-        play: Callable[[bytes], None],
+        play: Callable[[bytes, str], bool | None],
         store: PhraseStore,
         speakers: Callable[[], Iterable[int]],
         current_speaker: Callable[[], int],

@@ -28,7 +28,8 @@ KEY_CODES = {
     **{f"KEY_F{i}": 170 + i for i in range(13, 25)},
 }
 ACTIONS = {"ptt", "record_toggle", "cancel", "volume_up", "volume_down", "slot_next", "slot_previous", "none"}
-PRESETS = {
+# キーごとの割り当て。値は動作名か、待ち時間などを添えた表。
+PRESETS: dict[str, dict[str, str | dict[str, str | float]]] = {
     "media_ptt": {"KEY_PLAYPAUSE": "ptt", "KEY_NEXTSONG": "slot_next", "KEY_PREVIOUSSONG": "slot_previous"},
     "media_knob": {
         "KEY_MUTE": {"action": "record_toggle", "debounce_seconds": 0.3},
@@ -61,8 +62,9 @@ def key_code(value: object) -> int:
 def _seconds(value: object) -> float:
     """連打抑止の秒数を有限の非負値として検証する。"""
     try:
-        seconds = float(value)
-    except (TypeError, ValueError) as exc:
+        # 数値でも文字列でもない値は、空文字と同じく変換できない値として扱う。
+        seconds = float(value if isinstance(value, (int, float, str)) else "")
+    except ValueError as exc:
         raise ValueError("入力の待ち時間は0以上の秒数で指定してください") from exc
     if isinstance(value, bool) or not math.isfinite(seconds) or not 0 <= seconds <= 60:
         raise ValueError("入力の待ち時間は0〜60秒で指定してください")

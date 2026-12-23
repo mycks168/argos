@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import Any
+
+from argos.json_types import JsonValue
 
 
 @dataclass(frozen=True)
@@ -83,7 +84,7 @@ def parse_mute_rules(raw: str) -> tuple[MuteRule, ...]:
     return tuple(rules)
 
 
-def _load_list(raw: str, name: str) -> list[Any]:
+def _load_list(raw: str, name: str) -> list[JsonValue]:
     """JSONの配列を読み込む。配列でなければエラーにする。"""
     try:
         payload = json.loads(raw)

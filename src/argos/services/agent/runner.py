@@ -510,14 +510,14 @@ class AgentRunnerServer:
                 suffix = "/deliver"
                 if parsed.path.startswith("/api/jobs/") and parsed.path.endswith(suffix):
                     job_id = parsed.path.removeprefix("/api/jobs/")[: -len(suffix)].strip("/")
-                    job = runner.mark_delivered(
+                    delivered = runner.mark_delivered(
                         job_id,
                         self.headers.get("X-Argos-Delivery-Owner", ""),
                     )
-                    if job is None:
+                    if delivered is None:
                         self._send_json({"error": "job not found or delivery locked"}, HTTPStatus.CONFLICT)
                         return
-                    self._send_json(_job_payload(job), HTTPStatus.OK)
+                    self._send_json(_job_payload(delivered), HTTPStatus.OK)
                     return
                 if parsed.path == "/api/slots/reset":
                     try:

@@ -7,18 +7,20 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, fields
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, TypeVar
 
 if TYPE_CHECKING:
-    from argos.config import AgentSlot
+    from _typeshed import DataclassInstance
+
+    from argos.config import AgentSlot, AgentUsageCommand
     from argos.hardware.button import DoubleClickTiming
     from argos.hardware.input_profiles import InputProfile
     from argos.services.wakeword.verification import WakewordVerifyMode
 
-T = TypeVar("T")
+T = TypeVar("T", bound="DataclassInstance")
 
 
-def group_from_flat(group_type: type[T], source: Any, prefix: str) -> T:
+def group_from_flat(group_type: type[T], source: object, prefix: str) -> T:
     """`source` の `接頭辞＋項目名` の値を集めて、分野のクラスを作る。"""
     return group_type(**{field.name: getattr(source, prefix + field.name) for field in fields(group_type)})
 

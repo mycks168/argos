@@ -6,7 +6,8 @@ import json
 import threading
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+
+from argos.json_types import JsonObject
 
 
 class ConversationStore:
@@ -19,7 +20,7 @@ class ConversationStore:
         self._max_messages = max(1, max_messages)
         self._lock = threading.RLock()
 
-    def load_histories(self) -> dict[str, list[dict[str, Any]]]:
+    def load_histories(self) -> dict[str, list[JsonObject]]:
         """保存済みの全スロット履歴を返す。"""
         if not self._enabled:
             return {}
@@ -39,11 +40,8 @@ class ConversationStore:
         if not self._enabled:
             return
         with self._lock:
-            data = self._read()
-            data["histories"] = {
-                key: [dict(message) for message in messages[-self._max_messages :]]
-                for key, messages in histories.items()
-            }
+            data: dict[str, object] = dict(self._read())
+            data["histories"] = {key: list(messages[-self._max_messages :]) for key, messages in histories.items()}
             self._write(data)
 
     def load_memory(self, key: str) -> str:
@@ -77,7 +75,7 @@ class ConversationStore:
             del memories[key]
             self._write(data)
 
-    def _read(self) -> dict[str, Any]:
+    def _read(self) -> JsonObject:
         """保存ファイルを読み、不正または未作成なら空データを返す。"""
         try:
             data = json.loads(self._path.read_text(encoding="utf-8"))
@@ -85,7 +83,7 @@ class ConversationStore:
             return {}
         return data if isinstance(data, dict) else {}
 
-    def _write(self, data: dict[str, Any]) -> None:
+    def _write(self, data: Mapping[str, object]) -> None:
         """一時ファイルを書いてから置換し、中途半端なJSONを残さない。"""
         self._path.parent.mkdir(parents=True, exist_ok=True)
         temporary = self._path.with_suffix(self._path.suffix + ".tmp")
