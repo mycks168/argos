@@ -1533,6 +1533,21 @@ class ArgosApp:
         slot_key = _app_slot_key(name, self._agent.current_provider)
         announcement = f"{name}に切り替えました"
         yield {"event": "slot", "text": announcement, **listing}
+        yield from self._unread_response_events(announcement, slot_key, want_audio)
+
+    def _terminal_select_slot_events(self, name: str, provider: str, want_audio: bool) -> Iterator[dict[str, object]]:
+        """画面で選んだスロットへ切り替え、未読応答を選んだ画面で鳴らすイベントとして返す。
+
+        選んだ利用者に聞かせるため、母艦のスピーカーや通知の受け口では鳴らさない。
+        利用者は画面で選び先を見ているので、切替の案内は付けない。
+        """
+        listing = self._terminal_select_slot(name, provider, speaks_on_terminal=True)
+        slot_key = _app_slot_key(self._agent.current_name, self._agent.current_provider)
+        yield {"event": "slot", "text": "", **listing}
+        yield from self._unread_response_events("", slot_key, want_audio)
+
+    def _unread_response_events(self, announcement: str, slot_key: str, want_audio: bool) -> Iterator[dict[str, object]]:
+        """現在スロットの未読応答を取り出し、文と音声のイベントで返す。未読の印はここで消す。"""
         response = self._take_pending_slot_response()
         if want_audio:
             yield from self._terminal_slot_audio_events(announcement, response, slot_key)
@@ -1541,8 +1556,12 @@ class ArgosApp:
         yield {"event": "done", "text": response}
 
     def _terminal_slot_audio_events(self, announcement: str, response: str, slot_key: str) -> Iterator[dict[str, object]]:
-        """案内の音声に続けて、未読応答の本文と文ごとの音声を返す。"""
-        wav_data = self._speech.synthesize_status_audio(announcement, slot_key)
+        """案内の音声に続けて、未読応答の本文と文ごとの音声を返す。ミュート中は本文だけを返す。"""
+        if self._speech.is_muted():
+            if response:
+                yield {"event": "text", "delta": response}
+            return
+        wav_data = self._speech.synthesize_status_audio(announcement, slot_key) if announcement else None
         if wav_data is not None:
             yield {"event": "audio", "format": "wav", "data": base64.b64encode(wav_data).decode("ascii")}
         if not response:
@@ -2533,7 +2552,13 @@ class ArgosApp:
             self._pending_speech_thread.start()
 
     def _publish_response_to_terminal(self, response: str, slot_key: str) -> None:
-        """応答を文ごとに合成し、通知として端末へ送る。最初の知らせだけに応答の全文を付ける。"""
+        """応答を文ごとに合成し、通知として端末へ送る。最初の知らせだけに応答の全文を付ける。
+
+        ミュート中は端末でも鳴らさないため、合成せずに送らない（応答は画面の履歴に残る）。
+        """
+        if self._speech.is_muted():
+            log.info("ミュート中のため、未読応答を端末へ送りません")
+            return
         text = response
         for kind, payload in self._speech.synthesize_response_stream([response], slot_key):
             if kind == "audio" and isinstance(payload, (bytes, bytearray)):
@@ -2700,8 +2725,18 @@ class _TerminalGateway:
         return self._app._terminal_switch_slot_events(is_next, want_audio)
 
     def select_slot(self, name: str, provider: str) -> dict[str, object]:
-        """指定されたエージェントスロットへ切り替え、切替後の状態を返す。"""
-        return self._app._terminal_select_slot(name, provider)
+        """指定されたエージェントスロットへ切り替え、切替後の状態を返す。
+
+        結果を音で受け取らない呼び出し元（ほかの ARGOS など）なので、未読応答はどこでも鳴らさない。
+        選んだ側が履歴で応答を見るため、未読の印は消す。
+        """
+        listing = self._app._terminal_select_slot(name, provider, speaks_on_terminal=True)
+        self._app._take_pending_slot_response()
+        return listing
+
+    def select_slot_events(self, name: str, provider: str, want_audio: bool) -> Iterator[dict[str, object]]:
+        """指定スロットへ切り替え、未読応答を選んだ画面向けのイベントで返す。"""
+        return self._app._terminal_select_slot_events(name, provider, want_audio)
 
     def slot_history(self, name: str, provider: str) -> dict[str, object]:
         """指定スロットの会話履歴を返す。"""

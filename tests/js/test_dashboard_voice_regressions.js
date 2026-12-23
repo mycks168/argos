@@ -137,3 +137,27 @@ test("文と文の間は少し待ってから考え中へ戻し、次の文が�
   assert.equal(context.voiceState, "playing", "次の文が来ていれば読み上げ中のまま");
   finish(); await pending;
 });
+
+test("画面でスロットを選ぶと、未読応答を受け取り、選んだスロットの音声として自分で鳴らす", async () => {
+  const requests = [];
+  const consumed = [];
+  const selected = [];
+  const context = {dashboardToken:"tok", JSON,
+    slotAudio:{generation:3, select:key => selected.push(key)},
+    fetch:async (url, options) => { requests.push({url, options}); return {ok:true, body:"stream"}; },
+    consumeVoiceTurnEvents:async (body, generation, key) => consumed.push({body, generation, key}),
+    refresh:async () => {},
+  };
+  vm.createContext(context);
+  const begin = html.indexOf("async function selectAgentSlot(");
+  const end = html.indexOf("function setSlotMenuOpen(", begin);
+  vm.runInContext(html.slice(begin, end), context);
+
+  await vm.runInContext('selectAgentSlot("Claude", "claude")', context);
+
+  assert.equal(requests[0].url, "/api/terminal/slots/select");
+  assert.deepEqual(JSON.parse(requests[0].options.body), {name:"Claude", provider:"claude", receive_unread:true});
+  assert.match(requests[0].options.headers.Accept, /text\/event-stream/);
+  assert.deepEqual(selected, ["claude\u0000Claude"]);
+  assert.deepEqual(consumed, [{body:"stream", generation:3, key:"claude\u0000Claude"}]);
+});

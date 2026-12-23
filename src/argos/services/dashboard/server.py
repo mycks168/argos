@@ -64,6 +64,16 @@ class TerminalTurnHandler(Protocol):
         """通常入力と独立して子の完了回答を取得する。"""
 
 
+class SlotSelectHandler(Protocol):
+    """画面からのスロット選択をHTTP層から呼び出す契約。"""
+
+    def select_slot(self, name: str, provider: str) -> dict[str, object]:
+        """指定スロットへ切り替え、切替後のスロット一覧を返す。"""
+
+    def select_slot_events(self, name: str, provider: str, want_audio: bool) -> Iterator[dict[str, object]]:
+        """指定スロットへ切り替え、未読応答を選んだ画面向けのイベントで返す。"""
+
+
 MAX_BODY_BYTES = 256 * 1024
 DEFAULT_CAMERA_SNAPSHOT_PATH = Path("/tmp/argos/camera-latest.jpg")
 DEFAULT_UPLOAD_DIR = Path("/tmp/argos/uploads")
@@ -462,17 +472,7 @@ def _create_handler(
                 if terminal_handler is None:
                     self._send_json({"error": "端末APIは無効です"}, HTTPStatus.SERVICE_UNAVAILABLE)
                     return
-                try:
-                    payload = self._read_json(MAX_BODY_BYTES)
-                    name = str(payload.get("name", "")).strip()
-                    provider = str(payload.get("provider", "")).strip()
-                    if not name or not provider:
-                        raise ValueError("スロット名とproviderが必要です")
-                    response = terminal_handler.select_slot(name, provider)
-                except ValueError as exc:
-                    self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
-                    return
-                self._send_json(response)
+                self._handle_terminal_slot_select(terminal_handler)
                 return
             if path == "/api/terminal/turn":
                 if not self._require_token():
@@ -994,6 +994,29 @@ def _create_handler(
             want_audio = not _accepts_text_only(self.headers.get("Accept", ""))
             self._start_terminal_response()
             self._write_terminal_events(lambda: handler.switch_slot_events(is_next, want_audio), want_audio, "端末のスロット切替")
+
+        def _handle_terminal_slot_select(self, handler: SlotSelectHandler) -> None:
+            """スロットを選ぶ。未読を受け取ると言った画面にはSSEで、ほかにはJSONで返す。"""
+            try:
+                payload = self._read_json(MAX_BODY_BYTES)
+                name = str(payload.get("name", "")).strip()
+                provider = str(payload.get("provider", "")).strip()
+                if not name or not provider:
+                    raise ValueError("スロット名とproviderが必要です")
+                if payload.get("receive_unread") is True:
+                    self._send_terminal_slot_select(handler, name, provider)
+                    return
+                response = handler.select_slot(name, provider)
+            except ValueError as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            self._send_json(response)
+
+        def _send_terminal_slot_select(self, handler: SlotSelectHandler, name: str, provider: str) -> None:
+            """画面で選んだスロットへ切り替え、未読応答を選んだ画面へSSEで返す。"""
+            want_audio = not _accepts_text_only(self.headers.get("Accept", ""))
+            self._start_terminal_response()
+            self._write_terminal_events(lambda: handler.select_slot_events(name, provider, want_audio), want_audio, "画面のスロット選択")
 
         def _write_terminal_events(self, events: Callable[[], Iterable[dict[str, Any]]], want_audio: bool, purpose: str) -> None:
             """端末向けのイベントを順にSSEで書き出す。途中の失敗はerrorイベントで知らせる。
