@@ -14,6 +14,23 @@ FROZEN = "Session:\tRUNNING\nContainer:\tFROZEN\n"
 STOPPED = "Session:\tSTOPPED\n"
 
 
+AUDIO_OPTIONS = {name: name for name in ("restart", "fail_threshold", "grace_seconds", "max_restarts", "window_seconds")}
+WINDOW_OPTIONS = {
+    "window_missing": "is_missing",
+    "restore_window": "restore",
+    "window_threshold": "threshold",
+    "window_cooldown": "cooldown_seconds",
+    "max_window_restores": "max_restores",
+}
+RECORD_OPTIONS = {name: name for name in ("incident_dir", "history_size", "sample_host")}
+ENVIRONMENT_OPTIONS = {name: name for name in ("run", "clock", "wall")}
+
+
+def _pick(arguments, mapping):
+    """見張りの設定項目のうち、1つのまとまりに属するものを、そのまとまりの名前で取り出す。"""
+    return {field: arguments[name] for name, field in mapping.items() if name in arguments}
+
+
 class Env:
     """外部コマンドと時計を偽物にした環境。"""
 
@@ -35,7 +52,12 @@ class Env:
             sample_host=lambda: {"loadavg": [0.5, 0.5, 0.5]},
         )
         arguments.update(overrides)
-        self.dog = Watchdog(**arguments)
+        self.dog = Watchdog(
+            audio=wd.AudioRecovery(**_pick(arguments, AUDIO_OPTIONS)),
+            window=wd.WindowRecovery(**_pick(arguments, WINDOW_OPTIONS)),
+            record=wd.IncidentRecord(**_pick(arguments, RECORD_OPTIONS)),
+            environment=wd.WatchdogEnvironment(**_pick(arguments, ENVIRONMENT_OPTIONS)),
+        )
 
     def run(self, command, timeout=8.0):
         """コマンドに応じた出力を返す。"""
@@ -227,8 +249,8 @@ def test_main_once_reports_result(monkeypatch, capsys):
 
         result = "ok"
 
-        def __init__(self, restart, **kwargs):
-            """再起動関数を受け取る。"""
+        def __init__(self, *, audio, window):
+            """再起動と地図の出し直しの設定を受け取る。"""
 
         def tick(self):
             """指定の結果を返す。"""
@@ -247,8 +269,8 @@ def test_main_loop_survives_errors(monkeypatch):
 
         calls = 0
 
-        def __init__(self, restart, **kwargs):
-            """再起動関数を受け取る。"""
+        def __init__(self, *, audio, window):
+            """再起動と地図の出し直しの設定を受け取る。"""
 
         def tick(self):
             """1回目は例外、2回目は正常を返す。"""

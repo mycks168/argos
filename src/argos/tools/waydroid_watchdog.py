@@ -20,6 +20,7 @@ import os
 import subprocess
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, TypedDict
 
@@ -97,6 +98,46 @@ def parse_status(text: str | None) -> dict[str, str]:
     return values
 
 
+@dataclass(frozen=True)
+class AudioRecovery:
+    """音声の部品が壊れたときの再起動の仕方と、壊れたと判断する基準・再起動の回数の上限。"""
+
+    restart: Callable[[], None]
+    fail_threshold: int = 2
+    grace_seconds: float = 120.0
+    max_restarts: int = 3
+    window_seconds: float = 3600.0
+
+
+@dataclass(frozen=True)
+class WindowRecovery:
+    """地図のウィンドウが消えたときの出し直し方。is_missing がなければ、地図は見張らない。"""
+
+    is_missing: Callable[[], bool | None] | None = None
+    restore: Callable[[], None] | None = None
+    threshold: int = 3
+    cooldown_seconds: float = 120.0
+    max_restores: int = 5
+
+
+@dataclass(frozen=True)
+class IncidentRecord:
+    """壊れたときに残す記録の置き場所と、直前のホストの様子の集め方。"""
+
+    incident_dir: Path = INCIDENT_DIR
+    history_size: int = 60
+    sample_host: Callable[[], HostSample] | None = None
+
+
+@dataclass(frozen=True)
+class WatchdogEnvironment:
+    """外部コマンドの実行と時計。テストでは偽物に差し替える。"""
+
+    run: RunText = run_text
+    clock: Callable[[], float] = time.monotonic
+    wall: Callable[[], float] = time.time
+
+
 class Watchdog:
     """Waydroidの音声の部品の状態を見張り、壊れたら記録を残して再起動する。
 
@@ -109,43 +150,35 @@ class Watchdog:
     def __init__(
         self,
         *,
-        run: RunText = run_text,
-        restart: Callable[[], None],
-        clock: Callable[[], float] = time.monotonic,
-        wall: Callable[[], float] = time.time,
-        incident_dir: Path = INCIDENT_DIR,
-        fail_threshold: int = 2,
-        grace_seconds: float = 120.0,
-        max_restarts: int = 3,
-        window_seconds: float = 3600.0,
-        history_size: int = 60,
-        sample_host: Callable[[], HostSample] | None = None,
-        window_missing: Callable[[], bool | None] | None = None,
-        restore_window: Callable[[], None] | None = None,
-        window_threshold: int = 3,
-        window_cooldown: float = 120.0,
-        max_window_restores: int = 5,
+        audio: AudioRecovery,
+        window: WindowRecovery | None = None,
+        record: IncidentRecord | None = None,
+        environment: WatchdogEnvironment | None = None,
     ) -> None:
         """外部とのやり取りと、判断の基準を保持する。"""
-        self._run = run
-        self._restart = restart
-        self._clock = clock
-        self._wall = wall
-        self._incident_dir = incident_dir
-        self._fail_threshold = fail_threshold
-        self._grace = grace_seconds
-        self._max_restarts = max_restarts
-        self._window = window_seconds
-        self._sample_host = sample_host or self.default_host_sample
-        self._history: collections.deque[HostSample] = collections.deque(maxlen=history_size)
+        window = window or WindowRecovery()
+        record = record or IncidentRecord()
+        environment = environment or WatchdogEnvironment()
+        self._run = environment.run
+        self._clock = environment.clock
+        self._wall = environment.wall
+        self._restart = audio.restart
+        self._fail_threshold = audio.fail_threshold
+        self._grace = audio.grace_seconds
+        self._max_restarts = audio.max_restarts
+        # 再起動と地図の出し直しは、どちらもこの長さの中で回数を数える
+        self._window = audio.window_seconds
+        self._incident_dir = record.incident_dir
+        self._sample_host = record.sample_host or self.default_host_sample
+        self._history: collections.deque[HostSample] = collections.deque(maxlen=record.history_size)
         self._failures = 0
         self._restarts: list[float] = []
         self._session_seen_at: float | None = None
-        self._window_missing = window_missing
-        self._restore_window = restore_window
-        self._window_threshold = window_threshold
-        self._window_cooldown = window_cooldown
-        self._max_window_restores = max_window_restores
+        self._window_missing = window.is_missing
+        self._restore_window = window.restore
+        self._window_threshold = window.threshold
+        self._window_cooldown = window.cooldown_seconds
+        self._max_window_restores = window.max_restores
         self._window_misses = 0
         self._window_restores: list[float] = []
 
@@ -335,7 +368,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--once", action="store_true", help="1回だけ確認して終了する")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    dog = Watchdog(restart=recover, window_missing=window_missing, restore_window=restore_window)
+    dog = Watchdog(audio=AudioRecovery(restart=recover), window=WindowRecovery(is_missing=window_missing, restore=restore_window))
     while True:
         try:
             result = dog.tick()
