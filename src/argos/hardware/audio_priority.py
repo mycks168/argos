@@ -18,6 +18,7 @@ from collections.abc import Callable, Iterable, Iterator
 from typing import IO, Protocol
 
 from argos.json_types import JsonObject, JsonValue
+import contextlib
 
 log = logging.getLogger(__name__)
 
@@ -171,10 +172,8 @@ class PriorityStreamWatcher:
         self._stop.set()
         proc = self._proc
         if proc is not None:
-            try:
+            with contextlib.suppress(OSError):
                 proc.terminate()
-            except OSError:
-                pass
         if self._thread is not None:
             self._thread.join(timeout=3)
         self._release()

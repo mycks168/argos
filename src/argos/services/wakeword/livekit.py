@@ -444,13 +444,12 @@ class WakeWordListener:
                     self.last_detected_score = score
                     self._append_score_log(score, threshold, detected=True)
                     self._followup_deadline = 0.0
-                    if self._on_detected is not None:
-                        if self._on_detected() is False:
-                            log.info("ウェイクワード検知をアプリ側で無視しました")
-                            scorer.reset()
-                            raw_ring.clear()
-                            actual_samples = 0
-                            continue
+                    if self._on_detected is not None and self._on_detected() is False:
+                        log.info("ウェイクワード検知をアプリ側で無視しました")
+                        scorer.reset()
+                        raw_ring.clear()
+                        actual_samples = 0
+                        continue
                     wav_path = self._record_utterance(stream.read, pre_roll_frames=list(raw_ring))
                     scorer.reset()
                     raw_ring.clear()

@@ -16,6 +16,7 @@ from argos.services.notice_speech import (
     build_plan,
     is_valid_wav,
 )
+import contextlib
 
 log = logging.getLogger(__name__)
 
@@ -134,10 +135,8 @@ class NoticeSpeaker:
                 self._queue.put_nowait(plan)
                 return True
             except queue.Full:
-                try:
+                with contextlib.suppress(queue.Empty):
                     self._queue.get_nowait()
-                except queue.Empty:
-                    pass
 
     def _is_throttled(self, plan: SpeechPlan) -> bool:
         """同じ内容を、最小間隔以内にもう一度読み上げようとしているか判定する。"""

@@ -38,6 +38,10 @@ INIT_TIMEOUT_SECONDS = 60.0
 # 標準出力が閉じたことを表す番兵
 _EOF = object()
 
+class AgyTurnFailedError(RuntimeError):
+    """agy が result でターンの失敗を返したときに送出する例外。"""
+
+
 class PopenFactory(Protocol):
     """agy を起動する関数の形。subprocess.Popen と同じ呼び方をする。"""
 
@@ -252,14 +256,16 @@ class AntigravityStreamClient:
             completed = False
             try:
                 process.send(f"{self._settings.antigravity.prompt_prefix}{prompt}")
-                error = yield from self._read_turn(process)
+                yield from self._read_turn(process)
                 completed = True
+            except AgyTurnFailedError:
+                # ターンは result まで読み終えているので、プロセスは次のターンにも使える
+                completed = True
+                raise
             finally:
                 if not completed:
                     # 読み残しのイベントが次のターンへ混ざらないよう、プロセスごと捨てる
                     self._registry.discard(self._key)
-            if error:
-                raise RuntimeError(error)
 
     def reset_current(self) -> None:
         """常駐プロセスを止め、保存済み会話IDを消して新規会話にする。"""
@@ -301,10 +307,10 @@ class AntigravityStreamClient:
         command.extend(["--input-format", "stream-json", "--output-format", "stream-json", "--print="])
         return command
 
-    def _read_turn(self, process: AgyStreamProcess) -> Generator[str, None, str]:
+    def _read_turn(self, process: AgyStreamProcess) -> Generator[str, None, None]:
         """result イベントまで読み、agent_response の本文差分を返す。
 
-        ターンが最後まで読めたら、失敗結果ならそのエラー文、成功なら空文字を戻り値にする。
+        result が失敗を表していれば AgyTurnFailedError を送出する。
         """
         deadline = time.monotonic() + self._turn_timeout if self._turn_timeout > 0 else None
         while True:
@@ -325,7 +331,10 @@ class AntigravityStreamClient:
                 if delta:
                     yield delta
             elif kind == "result":
-                return _result_error(event.get("result"))
+                error = _result_error(event.get("result"))
+                if error:
+                    raise AgyTurnFailedError(error)
+                return
 
 
 # 常駐方式が自前で指定するため、extra_args から外す入出力系の引数

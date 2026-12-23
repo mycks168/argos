@@ -157,6 +157,7 @@ dependencies = [
     { name = "pillow" },
     { name = "pyyaml" },
     { name = "requests" },
+    { name = "typing-extensions" },
     { name = "websockets" },
 ]
 
@@ -201,6 +202,7 @@ requires-dist = [
     { name = "soundfile", marker = "extra == 'kokoro'", specifier = ">=0.13.1" },
     { name = "types-pyyaml", marker = "extra == 'dev'" },
     { name = "types-requests", marker = "extra == 'dev'" },
+    { name = "typing-extensions", specifier = ">=4.4" },
     { name = "websockets", specifier = ">=13" },
 ]
 provides-extras = ["dev", "face", "kokoro", "whisper", "wakeword"]

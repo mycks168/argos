@@ -27,6 +27,7 @@ from argos.services.codex.citations import (
     load_citation_sources,
 )
 from argos.services.response_text import CitationStreamFilter, strip_citations
+import contextlib
 
 log = logging.getLogger(__name__)
 
@@ -141,8 +142,8 @@ class CodexCliClient:
     def ask_stream(self, prompt: str) -> Generator[str, None, None]:
         """現在の会話スロットへプロンプトを送り、応答差分を順に返す。"""
         conversation = self._conversations[self._index]
-        output_path = tempfile.NamedTemporaryFile(prefix="argos-codex-", suffix=".txt", delete=False)
-        output_path.close()
+        with tempfile.NamedTemporaryFile(prefix="argos-codex-", suffix=".txt", delete=False) as output_path:
+            pass
         started_at = time.time()
         # "stream"(既定)は途中経過を逐次読み上げる。"final"は途中経過を読み上げず、
         # 完了後のまとめだけを1回読み上げる。Codexの完了後の出力は途中経過の続きではなく
@@ -160,10 +161,8 @@ class CodexCliClient:
             if source_text:
                 yield source_text
         finally:
-            try:
+            with contextlib.suppress(OSError):
                 os.remove(output_path.name)
-            except OSError:
-                pass
 
     def _start_process(
         self,
@@ -173,7 +172,7 @@ class CodexCliClient:
     ) -> tuple[subprocess.Popen[str], Path]:
         """Codex CLIプロセスを開始し、標準入力へ依頼本文を渡す。"""
         command = self._build_command(conversation, output_path)
-        environment = self._build_env(conversation.slot)
+        environment = self._build_env()
         store_path = _session_store_path(self._settings)
         log.info(
             "Codex CLI 実行: slot=%s cwd=%s codex_home=%s store=%s command=%s",
@@ -321,7 +320,7 @@ class CodexCliClient:
             base.append("--dangerously-bypass-approvals-and-sandbox")
         return base
 
-    def _build_env(self, slot: AgentSlot) -> dict[str, str]:
+    def _build_env(self) -> dict[str, str]:
         """Codex 用の環境変数を作成する。"""
         env = os.environ.copy()
         if self._settings.codex.home:

@@ -17,6 +17,8 @@ dependencies = [
     "pyyaml",
     "av>=14",
     "websockets>=13",
+    # Python 3.11 でも、上書きしたメソッドに @override を付けるため
+    "typing-extensions>=4.4",
 ]
 
 [project.optional-dependencies]

@@ -364,14 +364,14 @@ def hamming_distance(left: str, right: str) -> int:
     """2つの指紋の差分ビット数を返す。"""
     if len(left) != len(right):
         return max(len(left), len(right))
-    return sum(1 for a, b in zip(left, right) if a != b)
+    return sum(1 for left_bit, right_bit in zip(left, right, strict=True) if left_bit != right_bit)
 
 
 def cosine_similarity(left: list[float], right: list[float]) -> float:
     """2つのSFace特徴量のコサイン類似度を返す。"""
     if len(left) != len(right) or not left:
         return 0.0
-    dot = sum(a * b for a, b in zip(left, right))
+    dot = sum(left_value * right_value for left_value, right_value in zip(left, right, strict=True))
     left_norm = math.sqrt(sum(value * value for value in left))
     right_norm = math.sqrt(sum(value * value for value in right))
     if left_norm == 0.0 or right_norm == 0.0:

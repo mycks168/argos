@@ -446,7 +446,7 @@ class AgentRunnerServer:
         class Handler(JsonRequestHandler):
             """Agent Runner HTTPハンドラー。"""
 
-            def do_GET(self) -> None:
+            def do_GET(self) -> None:  # noqa: N802 - http.server が do_<HTTPメソッド名> の名前で呼ぶため
                 """ジョブ状態や未配信ジョブを返す。"""
                 if not _is_authorized(self.headers.get("Authorization", ""), token):
                     self._send_json({"error": "unauthorized"}, HTTPStatus.UNAUTHORIZED)
@@ -468,7 +468,7 @@ class AgentRunnerServer:
                     return
                 self._send_json({"error": "not found"}, HTTPStatus.NOT_FOUND)
 
-            def do_POST(self) -> None:
+            def do_POST(self) -> None:  # noqa: N802 - http.server が do_<HTTPメソッド名> の名前で呼ぶため
                 """ジョブ作成や配信済み更新を受け付ける。"""
                 if not _is_authorized(self.headers.get("Authorization", ""), token):
                     self._send_json({"error": "unauthorized"}, HTTPStatus.UNAUTHORIZED)

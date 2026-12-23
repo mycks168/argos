@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 
 import yaml
+from typing_extensions import override
 
 # YAML の表1つ。値は文字列・数値・真偽値・配列・入れ子の表のどれか。
 YamlTable = dict[str, object]
@@ -15,6 +16,7 @@ YamlTable = dict[str, object]
 class _IndentedSafeDumper(yaml.SafeDumper):
     """配列も親キーの下へインデントして読みやすく出力する。"""
 
+    @override
     def increase_indent(self, flow: bool = False, indentless: bool = False) -> None:
         """ブロック形式の配列でインデント省略を無効にする。"""
         super().increase_indent(flow, False)
@@ -153,7 +155,7 @@ def load_yaml_environment(path: Path | None = None) -> dict[str, str]:
         if not isinstance(table, dict):
             continue
         for key, value in table.items():
-            if isinstance(value, dict) or isinstance(value, list):
+            if isinstance(value, (dict, list)):
                 continue
             if (section, str(key)) in EXACT_MAPPINGS:
                 continue

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
 import logging
 import math
@@ -16,12 +17,19 @@ import uuid
 import wave
 from collections.abc import Callable, Iterable
 from pathlib import Path
+from typing import Protocol
+
+from typing_extensions import override
+
+from argos.hardware.pcm16_wav import read_pcm16_wav
 
 WAV_PATH = "/tmp/argos/utterance.wav"
 WAV_PREFIX = "utterance-"
 STALE_RECORDING_SECONDS = 60 * 60
 STT_LEADING_SILENCE_SECONDS = 0.2
 STT_TRAILING_SILENCE_SECONDS = 0.5
+# 再生中の音量変更を反映する単位。小さいほど反映が早く、大きいほど書き込みの回数が減る。
+STREAMING_CHUNK_FRAMES = 2048
 log = logging.getLogger(__name__)
 
 
@@ -215,14 +223,10 @@ class AudioInputStream:
             subscribers = tuple(self._subscribers.values())
         for frames in subscribers:
             if frames.full():
-                try:
+                with contextlib.suppress(queue.Empty):
                     frames.get_nowait()
-                except queue.Empty:
-                    pass
-            try:
+            with contextlib.suppress(queue.Full):
                 frames.put_nowait(data)
-            except queue.Full:
-                pass
 
     def _stop_process(self) -> None:
         """arecordプロセスを停止する。"""
@@ -238,7 +242,24 @@ class AudioInputStream:
             proc.wait(timeout=1)
 
 
-class StreamRecorder:
+class PttRecorder(Protocol):
+    """PTT 録音の呼び出し方。共有ストリームから切り出す方式と arecord で録る方式の両方が満たす。"""
+
+    @property
+    def is_recording(self) -> bool:
+        """録音中か返す。"""
+
+    def start(self, on_audio: Callable[[bytes], None] | None = None) -> None:
+        """録音を開始する。on_audio を渡すと、録りながら音声を受け取れる（対応する方式のみ）。"""
+
+    def stop(self) -> str:
+        """録音を止め、WAV のパスを返す。"""
+
+    def cancel(self) -> None:
+        """録音を捨てる。"""
+
+
+class StreamRecorder(PttRecorder):
     """共有マイクストリームからPTT録音用WAVを切り出す。"""
 
     def __init__(self, source: AudioInputStream, sample_rate: int) -> None:
@@ -362,7 +383,7 @@ def check_audio_level(wav_path: str) -> float:
     return math.sqrt(sum(sample * sample for sample in samples) / sample_count)
 
 
-class Recorder:
+class Recorder(PttRecorder):
     """arecord プロセスを制御して PTT 録音を行う。"""
 
     def __init__(self, device: str | Iterable[str], sample_rate: int) -> None:
@@ -380,6 +401,7 @@ class Recorder:
         """録音プロセスが生きているか返す。"""
         return self._proc is not None and self._proc.poll() is None
 
+    @override
     def start(self, on_audio: Callable[[bytes], None] | None = None) -> None:
         """録音を開始する。
 
@@ -594,10 +616,8 @@ class AudioPlayer:
         proc = self._proc
         if proc is None or proc.poll() is not None:
             return
-        try:
+        with contextlib.suppress(OSError, AttributeError):
             os.kill(proc.pid, sig)
-        except (OSError, AttributeError):
-            pass
 
     def _wait_until_playable(self) -> None:
         """保留中なら再開まで待つ。上限はhold()のタイマーが保証する。"""
@@ -682,55 +702,47 @@ class AudioPlayer:
 
     def _play_wav_streaming(self, wav_data: bytes) -> bool:
         """16bit PCM WAVを小分けにして、再生中の音量変更を反映する。"""
-        try:
-            source = wave.open(io.BytesIO(wav_data), "rb")
-        except (wave.Error, EOFError):
+        wav = read_pcm16_wav(wav_data)
+        if wav is None:
             return False
-        with source:
-            params = source.getparams()
-            if params.sampwidth != 2:
+        proc = subprocess.Popen(
+            [
+                "aplay",
+                "-q",
+                "-D",
+                self._output_device,
+                "-t",
+                "raw",
+                "-f",
+                "S16_LE",
+                "-r",
+                str(wav.framerate),
+                "-c",
+                str(wav.nchannels),
+                "-",
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self._proc = proc
+        try:
+            if proc.stdin is None:
                 return False
-            proc = subprocess.Popen(
-                [
-                    "aplay",
-                    "-q",
-                    "-D",
-                    self._output_device,
-                    "-t",
-                    "raw",
-                    "-f",
-                    "S16_LE",
-                    "-r",
-                    str(params.framerate),
-                    "-c",
-                    str(params.nchannels),
-                    "-",
-                ],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            self._proc = proc
-            try:
-                if proc.stdin is None:
-                    return False
-                previous_volume = self.volume
-                while True:
-                    frames = source.readframes(2048)
-                    if not frames:
-                        break
-                    self._wait_until_playable()
-                    current_volume = self.volume
-                    proc.stdin.write(self._scale_pcm16_ramp(frames, previous_volume, current_volume, params.nchannels))
-                    previous_volume = current_volume
-                proc.stdin.close()
-                proc.wait(timeout=120)
-            except (BrokenPipeError, subprocess.TimeoutExpired):
-                proc.kill()
-                proc.wait(timeout=1)
-            finally:
-                self._proc = None
-            return True
+            previous_volume = self.volume
+            for frames in wav.chunks(STREAMING_CHUNK_FRAMES):
+                self._wait_until_playable()
+                current_volume = self.volume
+                proc.stdin.write(self._scale_pcm16_ramp(frames, previous_volume, current_volume, wav.nchannels))
+                previous_volume = current_volume
+            proc.stdin.close()
+            proc.wait(timeout=120)
+        except (BrokenPipeError, subprocess.TimeoutExpired):
+            proc.kill()
+            proc.wait(timeout=1)
+        finally:
+            self._proc = None
+        return True
 
     def _scale_wav_volume(self, wav_data: bytes) -> bytes:
         """16bit PCM WAVのサンプルへソフトウェア音量を反映する。"""
