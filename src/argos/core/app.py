@@ -19,7 +19,7 @@ from collections.abc import Callable, Generator, Iterable, Iterator
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol, cast
+from typing import Protocol, cast
 
 from argos.config import (
     DEFAULT_AGENT_PROGRESS_START_PHRASES,
@@ -28,7 +28,7 @@ from argos.config import (
     Settings,
     resolve_agent_slot_model,
 )
-from argos.core.android_notice_watcher import AndroidNoticeWatcher
+from argos.core.android_notice_watcher import AndroidNotice, AndroidNoticeWatcher
 from argos.core.auth_coordinator import AuthChecks, AuthCoordinator, AuthOutputs
 from argos.core.backchannel_player import BackchannelPlayer
 from argos.core.notice_speaker import (
@@ -94,6 +94,7 @@ from argos.services.bluetooth_chime import (
 )
 from argos.services.bluetooth_devices import read_connected_bluetooth_types
 from argos.services.conversation_store import ConversationStore
+from argos.services.dashboard.dashboard_models import NotificationSpeech
 from argos.services.dashboard.server import DashboardServer, DashboardTlsConfig
 from argos.services.dashboard.state import DashboardState
 from argos.services.face_auth import FaceAuthVerifier
@@ -2629,9 +2630,14 @@ class ArgosApp:
         finally:
             self._status.finish(token)
 
-    def _post_android_notice(self, notice: dict[str, Any]) -> None:
+    def _post_android_notice(self, notice: AndroidNotice) -> None:
         """Androidのアプリ通知を、外部の通知として通知欄へ出す（読み上げは通知の読み上げに任せる）。"""
-        self._dashboard_state.add_notification(**notice)
+        self._dashboard_state.add_notification(
+            notice["title"],
+            notice["text"],
+            notice["source"],
+            speech=NotificationSpeech(title=notice["speech_title"], text=notice["speech_text"]),
+        )
 
     def _is_auth_locked(self) -> bool:
         """本人確認が必要なロック状態ならTrueを返す。"""
@@ -2878,7 +2884,7 @@ class _TerminalGateway:
 
 
 def _build_android_notice_watcher(
-    settings: Settings, post: Callable[[dict[str, Any]], None]
+    settings: Settings, post: Callable[[AndroidNotice], None]
 ) -> AndroidNoticeWatcher:
     """設定から、Androidのアプリ通知の見張りを作る。OllamaのURLがなければ要約しない。"""
     summarizer = None

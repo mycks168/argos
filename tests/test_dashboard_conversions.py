@@ -8,7 +8,11 @@ from argos.services.dashboard.dashboard_conversions import (
     overlay_state_from_stacks,
     wifi_from_status,
 )
-from argos.services.dashboard.dashboard_models import OverlayItem
+from argos.services.dashboard.dashboard_models import (
+    NotificationSpeech,
+    OverlayContent,
+    OverlayItem,
+)
 from argos.services.dashboard.state import DashboardState
 
 BASE_LAYER: OverlayItem = {"type": "conversation", "title": "会話", "created_at": "t0"}
@@ -58,9 +62,9 @@ def test_snapshot_keeps_the_json_shape_sent_to_screens():
     state = DashboardState()
     state.set_agent("作業", "codex", "gpt", "")
     state.add_message("user", "質問")
-    state.add_notification("題名", "本文", speech_text="読み上げ")
+    state.add_notification("題名", "本文", speech=NotificationSpeech(text="読み上げ"))
     state.set_wifi_status({"connected": True, "interface": "wlan0", "ssid": "home", "quality": 70, "level_dbm": -50})
-    state.push_overlay("right", "map", "地図", options={"zoom": 13})
+    state.push_overlay("right", OverlayContent("map", "地図", options={"zoom": 13}))
 
     snapshot = state.snapshot()
 

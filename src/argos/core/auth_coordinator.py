@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 from argos.config import Settings
 from argos.core.status_controller import StatusController
 from argos.services.auth import AuthGate
+from argos.services.dashboard.dashboard_models import NotificationLook
 from argos.services.dashboard.state import DashboardState
 from argos.services.face_auth import FaceAuthVerifier
 from argos.services.security_alert import SecurityAlertDispatcher
@@ -203,8 +204,7 @@ class AuthCoordinator:
                 title=f"{source} エラー",
                 text=detail,
                 source=source,
-                priority="high",
-                image_url=image_url,
+                look=NotificationLook(priority="high", image_url=image_url),
             )
             return
         self._dashboard_state.add_error_notification(source, detail)

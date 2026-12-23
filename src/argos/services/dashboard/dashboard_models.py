@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import NotRequired, TypedDict
 
 from argos.json_types import JsonObject
@@ -190,3 +191,38 @@ class Snapshot(TypedDict):
     messages: list[Message]
     notifications: list[Notification]
     slot_stacks: SlotStacks
+
+
+@dataclass(frozen=True)
+class NotificationLook:
+    """通知の見せ方。display が center なら画面中央にも出し、duration_seconds 後に消す（0以下なら残す）。"""
+
+    priority: str = "normal"
+    image_url: str = ""
+    link_url: str = ""
+    display: str = "toast"
+    duration_seconds: float = 0.0
+
+
+@dataclass(frozen=True)
+class NotificationSpeech:
+    """通知の読み上げ方。題名と本文が空なら通知の題名と本文を読む。
+
+    sender_speaks は、送り手が読み上げるかどうかを指定した通知。その場合は外部通知の処理が
+    読み上げを決めるので、通知の読み上げ（NoticeSpeaker）は読まない（同じ通知を2回読まないため）。
+    """
+
+    title: str = ""
+    text: str = ""
+    sender_speaks: bool = False
+
+
+@dataclass(frozen=True)
+class OverlayContent:
+    """重ねて表示する1枚の中身（種類・題名・本文・URL・種類ごとの設定）。"""
+
+    type: str
+    title: str
+    content: str = ""
+    url: str = ""
+    options: JsonObject | None = None

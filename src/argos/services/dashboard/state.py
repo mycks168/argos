@@ -28,6 +28,9 @@ from argos.services.dashboard.dashboard_models import (
     MicrophoneInfo,
     NetworkInfo,
     Notification,
+    NotificationLook,
+    NotificationSpeech,
+    OverlayContent,
     OverlayItem,
     OverlayState,
     SlotInfo,
@@ -398,26 +401,16 @@ class DashboardState:
         title: str,
         text: str,
         source: str = "",
-        priority: str = "normal",
-        image_url: str = "",
-        link_url: str = "",
-        display: str = "toast",
-        duration_seconds: float = 0.0,
-        speech_title: str = "",
-        speech_text: str = "",
-        sender_speaks: bool = False,
+        look: NotificationLook | None = None,
+        speech: NotificationSpeech | None = None,
     ) -> str:
         """外部通知を追加し、通知IDを返す。
 
-        display が ``center`` の場合は、右パネルの通知履歴に加えて画面中央の
-        大きなアラート表示（center_alert）も更新する。duration_seconds は
-        中央アラートの自動消去秒数で、0以下ならタップで閉じるまで残す。
-        speech_title と speech_text は読み上げ用の題名と本文（要約など）で、指定がなければ
-        title と text を読み上げる。
-        sender_speaks は、送り手が読み上げるかどうかを指定した（イベントに speak がある）通知。
-        その場合は外部通知の処理（ArgosApp._announce_dashboard_notification）が読み上げを決めるので、
-        通知の読み上げ（NoticeSpeaker）は読まない（同じ通知を2回読まないため）。
+        look.display が ``center`` の場合は、右パネルの通知履歴に加えて画面中央の
+        大きなアラート表示（center_alert）も更新する。
         """
+        look = look or NotificationLook()
+        speech = speech or NotificationSpeech()
         notification_id = uuid.uuid4().hex
         with self._lock:
             notice: Notification = {
@@ -425,21 +418,21 @@ class DashboardState:
                 "title": title,
                 "text": text,
                 "source": source,
-                "priority": priority,
-                "image_url": image_url,
-                "link_url": link_url,
-                "display": display,
-                "duration_seconds": duration_seconds,
+                "priority": look.priority,
+                "image_url": look.image_url,
+                "link_url": look.link_url,
+                "display": look.display,
+                "duration_seconds": look.duration_seconds,
                 "created_at": _now_iso(),
             }
-            if speech_title:
-                notice["speech_title"] = speech_title
-            if speech_text:
-                notice["speech_text"] = speech_text
-            if sender_speaks:
+            if speech.title:
+                notice["speech_title"] = speech.title
+            if speech.text:
+                notice["speech_text"] = speech.text
+            if speech.sender_speaks:
                 notice["sender_speaks"] = True
             self._notifications.append(notice)
-            if display == "center":
+            if look.display == "center":
                 self._center_alert = {"active": True, **notice, "updated_at": _now_iso()}
             self._publish_locked()
             announced = notice.copy()
@@ -520,41 +513,16 @@ class DashboardState:
             return None
         return next((message for message in messages if message["id"] == message_id), None)
 
-    def set_overlay(
-        self,
-        overlay_type: str,
-        title: str,
-        content: str = "",
-        url: str = "",
-        options: JsonObject | None = None,
-        target_slot: str = "right",
-    ) -> None:
-        """後方互換用のオーバーレイ設定。内部的に push_overlay を呼び出す。"""
-        self.push_overlay(target_slot, overlay_type, title, content, url, options)
-
-    def clear_overlay(self, target_slot: str = "all") -> None:
-        """後方互換用のオーバーレイ消去。内部的に pop_overlay を呼び出す。"""
-        self.pop_overlay(target_slot)
-
-    def push_overlay(
-        self,
-        target_slot: str,
-        overlay_type: str,
-        title: str,
-        content: str = "",
-        url: str = "",
-        options: JsonObject | None = None,
-        replace_top: bool = False,
-    ) -> None:
+    def push_overlay(self, target_slot: str, overlay: OverlayContent, replace_top: bool = False) -> None:
         """指定したスロットにオーバーレイを表示する。"""
         with self._lock:
             stack = self._slot_stack_center if target_slot == "center" else self._slot_stack_right
             item: OverlayItem = {
-                "type": overlay_type,
-                "title": title,
-                "content": content,
-                "url": url,
-                "options": deepcopy(options) if options is not None else {},
+                "type": overlay.type,
+                "title": overlay.title,
+                "content": overlay.content,
+                "url": overlay.url,
+                "options": deepcopy(overlay.options) if overlay.options is not None else {},
                 "created_at": _now_iso(),
             }
             if replace_top and len(stack) > 1:
@@ -564,11 +532,11 @@ class DashboardState:
             # 互換用の _overlay を更新
             self._overlay = {
                 "active": True,
-                "type": overlay_type,
-                "title": title,
-                "content": content,
-                "url": url,
-                "options": deepcopy(options) if options is not None else {},
+                "type": overlay.type,
+                "title": overlay.title,
+                "content": overlay.content,
+                "url": overlay.url,
+                "options": deepcopy(overlay.options) if overlay.options is not None else {},
                 "updated_at": _now_iso(),
             }
             self._publish_locked()
