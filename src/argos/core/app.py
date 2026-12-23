@@ -29,7 +29,7 @@ from argos.config import (
     resolve_agent_slot_model,
 )
 from argos.core.android_notice_watcher import AndroidNoticeWatcher
-from argos.core.auth_coordinator import AuthCoordinator
+from argos.core.auth_coordinator import AuthChecks, AuthCoordinator, AuthOutputs
 from argos.core.backchannel_player import BackchannelPlayer
 from argos.core.notice_speaker import (
     BUSY_STATUS_CODES,
@@ -523,15 +523,15 @@ class ArgosApp:
         self._android_notice = _build_android_notice_watcher(settings, self._post_android_notice)
         self._auth_coord = AuthCoordinator(
             settings=settings,
-            auth=self._auth,
-            face_auth=self._face_auth,
-            security_alert=self._security_alert,
-            status=self._status,
-            dashboard_state=self._dashboard_state,
-            speak_status=lambda text: self._speech.speak_status(text),
-            audio=self._audio,
+            checks=AuthChecks(auth=self._auth, face_auth=self._face_auth, security_alert=self._security_alert),
+            outputs=AuthOutputs(
+                status=self._status,
+                dashboard_state=self._dashboard_state,
+                speak_status=lambda text: self._speech.speak_status(text),
+                audio=self._audio,
+                report_error=self._report_error,
+            ),
             is_recording=lambda: self._recorder.is_recording,
-            report_error=self._report_error,
             shutdown=self._shutdown,
         )
         self._microphone_enabled = True

@@ -12,6 +12,7 @@ import shutil
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -31,6 +32,26 @@ log = logging.getLogger(__name__)
 FACE_AUTH_FAILURE_IMAGE_URL = "/camera/latest.jpg"
 
 
+@dataclass(frozen=True)
+class AuthChecks:
+    """本人確認の手段（キーワードの照合・顔認証）と、失敗が続いたときの警報の送り先。"""
+
+    auth: AuthGate
+    face_auth: FaceAuthVerifier
+    security_alert: SecurityAlertDispatcher
+
+
+@dataclass(frozen=True)
+class AuthOutputs:
+    """本人確認の結果を利用者へ伝える先（状態表示・画面の通知・案内の声・警告音・エラー報告）。"""
+
+    status: StatusController
+    dashboard_state: DashboardState
+    speak_status: Callable[[str], None]
+    audio: AudioPlayer
+    report_error: Callable[[str, Exception], None]
+
+
 class AuthCoordinator:
     """本人確認・顔認証・警告音・警戒モードを一元管理する。"""
 
@@ -38,28 +59,22 @@ class AuthCoordinator:
         self,
         *,
         settings: Settings,
-        auth: AuthGate,
-        face_auth: FaceAuthVerifier,
-        security_alert: SecurityAlertDispatcher,
-        status: StatusController,
-        dashboard_state: DashboardState,
-        speak_status: Callable[[str], None],
-        audio: AudioPlayer,
+        checks: AuthChecks,
+        outputs: AuthOutputs,
         is_recording: Callable[[], bool],
-        report_error: Callable[[str, Exception], None],
         shutdown: threading.Event,
     ) -> None:
         """認証に必要なサービスとコールバックを保持する。"""
         self._settings = settings
-        self._auth = auth
-        self._face_auth = face_auth
-        self._security_alert = security_alert
-        self._status = status
-        self._dashboard_state = dashboard_state
-        self._speak_status = speak_status
-        self._audio = audio
+        self._auth = checks.auth
+        self._face_auth = checks.face_auth
+        self._security_alert = checks.security_alert
+        self._status = outputs.status
+        self._dashboard_state = outputs.dashboard_state
+        self._speak_status = outputs.speak_status
+        self._audio = outputs.audio
+        self._report_error = outputs.report_error
         self._is_recording = is_recording
-        self._report_error = report_error
         self._shutdown = shutdown
         self._warning_stop = threading.Event()
         self._warning_thread: threading.Thread | None = None
