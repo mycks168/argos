@@ -7,13 +7,37 @@ import queue
 import threading
 import uuid
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from datetime import datetime
-from typing import Any
 
+from argos.services.dashboard.dashboard_conversions import (
+    message_from_history,
+    message_identity,
+    overlay_state_from_stacks,
+    wifi_from_status,
+)
+from argos.services.dashboard.dashboard_models import (
+    AgentInfo,
+    AudioInfo,
+    Capabilities,
+    CenterAlert,
+    DisplayActivity,
+    JsonObject,
+    Message,
+    MicrophoneInfo,
+    NetworkInfo,
+    Notification,
+    OverlayItem,
+    OverlayState,
+    SlotInfo,
+    Snapshot,
+    StatusInfo,
+)
 from argos.services.dashboard.status_labels import status_label
-from argos.services.response_text import strip_citations
+
+# 保存済みの会話履歴。設定から外したスロットの分は、形を確かめずにそのまま持ち回る。
+StoredHistories = Mapping[str, Sequence[Mapping[str, object]]]
 
 log = logging.getLogger(__name__)
 
@@ -31,24 +55,24 @@ class DashboardState:
         self._lock = threading.Lock()
         self._max_messages = max_messages
         self._current_slot_key = _slot_key("", "")
-        self._messages_by_slot: dict[str, deque[dict[str, Any]]] = {
+        self._messages_by_slot: dict[str, deque[Message]] = {
             self._current_slot_key: deque(maxlen=max_messages),
         }
         self._message_slots: dict[str, str] = {}
         # 設定から外したスロットの保存済み履歴。画面には出さず、保存時に書き戻して失わないようにする
-        self._hidden_histories: dict[str, list[dict[str, Any]]] = {}
-        self._notifications: deque[dict[str, Any]] = deque(maxlen=max_notifications)
+        self._hidden_histories: dict[str, list[Mapping[str, object]]] = {}
+        self._notifications: deque[Notification] = deque(maxlen=max_notifications)
         # 通知が追加されたときに呼ぶ関数（読み上げなど）。ロックの外で呼ぶ。
-        self._notification_listeners: list[Callable[[dict[str, Any]], None]] = []
+        self._notification_listeners: list[Callable[[Notification], object]] = []
         self._subscribers: set[queue.Queue[int]] = set()
         self._revision = 0
-        self._status = {"code": "ready", "label": status_label("ready"), "updated_at": _now_iso()}
-        self._agent = {"name": "", "provider": "", "usage_provider": "", "updated_at": _now_iso()}
-        self._slots: dict[str, dict[str, Any]] = {}
+        self._status: StatusInfo = {"code": "ready", "label": status_label("ready"), "updated_at": _now_iso()}
+        self._agent: AgentInfo = {"name": "", "provider": "", "usage_provider": "", "updated_at": _now_iso()}
+        self._slots: dict[str, SlotInfo] = {}
         self._slot_order: list[str] = []
-        self._audio = {"muted": False, "volume": 0, "updated_at": _now_iso()}
-        self._microphone = {"enabled": True, "updated_at": _now_iso()}
-        self._network = {
+        self._audio: AudioInfo = {"muted": False, "volume": 0, "updated_at": _now_iso()}
+        self._microphone: MicrophoneInfo = {"enabled": True, "updated_at": _now_iso()}
+        self._network: NetworkInfo = {
             "wifi": {
                 "connected": False,
                 "interface": "",
@@ -59,18 +83,18 @@ class DashboardState:
             }
         }
         self._bluetooth_devices: list[str] = []
-        self._agent_usage: dict[str, dict[str, Any]] = {}
-        self._center_alert = {"active": False, "updated_at": _now_iso()}
-        self._overlay = {"active": False, "updated_at": _now_iso()}
-        self._display_activity = {"sequence": 0, "updated_at": _now_iso()}
-        self._capabilities = {"conversation_memory": False}
-        self._slot_stack_center = [{"type": "conversation", "title": "会話", "created_at": _now_iso()}]
-        self._slot_stack_right = [{"type": "notifications", "title": "通知", "created_at": _now_iso()}]
+        self._agent_usage: dict[str, JsonObject] = {}
+        self._center_alert: CenterAlert = {"active": False, "updated_at": _now_iso()}
+        self._overlay: OverlayState = {"active": False, "updated_at": _now_iso()}
+        self._display_activity: DisplayActivity = {"sequence": 0, "updated_at": _now_iso()}
+        self._capabilities: Capabilities = {"conversation_memory": False}
+        self._slot_stack_center: list[OverlayItem] = [{"type": "conversation", "title": "会話", "created_at": _now_iso()}]
+        self._slot_stack_right: list[OverlayItem] = [{"type": "notifications", "title": "通知", "created_at": _now_iso()}]
 
-    def snapshot(self) -> dict[str, Any]:
+    def snapshot(self) -> Snapshot:
         """現在の表示状態をコピーして返す。"""
         with self._lock:
-            usage_provider = str(self._agent.get("usage_provider") or self._agent["provider"]).lower()
+            usage_provider = (self._agent["usage_provider"] or self._agent["provider"]).lower()
             return {
                 "revision": self._revision,
                 "status": deepcopy(self._status),
@@ -105,7 +129,7 @@ class DashboardState:
     def status_code(self) -> str:
         """現在の動作状態コードを返す。"""
         with self._lock:
-            return str(self._status["code"])
+            return self._status["code"]
 
     def set_agent(self, name: str, provider: str, model: str = "", usage_provider: str = "") -> None:
         """現在のエージェントスロット表示を更新する。"""
@@ -186,20 +210,10 @@ class DashboardState:
             self._microphone = {"enabled": bool(enabled), "updated_at": _now_iso()}
             self._publish_locked()
 
-    def set_wifi_status(self, status: dict[str, Any]) -> None:
+    def set_wifi_status(self, status: Mapping[str, object]) -> None:
         """Wi-Fi接続状態を更新する。"""
         with self._lock:
-            self._network = {
-                **self._network,
-                "wifi": {
-                    "connected": bool(status.get("connected", False)),
-                    "interface": str(status.get("interface", "")),
-                    "ssid": str(status.get("ssid", "")),
-                    "quality": status.get("quality"),
-                    "level_dbm": status.get("level_dbm"),
-                    "updated_at": _now_iso(),
-                },
-            }
+            self._network = {**self._network, "wifi": wifi_from_status(status, _now_iso())}
             self._publish_locked()
 
     def set_bluetooth_devices(self, devices: list[str]) -> None:
@@ -212,7 +226,7 @@ class DashboardState:
             self._bluetooth_devices = normalized
             self._publish_locked()
 
-    def set_agent_usage(self, provider: str, usage: dict[str, Any]) -> None:
+    def set_agent_usage(self, provider: str, usage: JsonObject) -> None:
         """エージェントプロバイダ別の利用枠表示を更新する。"""
         with self._lock:
             normalized = provider.strip().lower()
@@ -228,7 +242,7 @@ class DashboardState:
         """音声再生などの利用者向け出力に合わせて画面を起こす。"""
         with self._lock:
             self._display_activity = {
-                "sequence": int(self._display_activity["sequence"]) + 1,
+                "sequence": self._display_activity["sequence"] + 1,
                 "updated_at": _now_iso(),
             }
             self._publish_locked()
@@ -279,67 +293,44 @@ class DashboardState:
             self._publish_locked()
         return message_id
 
-    def slot_messages(self, name: str, provider: str) -> list[dict[str, Any]]:
+    def slot_messages(self, name: str, provider: str) -> list[Message]:
         """指定スロットの会話履歴を返す。"""
         key = _slot_key(name, provider)
         with self._lock:
             return deepcopy(list(self._messages_by_slot.get(key, ())))
 
-    def replace_slot_messages(self, name: str, provider: str, messages: list[dict[str, Any]]) -> None:
+    def replace_slot_messages(self, name: str, provider: str, messages: Sequence[Mapping[str, object]]) -> None:
         """指定スロットの会話履歴を外部履歴で置き換える。"""
         key = _slot_key(name, provider)
-        normalized = deque(maxlen=self._max_messages)
+        normalized: deque[Message] = deque(maxlen=self._max_messages)
         with self._lock:
             self._ensure_slot_locked(name, provider)
             for item in messages[-self._max_messages :]:
-                role = str(item.get("role", "")).strip()
-                text, _ = strip_citations(str(item.get("text", "")))
-                if role not in {"user", "assistant"} or not text:
+                message = message_from_history(item, uuid.uuid4().hex, _now_iso())
+                if message is None:
                     continue
-                message_id = str(item.get("id", "")).strip() or uuid.uuid4().hex
-                normalized.append(
-                    {
-                        "id": message_id,
-                        "role": role,
-                        "text": text,
-                        "streaming": False,
-                        "created_at": str(item.get("created_at", "")).strip() or _now_iso(),
-                    }
-                )
-                self._message_slots[message_id] = key
+                normalized.append(message)
+                self._message_slots[message["id"]] = key
             self._messages_by_slot[key] = normalized
             self._cleanup_message_slots_locked()
             self._publish_locked()
 
-    def merge_slot_messages(self, name: str, provider: str, messages: list[dict[str, Any]]) -> None:
+    def merge_slot_messages(self, name: str, provider: str, messages: Sequence[Mapping[str, object]]) -> None:
         """保存済み履歴を残し、外部履歴の未登録メッセージだけを追加する。"""
         existing = self.slot_messages(name, provider)
-        seen = {
-            (
-                str(item.get("id", "")),
-                str(item.get("role", "")),
-                str(item.get("text", "")),
-                str(item.get("created_at", "")),
-            )
-            for item in existing
-        }
-        merged = list(existing)
+        seen = {message_identity(item) for item in existing}
+        merged: list[Mapping[str, object]] = list(existing)
         for item in messages:
-            identity = (
-                str(item.get("id", "")),
-                str(item.get("role", "")),
-                str(item.get("text", "")),
-                str(item.get("created_at", "")),
-            )
+            identity = message_identity(item)
             if identity not in seen:
                 merged.append(item)
                 seen.add(identity)
         self.replace_slot_messages(name, provider, merged)
 
-    def export_histories(self) -> dict[str, list[dict[str, Any]]]:
+    def export_histories(self) -> dict[str, list[Mapping[str, object]]]:
         """永続化用に全スロットの会話履歴を返す。"""
         with self._lock:
-            histories = deepcopy(self._hidden_histories)
+            histories: dict[str, list[Mapping[str, object]]] = deepcopy(self._hidden_histories)
             histories.update({
                 key: deepcopy(list(messages))
                 for key, messages in self._messages_by_slot.items()
@@ -347,7 +338,7 @@ class DashboardState:
             })
             return histories
 
-    def restore_histories(self, histories: dict[str, list[dict[str, Any]]]) -> None:
+    def restore_histories(self, histories: StoredHistories) -> None:
         """保存済みの履歴を、set_slots で設定したスロットの分だけ表示状態へ復元する。
 
         設定に無いスロットの履歴は画面に出さずに保持し、そのスロットを設定へ戻したときに使えるよう保存し続ける。
@@ -429,7 +420,7 @@ class DashboardState:
         """
         notification_id = uuid.uuid4().hex
         with self._lock:
-            notice = {
+            notice: Notification = {
                 "id": notification_id,
                 "title": title,
                 "text": text,
@@ -451,22 +442,22 @@ class DashboardState:
             if display == "center":
                 self._center_alert = {"active": True, **notice, "updated_at": _now_iso()}
             self._publish_locked()
-            announced = dict(notice)
+            announced = notice.copy()
         self._notify_listeners(announced)
         return notification_id
 
-    def add_notification_listener(self, listener: Callable[[dict[str, Any]], None]) -> None:
+    def add_notification_listener(self, listener: Callable[[Notification], object]) -> None:
         """通知が追加されたときに呼ばれる関数を登録する。"""
         with self._lock:
             self._notification_listeners.append(listener)
 
-    def _notify_listeners(self, notice: dict[str, Any]) -> None:
+    def _notify_listeners(self, notice: Notification) -> None:
         """登録済みの関数へ、追加された通知を渡す。関数の例外で通知の追加は失敗させない。"""
         with self._lock:
             listeners = list(self._notification_listeners)
         for listener in listeners:
             try:
-                listener(dict(notice))
+                listener(notice.copy())
             except Exception:  # noqa: BLE001 - 読み上げなどの失敗で、通知の追加を失敗させない
                 log.exception("通知の追加を受け取る処理に失敗しました")
 
@@ -483,9 +474,9 @@ class DashboardState:
             if self._notifications:
                 latest = self._notifications[-1]
                 if latest["title"] == title and latest["text"] == text and latest["priority"] == "high":
-                    return str(latest["id"])
+                    return latest["id"]
             notification_id = uuid.uuid4().hex
-            notice = {
+            notice: Notification = {
                 "id": notification_id,
                 "title": title,
                 "text": text,
@@ -499,7 +490,7 @@ class DashboardState:
             }
             self._notifications.append(notice)
             self._publish_locked()
-            announced = dict(notice)
+            announced = notice.copy()
         self._notify_listeners(announced)
         return notification_id
 
@@ -521,7 +512,7 @@ class DashboardState:
         with self._lock:
             self._subscribers.discard(subscriber)
 
-    def _find_message_locked(self, message_id: str) -> dict[str, Any] | None:
+    def _find_message_locked(self, message_id: str) -> Message | None:
         """ロック保持中にメッセージIDを検索する。"""
         slot_key = self._message_slots.get(message_id, self._current_slot_key)
         messages = self._messages_by_slot.get(slot_key)
@@ -535,7 +526,7 @@ class DashboardState:
         title: str,
         content: str = "",
         url: str = "",
-        options: dict[str, Any] | None = None,
+        options: JsonObject | None = None,
         target_slot: str = "right",
     ) -> None:
         """後方互換用のオーバーレイ設定。内部的に push_overlay を呼び出す。"""
@@ -552,13 +543,13 @@ class DashboardState:
         title: str,
         content: str = "",
         url: str = "",
-        options: dict[str, Any] | None = None,
+        options: JsonObject | None = None,
         replace_top: bool = False,
     ) -> None:
         """指定したスロットにオーバーレイを表示する。"""
         with self._lock:
             stack = self._slot_stack_center if target_slot == "center" else self._slot_stack_right
-            item = {
+            item: OverlayItem = {
                 "type": overlay_type,
                 "title": title,
                 "content": content,
@@ -589,54 +580,19 @@ class DashboardState:
         """
         with self._lock:
             slots = ["center", "right"] if target_slot == "all" else [target_slot]
-            for s in slots:
-                stack = self._slot_stack_center if s == "center" else self._slot_stack_right
-                while len(stack) > 1:
-                    stack.pop()
-                    if not all_layers:
-                        break
-            # 互換用 _overlay の更新
-            has_active = len(self._slot_stack_center) > 1 or len(self._slot_stack_right) > 1
-            if not has_active:
-                self._overlay = {
-                    "active": False,
-                    "updated_at": _now_iso(),
-                }
-            else:
-                active_stack = self._slot_stack_right if len(self._slot_stack_right) > 1 else self._slot_stack_center
-                self._overlay = {
-                    "active": True,
-                    "type": active_stack[-1]["type"],
-                    "title": active_stack[-1]["title"],
-                    "content": active_stack[-1].get("content", ""),
-                    "url": active_stack[-1].get("url", ""),
-                    "options": deepcopy(active_stack[-1].get("options", {})),
-                    "updated_at": _now_iso(),
-                }
+            for slot in slots:
+                _pop_layers(self._slot_stack_center if slot == "center" else self._slot_stack_right, all_layers)
+            self._overlay = overlay_state_from_stacks(self._slot_stack_center, self._slot_stack_right, _now_iso())
             self._publish_locked()
 
     def swap_slots(self) -> None:
         """左右のスロットの表示内容を入れ替える（スタック全体を交換）。"""
         with self._lock:
             self._slot_stack_center, self._slot_stack_right = self._slot_stack_right, self._slot_stack_center
-            # 互換用 _overlay の更新
-            has_active = len(self._slot_stack_center) > 1 or len(self._slot_stack_right) > 1
-            if has_active:
-                active_stack = self._slot_stack_right if len(self._slot_stack_right) > 1 else self._slot_stack_center
-                self._overlay = {
-                    "active": True,
-                    "type": active_stack[-1]["type"],
-                    "title": active_stack[-1]["title"],
-                    "content": active_stack[-1].get("content", ""),
-                    "url": active_stack[-1].get("url", ""),
-                    "options": deepcopy(active_stack[-1].get("options", {})),
-                    "updated_at": _now_iso(),
-                }
-            else:
-                self._overlay = {"active": False, "updated_at": _now_iso()}
+            self._overlay = overlay_state_from_stacks(self._slot_stack_center, self._slot_stack_right, _now_iso())
             self._publish_locked()
 
-    def _current_messages_locked(self) -> deque[dict[str, Any]]:
+    def _current_messages_locked(self) -> deque[Message]:
         """現在スロットの会話履歴を返す。"""
         return self._messages_by_slot.setdefault(self._current_slot_key, deque(maxlen=self._max_messages))
 
@@ -672,6 +628,14 @@ class DashboardState:
                 subscriber.put_nowait(self._revision)
             except queue.Full:
                 continue
+
+
+def _pop_layers(stack: list[OverlayItem], all_layers: bool) -> None:
+    """重ねた表示を1枚（all_layers なら全部）外す。一番下の既定の表示は残す。"""
+    while len(stack) > 1:
+        stack.pop()
+        if not all_layers:
+            return
 
 
 def _slot_key(name: str, provider: str) -> str:

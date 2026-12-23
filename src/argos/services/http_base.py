@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hmac
 import json
+from collections.abc import Mapping
 import logging
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler
@@ -54,7 +55,7 @@ class JsonRequestHandler(BaseHTTPRequestHandler):
             raise ValueError("JSONオブジェクトを送信してください")
         return payload
 
-    def _send_json(self, payload: dict[str, Any], status: HTTPStatus = HTTPStatus.OK) -> None:
+    def _send_json(self, payload: Mapping[str, object], status: HTTPStatus = HTTPStatus.OK) -> None:
         """JSONレスポンスを返す。"""
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(int(status))

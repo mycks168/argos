@@ -13,9 +13,9 @@ import math
 import re
 import struct
 import wave
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 # エラー通知の発信元ごとの、読み上げる決まった言葉。
 # ここにない発信元のエラーは読み上げない。代替手段で動き続けたVOICEVOXやstt-gatewayの失敗や、
@@ -45,7 +45,7 @@ class SpeechPlan:
     slot: str = ""
 
 
-def is_response_ready(notice: dict[str, Any]) -> bool:
+def is_response_ready(notice: Mapping[str, object]) -> bool:
     """別のスロットで応答が終わったことを知らせる、ARGOS自身の通知か判定する。
 
     そのスロットの応答は、切り替えるまで声に出ないので、終わったことは声でも知らせる。
@@ -55,7 +55,7 @@ def is_response_ready(notice: dict[str, Any]) -> bool:
     )
 
 
-def should_speak(notice: dict[str, Any]) -> bool:
+def should_speak(notice: Mapping[str, object]) -> bool:
     """読み上げる対象の通知か判定する。
 
     ダッシュボードで通知欄を自動で開く対象と同じ基準にする。ARGOS自身の通常の通知
@@ -67,7 +67,7 @@ def should_speak(notice: dict[str, Any]) -> bool:
     return not (source == "ARGOS" and priority != "high") or is_response_ready(notice)
 
 
-def _is_error(notice: dict[str, Any]) -> bool:
+def _is_error(notice: Mapping[str, object]) -> bool:
     """内部エラーの通知（優先度が高く、題名が「〜 エラー」）か判定する。"""
     return str(notice.get("priority", "")).lower() == "high" and str(notice.get("title", "")).endswith(ERROR_TITLE_SUFFIX)
 
@@ -80,7 +80,7 @@ def _shorten(text: str, max_chars: int) -> str:
     return plain[:max_chars].rstrip() + "、以下省略。"
 
 
-def build_plan(notice: dict[str, Any], max_chars: int = 60) -> SpeechPlan | None:
+def build_plan(notice: Mapping[str, object], max_chars: int = 60) -> SpeechPlan | None:
     """通知から読み上げ方を作る。読み上げない通知ならNoneを返す。"""
     if not should_speak(notice):
         return None
