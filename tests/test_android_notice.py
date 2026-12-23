@@ -8,9 +8,13 @@ import requests
 from argos.core import android_notice_watcher as watcher_module
 from argos.core.android_notice_watcher import (
     AndroidNoticeWatcher,
+    NoticePolling,
+    NoticeSelection,
+    NoticeSummary,
     clean_text,
     fetch_dumpsys,
 )
+from argos.ollama_endpoint import OllamaEndpoint
 from argos.services.android_notice.parser import (
     AndroidMessage,
     AndroidNotification,
@@ -241,7 +245,7 @@ def test_summarizer_sends_request_and_cleans_output():
         calls.append((url, json, timeout))
         return FakeResponse({"message": {"content": "「回線の使用率が高いよ。」\n補足"}})
 
-    summarizer = OllamaSummarizer(url="http://ollama.example:11434/", model="gemma4:e4b", max_chars=40, timeout=9, post=post)
+    summarizer = OllamaSummarizer(OllamaEndpoint("http://ollama.example:11434/", "gemma4:e4b", timeout_seconds=9), max_chars=40, post=post)
     assert summarizer.summarize("長い本文") == "回線の使用率が高いよ。"
     url, payload, timeout = calls[0]
     assert url == "http://ollama.example:11434/api/chat"
@@ -270,7 +274,7 @@ def test_summarizer_returns_none_on_failure(response):
             raise response
         return response
 
-    assert OllamaSummarizer(url="http://x", model="m", post=post).summarize("本文") is None
+    assert OllamaSummarizer(OllamaEndpoint("http://x", "m", timeout_seconds=15.0), post=post).summarize("本文") is None
 
 
 # --- 見張り -------------------------------------------------------------------
@@ -291,9 +295,14 @@ class Feed:
 def make_watcher(feed, **kwargs):
     """通知欄への追加を記録する見張りを作る。"""
     posted = []
-    options = {"enabled": True, "apps": (SLACK,), "post": posted.append, "fetch": feed}
-    options.update(kwargs)
-    return AndroidNoticeWatcher(**options), posted
+    watcher = AndroidNoticeWatcher(
+        enabled=kwargs.get("enabled", True),
+        selection=NoticeSelection(kwargs.get("apps", (SLACK,)), kwargs.get("mute_rules", ())),
+        post=posted.append,
+        polling=NoticePolling(feed, kwargs.get("interval_seconds", 5.0), kwargs.get("max_remembered", 2000)),
+        summary=NoticeSummary(kwargs.get("summarize"), kwargs.get("summarize_min_chars", 40)),
+    )
+    return watcher, posted
 
 
 def test_first_poll_primes_without_posting():

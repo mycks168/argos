@@ -8,6 +8,7 @@ import subprocess
 import threading
 from collections import OrderedDict
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import TypedDict
 
 from argos.services.android_notice.parser import AndroidMessage, parse_notifications
@@ -44,6 +45,31 @@ class AndroidNotice(TypedDict):
     speech_title: str
     speech_text: str
 
+@dataclass(frozen=True)
+class NoticeSelection:
+    """見張る通知の選び方（対象のアプリと、読まないミュートの条件）。"""
+
+    apps: tuple[AndroidApp, ...]
+    mute_rules: tuple[MuteRule, ...] = ()
+
+
+@dataclass(frozen=True)
+class NoticePolling:
+    """通知の取り方と確認の間隔。既に見た通知は max_remembered 件まで覚えて、二重に出さない。"""
+
+    fetch: Callable[[], str | None] = fetch_dumpsys
+    interval_seconds: float = 5.0
+    max_remembered: int = 2000
+
+
+@dataclass(frozen=True)
+class NoticeSummary:
+    """長い通知の要約の仕方。本文が min_chars 文字以上のときだけ summarize で要約する。"""
+
+    summarize: Callable[[str], str | None] | None = None
+    min_chars: int = 40
+
+
 class AndroidNoticeWatcher:
     """Androidの通知を見張り、新しいメッセージを、会話ごとにまとめて通知欄へ出す。
 
@@ -59,25 +85,23 @@ class AndroidNoticeWatcher:
         self,
         *,
         enabled: bool,
-        apps: tuple[AndroidApp, ...],
-        mute_rules: tuple[MuteRule, ...] = (),
+        selection: NoticeSelection,
         post: Callable[[AndroidNotice], object],
-        fetch: Callable[[], str | None] = fetch_dumpsys,
-        summarize: Callable[[str], str | None] | None = None,
-        summarize_min_chars: int = 40,
-        interval_seconds: float = 5.0,
-        max_remembered: int = 2000,
+        polling: NoticePolling | None = None,
+        summary: NoticeSummary | None = None,
     ) -> None:
         """対象のアプリ、ミュートの条件、取得・要約・追加の処理と、確認の間隔を保持する。"""
+        polling = polling or NoticePolling()
+        summary = summary or NoticeSummary()
         self._enabled = enabled
-        self._apps = {app.package: app for app in apps}
-        self._mute_rules = mute_rules
+        self._apps = {app.package: app for app in selection.apps}
+        self._mute_rules = selection.mute_rules
         self._post = post
-        self._fetch = fetch
-        self._summarize = summarize
-        self._summarize_min_chars = summarize_min_chars
-        self._interval = max(1.0, interval_seconds)
-        self._max_remembered = max(1, max_remembered)
+        self._fetch = polling.fetch
+        self._interval = max(1.0, polling.interval_seconds)
+        self._max_remembered = max(1, polling.max_remembered)
+        self._summarize = summary.summarize
+        self._summarize_min_chars = summary.min_chars
         self._seen: OrderedDict[tuple[str, int, str], None] = OrderedDict()
         self._primed = False
         self._stop = threading.Event()

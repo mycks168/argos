@@ -18,6 +18,7 @@ import requests
 
 from argos.http_types import PostJson
 from argos.json_types import JsonObject
+from argos.ollama_endpoint import OllamaEndpoint
 from argos.router.registry import ToolError, ToolRegistry, ToolSpec
 
 log = logging.getLogger(__name__)
@@ -49,16 +50,6 @@ MIN_TIMEOUT_SECONDS = 0.05
 # 分類結果の JSON（kind・tool・args）が収まる長さ。長い出力は打ち切りとして扱う
 MAX_DECISION_TOKENS = 96
 DECISION_KEYS = {"kind", "tool", "args"}
-
-
-@dataclass(frozen=True)
-class OllamaEndpoint:
-    """振り分けに使う ollama の接続先・モデルと、問い合わせの待ち時間・モデルを置いておく時間。"""
-
-    url: str
-    model: str
-    timeout_seconds: float = 0.8
-    keep_alive: str = "30m"
 
 
 class _NoRouteError(Exception):

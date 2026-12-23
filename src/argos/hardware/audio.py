@@ -62,6 +62,10 @@ class AudioInputSubscription:
         self._source.unsubscribe(self._subscriber_id)
 
 
+# 購読者ごとにためておける音声のかたまりの数（80ms なら約20秒分）。読み遅れた購読者の分だけ捨てる
+SUBSCRIBER_QUEUE_CHUNKS = 256
+
+
 class AudioInputStream:
     """1つのarecord入力を複数処理へ配信する共有マイクストリーム。"""
 
@@ -72,7 +76,6 @@ class AudioInputStream:
         output_sample_rate: int,
         *,
         chunk_ms: int = 80,
-        subscriber_queue_chunks: int = 256,
         stop_when_idle: bool = False,
     ) -> None:
         """入力デバイス候補と配信サンプルレートを保持する。
@@ -88,7 +91,6 @@ class AudioInputStream:
         self._capture_sample_rate = max(1, int(capture_sample_rate))
         self._output_sample_rate = max(1, int(output_sample_rate))
         self._chunk_ms = max(10, int(chunk_ms))
-        self._subscriber_queue_chunks = max(1, int(subscriber_queue_chunks))
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self._subscribers: dict[int, queue.Queue[bytes]] = {}
@@ -139,7 +141,7 @@ class AudioInputStream:
         購読者を先に登録してから開始する。登録の前に開始すると、別の購読の解除で
         「購読者がいない」と判断されて、開始した直後に止められることがあるため。
         """
-        frames: queue.Queue[bytes] = queue.Queue(maxsize=self._subscriber_queue_chunks)
+        frames: queue.Queue[bytes] = queue.Queue(maxsize=SUBSCRIBER_QUEUE_CHUNKS)
         with self._lock:
             subscriber_id = self._next_subscriber_id
             self._next_subscriber_id += 1

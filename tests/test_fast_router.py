@@ -130,7 +130,7 @@ def test_decide_tool_and_request_body(tmp_path):
 )
 def test_decide_falls_back_to_agent(tmp_path, response, reason):
     """ツールが決まらない・知らない・引数がおかしいときは、エージェントへ渡す。"""
-    router = FastRouter(_registry(tmp_path), OllamaEndpoint("http://x", "m"), post=lambda *a, **k: FakeResponse(response))
+    router = FastRouter(_registry(tmp_path), OllamaEndpoint("http://x", "m", timeout_seconds=0.8), post=lambda *a, **k: FakeResponse(response))
     decision = router.decide("何か")
     assert decision.tool is None
     assert decision.reason.startswith(reason)
@@ -138,7 +138,7 @@ def test_decide_falls_back_to_agent(tmp_path, response, reason):
 
 def test_decide_rejects_json_string_arguments(tmp_path):
     """args はオブジェクトだけ受け付け、二重エンコードされた文字列は委譲する。"""
-    router = FastRouter(_registry(tmp_path), OllamaEndpoint("http://x", "m"),
+    router = FastRouter(_registry(tmp_path), OllamaEndpoint("http://x", "m", timeout_seconds=0.8),
                         post=lambda *a, **k: FakeResponse(_call("map_zoom", json.dumps({"direction": "out"}))))
     assert router.decide("広域にして").reason == "bad_response"
 
@@ -158,7 +158,7 @@ def test_decide_delegates_without_executing_or_retrying(tmp_path, monkeypatch):
         raise AssertionError("分類器はツールを実行してはいけません")
 
     monkeypatch.setattr(registry, "run", run)
-    router = FastRouter(registry, OllamaEndpoint("http://x", "m"), post=post)
+    router = FastRouter(registry, OllamaEndpoint("http://x", "m", timeout_seconds=0.8), post=post)
     assert router.decide("状況の説明").reason == "agent"
     assert len(calls) == 1
 
@@ -173,7 +173,7 @@ def test_catalog_updates_with_optional_and_parameterless_tools(tmp_path):
         requests_sent.append(kwargs["json"])
         return FakeResponse({"message": {"content": '{"kind":"agent","tool":"none","args":{}}'}})
 
-    router = FastRouter(registry, OllamaEndpoint("http://x", "m"), post=post)
+    router = FastRouter(registry, OllamaEndpoint("http://x", "m", timeout_seconds=0.8), post=post)
     router.decide("最初の発話")
     path = tmp_path / "extra.yaml"
     path.write_text('''tools:
@@ -210,7 +210,7 @@ def test_catalog_updates_with_optional_and_parameterless_tools(tmp_path):
 )
 def test_decide_survives_network_errors(tmp_path, post, reason):
     """時間切れ・接続失敗・壊れた応答は、例外にせずエージェントへ渡す。"""
-    router = FastRouter(_registry(tmp_path), OllamaEndpoint("http://x", "m"), post=post)
+    router = FastRouter(_registry(tmp_path), OllamaEndpoint("http://x", "m", timeout_seconds=0.8), post=post)
     assert router.decide("地図拡大して").reason == reason
 
 
@@ -220,8 +220,8 @@ def test_decide_without_tools_or_text(tmp_path):
         """呼ばれたら失敗にする。"""
         raise AssertionError("問い合わせてはいけない")
 
-    assert FastRouter(ToolRegistry((tmp_path,)), OllamaEndpoint("http://x", "m"), post=post).decide("a").reason == "no_tools"
-    assert FastRouter(_registry(tmp_path), OllamaEndpoint("http://x", "m"), post=post).decide("  ").reason == "empty"
+    assert FastRouter(ToolRegistry((tmp_path,)), OllamaEndpoint("http://x", "m", timeout_seconds=0.8), post=post).decide("a").reason == "no_tools"
+    assert FastRouter(_registry(tmp_path), OllamaEndpoint("http://x", "m", timeout_seconds=0.8), post=post).decide("  ").reason == "empty"
 
 
 @pytest.fixture(autouse=True)

@@ -13,6 +13,7 @@ import requests
 
 from argos.http_types import PostJson
 from argos.json_types import JsonObject
+from argos.ollama_endpoint import OllamaEndpoint
 
 log = logging.getLogger(__name__)
 
@@ -27,22 +28,13 @@ SYSTEM_PROMPT = (
 class OllamaSummarizer:
     """OllamaのチャットAPIで要約する。HTTPの送信は外から渡せるので、実機なしで検証できる。"""
 
-    def __init__(
-        self,
-        *,
-        url: str,
-        model: str,
-        max_chars: int = 40,
-        timeout: float = 15.0,
-        keep_alive: str = "30m",
-        post: PostJson = requests.post,
-    ) -> None:
-        """接続先、モデル、要約の長さ、待ち時間を保持する。"""
-        self._url = url.rstrip("/")
-        self._model = model
+    def __init__(self, endpoint: OllamaEndpoint, *, max_chars: int = 40, post: PostJson = requests.post) -> None:
+        """問い合わせ先と、要約の長さを保持する。"""
+        self._url = endpoint.url.rstrip("/")
+        self._model = endpoint.model
+        self._timeout = endpoint.timeout_seconds
+        self._keep_alive = endpoint.keep_alive
         self._max_chars = max_chars
-        self._timeout = timeout
-        self._keep_alive = keep_alive
         self._post = post
 
     def summarize(self, text: str) -> str | None:
@@ -63,7 +55,7 @@ class OllamaSummarizer:
             response.raise_for_status()
             content = str(response.json().get("message", {}).get("content", ""))
         except (requests.RequestException, ValueError, AttributeError) as exc:
-            log.warning("通知の要約に失敗しました: %s", exc)
+            log.warning("通知の要約に失敗しました: url=%s error=%s", self._url, exc)
             return None
         return _clean(content) or None
 

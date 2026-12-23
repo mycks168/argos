@@ -7,9 +7,9 @@ import os
 import select
 import socket
 import time
+from collections.abc import Callable, Iterable
 from datetime import datetime
 from pathlib import Path
-from collections.abc import Callable, Iterable
 from typing import TypedDict
 from urllib.error import URLError
 from urllib.request import Request, urlopen

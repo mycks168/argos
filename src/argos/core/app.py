@@ -28,9 +28,15 @@ from argos.config import (
     Settings,
     resolve_agent_slot_model,
 )
-from argos.core.android_notice_watcher import AndroidNotice, AndroidNoticeWatcher
+from argos.core.android_notice_watcher import (
+    AndroidNotice,
+    AndroidNoticeWatcher,
+    NoticePolling,
+    NoticeSelection,
+    NoticeSummary,
+)
 from argos.core.auth_coordinator import AuthChecks, AuthCoordinator, AuthOutputs
-from argos.core.backchannel_player import BackchannelPlayer
+from argos.core.backchannel_player import BackchannelPlayer, BackchannelVoice
 from argos.core.notice_speaker import (
     BUSY_STATUS_CODES,
     CONVERSATION_STATUS_CODES,
@@ -60,8 +66,8 @@ from argos.hardware.audio import (
     check_audio_level,
     cleanup_stale_recordings,
 )
-from argos.hardware.audio_priority import PriorityStreamWatcher
-from argos.hardware.bluetooth_media import BluetoothMediaInput
+from argos.hardware.audio_priority import PriorityStreamWatcher, PriorityTiming
+from argos.hardware.bluetooth_media import BluetoothMediaInput, MediaButtonHandlers
 from argos.hardware.button import ButtonPtt, PttHandlers
 from argos.hardware.gpio import GpioPttInput
 from argos.hardware.input_profiles import (
@@ -71,7 +77,8 @@ from argos.hardware.input_profiles import (
     product_id,
 )
 from argos.hardware.lcd import St7789TextDisplay
-from argos.router.fast_router import FastRouter, OllamaEndpoint
+from argos.ollama_endpoint import OllamaEndpoint
+from argos.router.fast_router import FastRouter
 from argos.router.registry import ToolError, ToolRegistry
 from argos.services.acknowledgement.selector import AcknowledgementSelector
 from argos.services.agent import create_agent_client
@@ -412,7 +419,7 @@ class ArgosApp:
                 settings.audio.yield_to_apps,
                 self._audio.hold,
                 self._audio.release,
-                release_delay=settings.audio.yield_release_seconds,
+                timing=PriorityTiming(release_delay=settings.audio.yield_release_seconds),
             )
         self._lcd = self._create_lcd_display(settings)
         self._dashboard_state = DashboardState(max_messages=settings.conversation_history.max_messages)
@@ -488,9 +495,11 @@ class ArgosApp:
         self._speech.set_muted(initial_muted)
         self._slot_announcer = SlotAnnouncer(self._announce_slot_switch)
         self._backchannel = BackchannelPlayer(
-            synthesize=self._speech.synthesize_for_notice,
-            play=self._audio.play_wav,
-            speaker=self._speech.current_speaker_id,
+            voice=BackchannelVoice(
+                synthesize=self._speech.synthesize_for_notice,
+                play=self._audio.play_wav,
+                speaker=self._speech.current_speaker_id,
+            ),
             can_play=self._can_play_backchannel,
             volume=settings.stt.gateway_backchannel_volume,
             skip_rate=settings.stt.gateway_backchannel_skip_rate,
@@ -658,11 +667,13 @@ class ArgosApp:
             self._bluetooth_chime = BluetoothConnectionChime(self._play_bluetooth_chime, self._shutdown)
             self._bluetooth_media = BluetoothMediaInput(
                 self._settings.ptt.bluetooth_mac,
-                self._bluetooth_button.handle_press,
-                self._bluetooth_button.handle_release,
-                self._on_double_click,
-                self._on_previous_slot,
-                self._bluetooth_button.cancel,
+                MediaButtonHandlers(
+                    on_press=self._bluetooth_button.handle_press,
+                    on_release=self._bluetooth_button.handle_release,
+                    on_next=self._on_double_click,
+                    on_previous=self._on_previous_slot,
+                    on_cancel=self._bluetooth_button.cancel,
+                ),
                 self._shutdown,
                 self._bluetooth_chime.update,
                 should_ignore_device=lambda path: matches_device(path, self._input_profiles),
@@ -2890,19 +2901,22 @@ def _build_android_notice_watcher(
     summarizer = None
     if settings.android_notice.ollama_url:
         summarizer = OllamaSummarizer(
-            url=settings.android_notice.ollama_url,
-            model=settings.android_notice.ollama_model,
+            OllamaEndpoint(
+                url=settings.android_notice.ollama_url,
+                model=settings.android_notice.ollama_model,
+                timeout_seconds=settings.android_notice.summary_timeout_seconds,
+            ),
             max_chars=settings.android_notice.summarize_min_chars,
-            timeout=settings.android_notice.summary_timeout_seconds,
         ).summarize
     return AndroidNoticeWatcher(
         enabled=settings.android_notice.enabled and not settings.dry_run,
-        apps=parse_apps(settings.android_notice.apps_json),
-        mute_rules=parse_mute_rules(settings.android_notice.mute_json),
+        selection=NoticeSelection(
+            apps=parse_apps(settings.android_notice.apps_json),
+            mute_rules=parse_mute_rules(settings.android_notice.mute_json),
+        ),
         post=post,
-        summarize=summarizer,
-        summarize_min_chars=settings.android_notice.summarize_min_chars,
-        interval_seconds=settings.android_notice.interval_seconds,
+        polling=NoticePolling(interval_seconds=settings.android_notice.interval_seconds),
+        summary=NoticeSummary(summarize=summarizer, min_chars=settings.android_notice.summarize_min_chars),
     )
 
 
