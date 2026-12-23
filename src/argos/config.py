@@ -8,13 +8,42 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from argos.yaml_config import apply_yaml_environment
 from argos.agent_slot_options import slot_execution_mode, slot_tmux_timeout
-from argos.config_groups import AgentProgressSettings, AgentRunnerSettings, AgentSettings, AgentUsageSettings, AndroidNoticeSettings, AntigravitySettings, AudioSettings, AuthSettings, CodexSettings, ConversationHistorySettings, ConversationMemorySettings, DashboardSettings, ExtensionsSettings, GreetingSettings, HermesSettings, KokoroSettings, LcdSettings, NoticeSettings, PttSettings, RemoteLocationSettings, RouterSettings, StartupSettings, SttSettings, TtsSettings, VoicevoxSettings, WakewordSettings, WhisperSettings, group_from_flat
+from argos.config_groups import (
+    AgentProgressSettings,
+    AgentRunnerSettings,
+    AgentSettings,
+    AgentUsageSettings,
+    AndroidNoticeSettings,
+    AntigravitySettings,
+    AudioSettings,
+    AuthSettings,
+    CodexSettings,
+    ConversationHistorySettings,
+    ConversationMemorySettings,
+    DashboardSettings,
+    ExtensionsSettings,
+    GreetingSettings,
+    HermesSettings,
+    KokoroSettings,
+    LcdSettings,
+    NoticeSettings,
+    PttSettings,
+    RemoteLocationSettings,
+    RouterSettings,
+    StartupSettings,
+    SttSettings,
+    TtsSettings,
+    VoicevoxSettings,
+    WakewordSettings,
+    WhisperSettings,
+    group_from_flat,
+)
 from argos.extensions import tool_overrides
 from argos.hardware.button import DoubleClickTiming
 from argos.hardware.input_profiles import InputProfile, parse_profiles
 from argos.services.wakeword.verification import WakewordVerifyMode, parse_verify_mode
+from argos.yaml_config import apply_yaml_environment
 
 _PROCESS_ENVIRONMENT = set(os.environ)
 apply_yaml_environment(None, _PROCESS_ENVIRONMENT)

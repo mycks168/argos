@@ -8,6 +8,7 @@ from argos.services.agent.background_answers import BackgroundAnswers
 from argos.services.agent.claude_tmux_events import read_events
 from argos.services.agent.claude_tmux_session import write_private_json
 
+
 class ParentReplies:
     """台帳位置と通常応答の引取記録で、二つの回収経路を競合させない。"""
 

@@ -441,3 +441,30 @@ def test_slot_command_and_extra_args_override_codex_defaults(tmp_path):
     assert command[0] == "codex-wrapper"
     assert "--custom" in command
     assert "--json" in command
+
+
+def test_extract_text_reads_each_event_format():
+    """Codex の各イベント形式から、読み上げる本文だけを取り出す。"""
+    from argos.services.codex.cli import _extract_text
+
+    assert _extract_text({"type": "item.completed", "item": {"type": "agent_message", "text": "完了"}}) == "完了"
+    assert _extract_text({"type": "item.completed", "item": {"type": "command_execution"}}) == ""
+    assert _extract_text({"type": "event_msg", "payload": "broken"}) == ""
+    final = {"type": "event_msg", "payload": {"type": "agent_message", "phase": "final_answer", "message": "答え"}}
+    assert _extract_text(final) == "答え"
+    progress = {"type": "event_msg", "payload": {"type": "agent_message", "phase": "commentary", "message": "途中"}}
+    assert _extract_text(progress) == ""
+    done = {"type": "event_msg", "payload": {"type": "task_complete", "last_agent_message": "最後"}}
+    assert _extract_text(done) == "最後"
+    message = {
+        "type": "response_item",
+        "payload": {
+            "type": "message",
+            "role": "assistant",
+            "content": [{"type": "output_text", "text": "前"}, "broken", {"type": "output_text", "text": "後"}],
+        },
+    }
+    assert _extract_text(message) == "前後"
+    assert _extract_text({"type": "response_item", "payload": {"type": "message", "role": "user"}}) == ""
+    assert _extract_text({"type": "response_item", "payload": {"type": "message", "role": "assistant"}}) == ""
+    assert _extract_text({"type": "unknown", "payload": {}}) == ""

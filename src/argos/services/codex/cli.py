@@ -20,12 +20,14 @@ from argos.config import (
     resolve_agent_slot_extra_args,
     resolve_agent_slot_model,
 )
+from argos.json_types import JsonObject, JsonValue
 from argos.services.agent.session_store import SlotSessionStore, slot_key
 from argos.services.codex.citations import (
     format_citation_sources,
     load_citation_sources,
 )
 from argos.services.response_text import CitationStreamFilter, strip_citations
+import contextlib
 
 log = logging.getLogger(__name__)
 
@@ -140,8 +142,8 @@ class CodexCliClient:
     def ask_stream(self, prompt: str) -> Generator[str, None, None]:
         """現在の会話スロットへプロンプトを送り、応答差分を順に返す。"""
         conversation = self._conversations[self._index]
-        output_path = tempfile.NamedTemporaryFile(prefix="argos-codex-", suffix=".txt", delete=False)
-        output_path.close()
+        with tempfile.NamedTemporaryFile(prefix="argos-codex-", suffix=".txt", delete=False) as output_path:
+            pass
         started_at = time.time()
         # "stream"(既定)は途中経過を逐次読み上げる。"final"は途中経過を読み上げず、
         # 完了後のまとめだけを1回読み上げる。Codexの完了後の出力は途中経過の続きではなく
@@ -159,10 +161,8 @@ class CodexCliClient:
             if source_text:
                 yield source_text
         finally:
-            try:
+            with contextlib.suppress(OSError):
                 os.remove(output_path.name)
-            except OSError:
-                pass
 
     def _start_process(
         self,
@@ -172,7 +172,7 @@ class CodexCliClient:
     ) -> tuple[subprocess.Popen[str], Path]:
         """Codex CLIプロセスを開始し、標準入力へ依頼本文を渡す。"""
         command = self._build_command(conversation, output_path)
-        environment = self._build_env(conversation.slot)
+        environment = self._build_env()
         store_path = _session_store_path(self._settings)
         log.info(
             "Codex CLI 実行: slot=%s cwd=%s codex_home=%s store=%s command=%s",
@@ -219,7 +219,7 @@ class CodexCliClient:
 
     def _save_event_session_id(
         self,
-        event: dict,
+        event: JsonObject,
         conversation: CodexConversation,
         store_path: Path,
     ) -> None:
@@ -320,7 +320,7 @@ class CodexCliClient:
             base.append("--dangerously-bypass-approvals-and-sandbox")
         return base
 
-    def _build_env(self, slot: AgentSlot) -> dict[str, str]:
+    def _build_env(self) -> dict[str, str]:
         """Codex 用の環境変数を作成する。"""
         env = os.environ.copy()
         if self._settings.codex.home:
@@ -338,7 +338,7 @@ class CodexCliClient:
         return format_citation_sources(sources)
 
 
-def _load_event(line: str) -> dict:
+def _load_event(line: str) -> JsonObject:
     """Codex JSONL の1行をイベント辞書として読み込む。"""
     try:
         event = json.loads(line)
@@ -347,7 +347,7 @@ def _load_event(line: str) -> dict:
     return event if isinstance(event, dict) else {}
 
 
-def _extract_session_id(event: dict) -> str:
+def _extract_session_id(event: JsonObject) -> str:
     """Codex イベントからセッションIDを取り出す。
 
     現行の `codex exec --json` は起動時に `thread.started` で `thread_id` を返す。
@@ -399,7 +399,7 @@ def _load_recent_session_id(slot: AgentSlot, settings: Settings, started_at: flo
     return ""
 
 
-def _extract_text_delta(event: dict, emitted: str) -> str:
+def _extract_text_delta(event: JsonObject, emitted: str) -> str:
     """Codex イベントから未出力の応答テキストを取り出す。"""
     text = _extract_text(event)
     if not text:
@@ -411,7 +411,7 @@ def _extract_text_delta(event: dict, emitted: str) -> str:
     return text
 
 
-def _extract_text(event: dict) -> str:
+def _extract_text(event: JsonObject) -> str:
     """Codex イベントから読み上げ対象のテキストを取り出す。
 
     現行の `codex exec --json` は `item.completed`（`item.type == "agent_message"`）で
@@ -419,23 +419,45 @@ def _extract_text(event: dict) -> str:
     読み上げ対象に含めない。旧バージョンの `event_msg`/`response_item` 形式も
     念のため互換対応する。
     """
-    if event.get("type") == "item.completed":
-        item = event.get("item", {})
-        if isinstance(item, dict) and item.get("type") == "agent_message":
-            return str(item.get("text", ""))
+    kind = event.get("type")
+    if kind == "item.completed":
+        return _completed_item_text(event.get("item"))
+    payload = event.get("payload")
+    if not isinstance(payload, dict):
         return ""
-    payload = event.get("payload", {})
-    if event.get("type") == "event_msg" and payload.get("type") == "agent_message":
-        if payload.get("phase") in ("final_answer", None):
-            return str(payload.get("message", ""))
-    if event.get("type") == "event_msg" and payload.get("type") == "task_complete":
-        return str(payload.get("last_agent_message", ""))
-    if event.get("type") == "response_item":
-        item = payload
-        if item.get("type") == "message" and item.get("role") == "assistant":
-            parts = []
-            for content in item.get("content", []):
-                if content.get("type") == "output_text":
-                    parts.append(str(content.get("text", "")))
-            return "".join(parts)
+    if kind == "event_msg":
+        return _event_message_text(payload)
+    if kind == "response_item":
+        return _response_item_text(payload)
     return ""
+
+
+def _completed_item_text(item: JsonValue) -> str:
+    """item.completed の item がエージェント発話なら、その本文を返す。"""
+    if isinstance(item, dict) and item.get("type") == "agent_message":
+        return str(item.get("text", ""))
+    return ""
+
+
+def _event_message_text(payload: JsonObject) -> str:
+    """event_msg 形式から、最終回答または完了時のメッセージを返す。"""
+    if payload.get("type") == "agent_message" and payload.get("phase") in ("final_answer", None):
+        return str(payload.get("message", ""))
+    if payload.get("type") == "task_complete":
+        return str(payload.get("last_agent_message", ""))
+    return ""
+
+
+def _response_item_text(item: JsonObject) -> str:
+    """response_item 形式のアシスタント発話から、出力テキストをつなげて返す。"""
+    if item.get("type") != "message" or item.get("role") != "assistant":
+        return ""
+    contents = item.get("content")
+    if not isinstance(contents, list):
+        return ""
+    parts = [
+        str(content.get("text", ""))
+        for content in contents
+        if isinstance(content, dict) and content.get("type") == "output_text"
+    ]
+    return "".join(parts)

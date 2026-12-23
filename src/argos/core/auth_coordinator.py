@@ -13,6 +13,7 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from argos.config import Settings
 from argos.core.status_controller import StatusController
@@ -21,6 +22,9 @@ from argos.services.dashboard.state import DashboardState
 from argos.services.face_auth import FaceAuthVerifier
 from argos.services.security_alert import SecurityAlertDispatcher
 from argos.services.startup import build_auth_warning_tone
+
+if TYPE_CHECKING:
+    from argos.hardware.audio import AudioPlayer
 
 
 log = logging.getLogger(__name__)
@@ -40,7 +44,7 @@ class AuthCoordinator:
         status: StatusController,
         dashboard_state: DashboardState,
         speak_status: Callable[[str], None],
-        audio,
+        audio: AudioPlayer,
         is_recording: Callable[[], bool],
         report_error: Callable[[str, Exception], None],
         shutdown: threading.Event,

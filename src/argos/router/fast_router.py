@@ -12,11 +12,13 @@ from __future__ import annotations
 import json
 import logging
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, Callable
 
 import requests
 
+from argos.http_types import PostJson
+from argos.json_types import JsonObject
 from argos.router.registry import ToolError, ToolRegistry, ToolSpec
 
 log = logging.getLogger(__name__)
@@ -49,7 +51,7 @@ class RouteDecision:
     """振り分けの結果。tool が None ならエージェントへ渡す。"""
 
     tool: str | None
-    args: dict[str, Any] = field(default_factory=dict)
+    args: dict[str, object] = field(default_factory=dict)
     elapsed_ms: float = 0.0
     reason: str = ""
 
@@ -65,7 +67,7 @@ class FastRouter:
         model: str,
         timeout_seconds: float = 0.8,
         keep_alive: str = "30m",
-        post: Callable[..., Any] = requests.post,
+        post: PostJson = requests.post,
     ) -> None:
         """ツール置き場、ollama の URL・モデル・待ち時間を受け取る。"""
         self._registry = registry
@@ -79,14 +81,14 @@ class FastRouter:
         """発話を振り分ける。ツールが決まらなければ tool=None を返す（例外は投げない）。"""
         started = time.monotonic()
 
-        def done(tool: str | None, args: dict[str, Any] | None = None, reason: str = "") -> RouteDecision:
+        def done(tool: str | None, args: Mapping[str, object] | None = None, reason: str = "") -> RouteDecision:
             """経過時間を付けて結果を作る。"""
             return RouteDecision(tool, dict(args or {}), (time.monotonic() - started) * 1000, reason)
 
         tools = self._registry.tools()
         if not tools or not text.strip():
             return done(None, reason="no_tools" if not tools else "empty")
-        body = {
+        body: JsonObject = {
             "model": self._model,
             "messages": [
                 {"role": "system", "content": ROUTER_SYSTEM_PROMPT + _tool_catalog(tools)},

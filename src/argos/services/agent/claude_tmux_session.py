@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import hashlib
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -14,9 +14,12 @@ import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from argos.services.agent.tmux_transport import COMMAND_TIMEOUT_SECONDS, TmuxSlotIdentity, TmuxTransport
 from argos.services.agent.tmux_commands import agy_environment, codex_hooks
-
+from argos.services.agent.tmux_transport import (
+    COMMAND_TIMEOUT_SECONDS,
+    TmuxSlotIdentity,
+    TmuxTransport,
+)
 
 QUESTION_INSTRUCTION = (
     "ユーザーへの確認や質問は通常の文章で返してください。"
@@ -245,9 +248,9 @@ class ClaudeTmuxSession:
             "hooks": {event: handler for event in ("SessionStart", "Stop", "StopFailure", "SubagentStop")},
         }))
         # 前の会話を全部引き継いだ新しいセッションIDで起動し、フックの世代を取り違えない
-        resume = ("--resume", resume_id, "--fork-session") if resume_id else ()
+        claude_resume = ("--resume", resume_id, "--fork-session") if resume_id else ()
         command = (
-            *self._spec.command, *resume, "--session-id", session_id,
+            *self._spec.command, *claude_resume, "--session-id", session_id,
             "--settings", str(settings_path), "--disallowedTools=AskUserQuestion",
             "--append-system-prompt", QUESTION_INSTRUCTION,
         )

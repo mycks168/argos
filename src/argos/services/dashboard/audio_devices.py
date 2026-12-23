@@ -8,8 +8,8 @@ import struct
 import subprocess
 import wave
 from io import BytesIO
-from typing import Any
 
+from argos.json_types import JsonObject
 
 ALSA_HARDWARE_LINE = re.compile(
     r"^card\s+(?P<card_no>\d+):\s+(?P<card_id>[^\s]+)\s+\[(?P<card_name>[^\]]+)\],"
@@ -25,7 +25,7 @@ def list_audio_devices() -> dict[str, list[dict[str, str]]]:
     }
 
 
-def measure_microphone(device: str, duration_seconds: float = 1.0) -> dict[str, Any]:
+def measure_microphone(device: str, duration_seconds: float = 1.0) -> JsonObject:
     """指定マイクを短時間録音し、RMS入力レベルを0〜100で返す。"""
     device = _safe_device(device)
     command = [
@@ -56,7 +56,7 @@ def measure_microphone(device: str, duration_seconds: float = 1.0) -> dict[str, 
     return {"ok": True, "rms": round(rms, 1), "level": level}
 
 
-def play_speaker_test(device: str) -> dict[str, Any]:
+def play_speaker_test(device: str) -> JsonObject:
     """指定スピーカーへ短い確認音を再生する。"""
     device = _safe_device(device)
     wav_bytes = _make_test_tone()

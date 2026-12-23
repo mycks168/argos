@@ -60,7 +60,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if options.command == "list":
         if options.json:
-            data = [spec.tool_schema()["function"] | {"safety": spec.safety} for spec in registry.tools().values()]
+            data = [spec.function_schema() | {"safety": spec.safety} for spec in registry.tools().values()]
             print(json.dumps(data, ensure_ascii=False, indent=2))
         else:
             print(_describe(registry))

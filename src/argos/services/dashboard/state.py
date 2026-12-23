@@ -11,6 +11,7 @@ from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from datetime import datetime
 
+from argos.json_types import JsonObject
 from argos.services.dashboard.dashboard_conversions import (
     message_from_history,
     message_identity,
@@ -23,7 +24,6 @@ from argos.services.dashboard.dashboard_models import (
     Capabilities,
     CenterAlert,
     DisplayActivity,
-    JsonObject,
     Message,
     MicrophoneInfo,
     NetworkInfo,

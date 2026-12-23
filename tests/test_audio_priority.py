@@ -329,3 +329,30 @@ def test_real_pipe_with_subprocess_is_readable():
     data = os.read(proc.stdout.fileno(), 100)
     proc.wait()
     assert [e["id"] for e, _ in iter_json_elements(data.decode())] == [1]
+
+
+def test_tracker_ignores_info_that_is_not_an_object():
+    """info がオブジェクトでも null でもない要素は、状態を変えない。"""
+    tracker = StreamActivityTracker(["Waydroid"])
+    assert tracker.feed({"id": 1, "info": "broken"}) is False
+    assert tracker.active is False
+
+
+def test_read_returns_when_process_has_no_stdout():
+    """標準出力のないプロセスは、読まずにすぐ戻る。"""
+
+    class NoStdoutProcess:
+        """標準出力を持たないプロセスの代わり。"""
+
+        stdout = None
+
+        def terminate(self):
+            """止める（何もしない）。"""
+
+        def poll(self):
+            """動いていることにする。"""
+            return None
+
+    watcher = PriorityStreamWatcher(["Waydroid"], on_active=lambda: None, on_idle=lambda: None)
+    watcher._read(NoStdoutProcess())
+    assert watcher.holding is False

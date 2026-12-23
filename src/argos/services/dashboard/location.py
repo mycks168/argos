@@ -2,21 +2,41 @@
 
 from __future__ import annotations
 
-import os
 import json
+import os
 import select
 import socket
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TypedDict
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
+from argos.json_types import JsonObject, JsonValue
 
 DEFAULT_GPS_DEVICE_PATH = Path("/dev/ttyACM0")
 GPSD_HOST = "127.0.0.1"
 GPSD_PORT = 2947
+
+
+class _LocationBase(TypedDict):
+    """現在地の応答に必ず入る項目。"""
+
+    available: bool
+    updated_at: str
+
+
+class Location(_LocationBase, total=False):
+    """地図表示用の現在地。取れたときは緯度経度など、取れなかったときは error が入る。"""
+
+    lat: float
+    lng: float
+    speed_kmh: float | None
+    course: float | None
+    source: str
+    has_fix: JsonValue
+    error: str
 
 
 def read_location(
@@ -25,7 +45,7 @@ def read_location(
     remote_url: str = "",
     timeout_seconds: float = 1.2,
     remote_token: str = "",
-) -> dict[str, Any]:
+) -> Location:
     """設定された取得元から地図表示用の現在地を返す。"""
     if provider == "remote":
         if not remote_url:
@@ -34,7 +54,7 @@ def read_location(
     return read_gps_location(device_path, timeout_seconds=timeout_seconds)
 
 
-def read_gps_location(device_path: Path = DEFAULT_GPS_DEVICE_PATH, timeout_seconds: float = 1.2) -> dict[str, Any]:
+def read_gps_location(device_path: Path = DEFAULT_GPS_DEVICE_PATH, timeout_seconds: float = 1.2) -> Location:
     """gpsdを優先し、使えない場合だけGPSデバイスから現在地を返す。"""
     gpsd_location = read_gpsd_location(timeout_seconds=timeout_seconds)
     if gpsd_location["available"]:
@@ -45,7 +65,7 @@ def read_gps_location(device_path: Path = DEFAULT_GPS_DEVICE_PATH, timeout_secon
     return _unavailable(f"{gpsd_location.get('error', '')}; {device_location.get('error', '')}".strip("; "))
 
 
-def read_gpsd_location(timeout_seconds: float = 1.2) -> dict[str, Any]:
+def read_gpsd_location(timeout_seconds: float = 1.2) -> Location:
     """gpsdのJSONストリームから現在地を返す。"""
     deadline = time.monotonic() + timeout_seconds
     try:
@@ -69,7 +89,7 @@ def read_gpsd_location(timeout_seconds: float = 1.2) -> dict[str, Any]:
     return _unavailable("gpsdから有効な現在地を取得できません")
 
 
-def read_nmea_device_location(device_path: Path = DEFAULT_GPS_DEVICE_PATH, timeout_seconds: float = 1.2) -> dict[str, Any]:
+def read_nmea_device_location(device_path: Path = DEFAULT_GPS_DEVICE_PATH, timeout_seconds: float = 1.2) -> Location:
     """GPSデバイスから短時間だけNMEAを読み、現在地を返す。"""
     started_at = time.monotonic()
     buffer = b""
@@ -101,7 +121,7 @@ def read_nmea_device_location(device_path: Path = DEFAULT_GPS_DEVICE_PATH, timeo
     return _unavailable("GPSの有効な現在地を取得できません")
 
 
-def read_remote_location(url: str, timeout_seconds: float = 2.0, token: str = "") -> dict[str, Any]:
+def read_remote_location(url: str, timeout_seconds: float = 2.0, token: str = "") -> Location:
     """リモートGPS APIから現在地を取得する。"""
     try:
         req = Request(url)
@@ -116,7 +136,7 @@ def read_remote_location(url: str, timeout_seconds: float = 2.0, token: str = ""
     return parse_remote_location(payload)
 
 
-def parse_remote_location(payload: dict[str, Any]) -> dict[str, Any]:
+def parse_remote_location(payload: JsonObject) -> Location:
     """カーロガーの /gps または /api/latest レスポンスを現在地形式へ変換する。"""
     point = payload.get("point")
     if isinstance(point, dict):
@@ -145,7 +165,7 @@ def parse_remote_location(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def parse_gpsd_tpv(line: str) -> dict[str, Any] | None:
+def parse_gpsd_tpv(line: str) -> Location | None:
     """gpsdのTPV JSONから地図表示用の現在地を取り出す。"""
     try:
         payload = json.loads(line)
@@ -168,7 +188,7 @@ def parse_gpsd_tpv(line: str) -> dict[str, Any] | None:
     }
 
 
-def parse_nmea_location(line: str) -> dict[str, Any] | None:
+def parse_nmea_location(line: str) -> Location | None:
     """NMEAのRMC文から地図表示用の現在地を取り出す。"""
     parts = line.strip().split(",")
     if len(parts) < 10 or parts[0] not in {"$GPRMC", "$GNRMC"} or parts[2] != "A":
@@ -217,7 +237,7 @@ def _optional_float(value: str) -> float | None:
         return None
 
 
-def _unavailable(error: str) -> dict[str, Any]:
+def _unavailable(error: str) -> Location:
     """現在地が取得できないレスポンスを返す。"""
     return {
         "available": False,

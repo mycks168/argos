@@ -8,7 +8,6 @@ from enum import Enum
 from threading import Lock, Timer
 from typing import Callable
 
-
 # 反応の良い有線ボタンで、普通の速さの2回押しを取りこぼさない値。
 DEFAULT_DOUBLE_CLICK_MAX_PRESS_SECONDS = 0.35
 DEFAULT_DOUBLE_CLICK_MAX_GAP_SECONDS = 0.50
@@ -103,7 +102,7 @@ class ButtonPtt:
 
     def handle_press(self) -> None:
         """物理ボタン押下イベントを処理する。"""
-        callback = None
+        callback: Callable[[], None] | None = None
         with self._lock:
             now = time.monotonic()
             self._press_started_at = now
@@ -123,7 +122,7 @@ class ButtonPtt:
             else:
                 self._state = PttState.LISTENING
                 callback = self._on_press
-        if callback:
+        if callback is not None:
             callback()
 
     def handle_release(self) -> None:
@@ -168,7 +167,7 @@ class ButtonPtt:
 
     def _finish_deferred_short_release(self) -> None:
         """ダブルクリック猶予後、短押し録音を本人確認処理へ渡す。"""
-        callback = None
+        callback: Callable[[], None] | None = None
         with self._lock:
             if self._pending_short_release_timer is None:
                 return
@@ -177,5 +176,5 @@ class ButtonPtt:
             if self._state == PttState.IDLE:
                 self._state = PttState.BUSY
                 callback = self._on_release
-        if callback:
+        if callback is not None:
             callback()

@@ -9,6 +9,7 @@ import threading
 import time
 import wave
 from collections.abc import Callable
+from typing import Protocol
 
 
 def build_bluetooth_chime(connected: bool, sample_rate: int = 48000) -> bytes:
@@ -39,6 +40,15 @@ def build_bluetooth_chime(connected: bool, sample_rate: int = 48000) -> bytes:
         return buffer.getvalue()
 
 
+class TimerFactory(Protocol):
+    """少し遅らせて変化を知らせるタイマーを作る（threading.Timer と同じ呼び方）。"""
+
+    def __call__(
+        self, interval: float, function: Callable[[int, bool], None], args: tuple[int, bool]
+    ) -> threading.Timer:
+        """interval 秒後に function(*args) を呼ぶタイマーを返す。"""
+
+
 class BluetoothConnectionChime:
     """短時間の接続揺れと起動直後を除き、変化音を鳴らす。"""
 
@@ -51,7 +61,7 @@ class BluetoothConnectionChime:
         debounce: float = 0.7,
         min_interval: float = 1.5,
         clock: Callable[[], float] = time.monotonic,
-        timer_factory: Callable[..., threading.Timer] = threading.Timer,
+        timer_factory: TimerFactory = threading.Timer,
     ) -> None:
         """再生関数と、通知の抑制時間を保持する。"""
         self._play = play

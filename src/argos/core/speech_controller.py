@@ -13,13 +13,22 @@ import logging
 import queue
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from typing import TYPE_CHECKING
 
 from argos.config import Settings
 from argos.core.status_controller import StatusController
 from argos.services.dashboard.state import DashboardState
 from argos.services.response_text import SpeechStreamFilter, text_for_speech
 from argos.services.tts.chunker import TextChunker
+
+if TYPE_CHECKING:
+    from argos.hardware.audio import AudioPlayer
+    from argos.hardware.lcd import St7789TextDisplay
+    from argos.services.tts.cache import TTSCacheManager
+    from argos.services.tts.filter import TtsFilterClient
+    from argos.services.tts.kokoro import KokoroClient
+    from argos.services.tts.voicevox import VoicevoxClient
 
 log = logging.getLogger(__name__)
 
@@ -34,12 +43,12 @@ class SpeechController:
         self,
         *,
         settings: Settings,
-        audio,
-        lcd,
-        tts_filter,
-        voicevox,
-        kokoro,
-        tts_cache,
+        audio: AudioPlayer,
+        lcd: St7789TextDisplay | None,
+        tts_filter: TtsFilterClient,
+        voicevox: VoicevoxClient,
+        kokoro: KokoroClient,
+        tts_cache: TTSCacheManager,
         dashboard_state: DashboardState,
         status: StatusController,
         voicevox_speakers_by_slot_key: dict[str, int],
@@ -110,7 +119,7 @@ class SpeechController:
         return time.monotonic() - self._last_tts_finished_at < cooldown
 
     @contextlib.contextmanager
-    def _speaking_activity(self):
+    def _speaking_activity(self) -> Iterator[None]:
         """応答や状態案内を読み上げている間、話している最中として数える。"""
         with self._activity_lock:
             self._activity_count += 1

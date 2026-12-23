@@ -4,7 +4,21 @@ from __future__ import annotations
 
 import importlib.util
 import os
-from typing import Any
+from collections.abc import Iterable
+from typing import Protocol
+
+
+class WhisperSegment(Protocol):
+    """文字起こし結果の1区間。"""
+
+    text: str
+
+
+class WhisperModel(Protocol):
+    """ARGOS が使う faster-whisper のモデルの操作。"""
+
+    def transcribe(self, audio: str, *, language: str) -> tuple[Iterable[WhisperSegment], object]:
+        """音声ファイルを文字起こしし、区間と付帯情報を返す。"""
 
 
 class FasterWhisperClient:
@@ -16,7 +30,7 @@ class FasterWhisperClient:
         self._language = language
         self._device = device
         self._compute_type = compute_type
-        self._model: Any | None = None
+        self._model: WhisperModel | None = None
 
     @property
     def available(self) -> bool:
@@ -31,17 +45,18 @@ class FasterWhisperClient:
         segments, _info = model.transcribe(wav_path, language=self._language)
         return "".join(segment.text for segment in segments).strip()
 
-    def _load_model(self):
+    def _load_model(self) -> WhisperModel:
         """初回利用時だけWhisperモデルを読み込む。"""
         if self._model is not None:
             return self._model
         try:
-            from faster_whisper import WhisperModel
+            from faster_whisper import WhisperModel as FasterWhisperModel
         except ImportError as exc:
             raise RuntimeError("faster-whisper が未導入です。`uv sync --extra whisper` を実行してください。") from exc
-        self._model = WhisperModel(
+        model: WhisperModel = FasterWhisperModel(
             self._model_size,
             device=self._device,
             compute_type=self._compute_type,
         )
-        return self._model
+        self._model = model
+        return model

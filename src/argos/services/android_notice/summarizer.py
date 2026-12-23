@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Callable
-from typing import Any
 
 import requests
+
+from argos.http_types import PostJson
+from argos.json_types import JsonObject
 
 log = logging.getLogger(__name__)
 
@@ -20,6 +21,7 @@ SYSTEM_PROMPT = (
     "通知の本文を、日本語の話し言葉で、{max_chars}文字以内の1文に要約してください。"
     "URL、記号、IDや数字の羅列は省き、要点だけを書いてください。要約文だけを出力してください。"
 )
+
 
 
 class OllamaSummarizer:
@@ -33,7 +35,7 @@ class OllamaSummarizer:
         max_chars: int = 40,
         timeout: float = 15.0,
         keep_alive: str = "30m",
-        post: Callable[..., Any] = requests.post,
+        post: PostJson = requests.post,
     ) -> None:
         """接続先、モデル、要約の長さ、待ち時間を保持する。"""
         self._url = url.rstrip("/")
@@ -45,7 +47,7 @@ class OllamaSummarizer:
 
     def summarize(self, text: str) -> str | None:
         """本文を1文に要約して返す。失敗したらNoneを返す。"""
-        payload = {
+        payload: JsonObject = {
             "model": self._model,
             "stream": False,
             "think": False,

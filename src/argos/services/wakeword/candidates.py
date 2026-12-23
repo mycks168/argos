@@ -11,8 +11,9 @@ import shutil
 import wave
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 from uuid import uuid4
+
+from argos.json_types import JsonObject
 
 HARD_NEGATIVE_DIR_NAME = "hard_negative"
 POSITIVE_DIR_NAME = "positive"
@@ -89,7 +90,7 @@ def _create_session_dir(output_dir: str | Path, kind_dir_name: str, prefix: str,
     return session_dir
 
 
-def _write_metadata(session_dir: Path, metadata: dict[str, Any]) -> None:
+def _write_metadata(session_dir: Path, metadata: JsonObject) -> None:
     """判定情報を metadata.json に書く。"""
     (session_dir / "metadata.json").write_text(
         json.dumps(metadata, ensure_ascii=False, indent=2) + "\n",

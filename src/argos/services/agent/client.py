@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from argos.agent_slot_options import is_tmux_provider
-
 import hashlib
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Protocol
 
+from argos.agent_slot_options import is_tmux_provider
 from argos.config import AgentSlot, Settings, resolve_agent_slot_model
 from argos.extensions import personal_skills_dir
 from argos.services.agent.prompt_state import SystemPromptStateStore
@@ -18,6 +17,34 @@ from argos.services.claude.cli import ClaudeCliClient
 from argos.services.codex.cli import CodexCliClient
 from argos.services.conversation_store import ConversationStore
 from argos.services.hermes import HermesCliClient
+
+
+class ProviderClient(Protocol):
+    """1つの会話スロットを受け持つ provider のクライアント（Codex・Claude・Antigravity など）。"""
+
+    @property
+    def current_name(self) -> str:
+        """会話スロット名を返す。"""
+
+    @property
+    def current_provider(self) -> str:
+        """会話スロットのprovider名を返す。"""
+
+    @property
+    def current_model(self) -> str:
+        """会話スロットで指定するモデルを返す。"""
+
+    def next_slot(self) -> str:
+        """次の会話スロットへ切り替え、名前を返す。"""
+
+    def reset_current(self) -> None:
+        """スロットを新規会話として扱う。"""
+
+    def ask(self, prompt: str) -> str:
+        """プロンプトを送り、最終応答を返す。"""
+
+    def ask_stream(self, prompt: str) -> Iterable[str]:
+        """プロンプトを送り、応答差分を順に返す。"""
 
 
 class AgentClient(Protocol):
@@ -59,7 +86,7 @@ class AgentRoute:
     """1つのスロットと対応するproviderクライアント。"""
 
     slot: AgentSlot
-    client: AgentClient
+    client: ProviderClient
 
 
 class SystemPromptAgentClient:
@@ -299,11 +326,11 @@ def create_agent_client(settings: Settings) -> AgentClient:
     return SystemPromptAgentClient(RoutedAgentClient(settings), settings)
 
 
-def create_provider_client(settings: Settings, slot: AgentSlot) -> AgentClient:
+def create_provider_client(settings: Settings, slot: AgentSlot) -> ProviderClient:
     """1スロット分のproviderクライアントを作成する。"""
     provider = slot.provider.strip().lower()
     slot_settings = replace(settings, agent_provider=provider, agent_slots=(slot,))
-    client: AgentClient
+    client: ProviderClient
     if slot.execution_mode == "tmux":
         from argos.services.agent.claude_tmux_client import ClaudeTmuxClient
 

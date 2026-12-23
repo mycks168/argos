@@ -16,7 +16,6 @@ from dataclasses import dataclass
 
 from argos.services.agent.tmux_transport import TerminalSize
 
-
 MAX_BUFFER_BYTES = 1024 * 1024
 READ_CHUNK_BYTES = 32768
 IDLE_TIMEOUT_SECONDS = 90

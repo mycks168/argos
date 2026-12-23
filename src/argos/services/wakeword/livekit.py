@@ -16,10 +16,43 @@ import wave
 from collections import deque
 from collections.abc import Callable, Iterable
 from pathlib import Path
+from typing import TYPE_CHECKING, Protocol
 
 from argos.hardware.audio import AudioInputStream, AudioInputSubscription
 from argos.services.wakeword.onnx_session import create_cpu_session
 from argos.services.wakeword.streaming_scorer import StreamingWakeWordScorer
+
+if TYPE_CHECKING:
+    from argos.array_types import FloatArray
+    from argos.services.wakeword.vad import SileroVadModel
+
+
+class RecordingReadyCallback(Protocol):
+    """録音を終えたWAVを受け取る呼び出し先の形。"""
+
+    def __call__(self, wav_path: str, followup: bool = False) -> None:
+        """録音したWAVのパスを受け取る。"""
+
+
+class DetectedCallback(Protocol):
+    """検知を受けて、録音を始めてよいかを返す呼び出し先の形。"""
+
+    def __call__(self, followup: bool = False) -> bool | None:
+        """False を返すと録音を始めない。"""
+
+
+class RecordingAudioCallback(Protocol):
+    """録音中の音声を受け取る呼び出し先の形。"""
+
+    def __call__(self, data: bytes, pre_roll: bool = False) -> None:
+        """録音中の音声のかたまりを受け取る。"""
+
+
+class SpeechEmbedder(Protocol):
+    """メル特徴量ウィンドウから音声埋め込みを返す部品の形。"""
+
+    def __call__(self, mel_windows: FloatArray) -> FloatArray:
+        """96次元の音声埋め込みを返す。"""
 
 
 SAMPLE_RATE = 16000
@@ -40,7 +73,7 @@ class MelSpectrogramFrontend:  # pragma: no cover
         self._session = create_cpu_session(path)
         self._input_name = self._session.get_inputs()[0].name
 
-    def __call__(self, audio):
+    def __call__(self, audio: FloatArray) -> FloatArray:
         """16kHz float32波形から正規化済みメル特徴量を返す。"""
         import numpy as np
 
@@ -68,7 +101,7 @@ class SpeechEmbedding:  # pragma: no cover
         self._session = create_cpu_session(path)
         self._input_name = self._session.get_inputs()[0].name
 
-    def __call__(self, mel_windows):
+    def __call__(self, mel_windows: FloatArray) -> FloatArray:
         """メル特徴量ウィンドウから96次元埋め込みを返す。"""
         import numpy as np
 
@@ -92,9 +125,9 @@ class HailoSpeechEmbedding:  # pragma: no cover
             if system_packages not in sys.path:
                 sys.path.append(system_packages)
         from hailo_platform import (
+            HEF,
             ConfigureParams,
             FormatType,
-            HEF,
             HailoStreamInterface,
             InferVStreams,
             InputVStreamParams,
@@ -118,14 +151,15 @@ class HailoSpeechEmbedding:  # pragma: no cover
         self._pipeline = InferVStreams(self._network_group, self._input_params, self._output_params)
         self._pipeline.__enter__()
 
-    def __call__(self, mel_windows):
+    def __call__(self, mel_windows: FloatArray) -> FloatArray:
         """メル特徴量をHailoへまとめて送り、96次元埋め込みを返す。"""
         import numpy as np
 
         if mel_windows.ndim == 3:
             mel_windows = mel_windows[..., np.newaxis]
         outputs = self._pipeline.infer({self._input_name: mel_windows.astype(np.float32)})
-        return outputs[self._output_name].reshape(mel_windows.shape[0], 96)
+        # Hailo の出力は型情報がないため、分類器が受け取る float32 の配列として揃える
+        return np.asarray(outputs[self._output_name], dtype=np.float32).reshape(mel_windows.shape[0], 96)
 
     def close(self) -> None:
         """HailoRTの推論パイプラインと仮想デバイスを閉じる。"""
@@ -163,6 +197,7 @@ class LiveKitWakeWordModel:  # pragma: no cover
         if not classifier.exists():
             raise FileNotFoundError(f"ウェイクワード分類器が見つかりません: {classifier}")
         self._mel_frontend = MelSpectrogramFrontend(mel_path)
+        self._speech_embedding: SpeechEmbedder
         if str(embedding_hef_path).strip():
             self._speech_embedding = HailoSpeechEmbedding(embedding_hef_path)
             log.info("ウェイクワード音声埋め込みにHailoを使用します: %s", embedding_hef_path)
@@ -175,7 +210,7 @@ class LiveKitWakeWordModel:  # pragma: no cover
         """このモデルで、新しく入った音声の分だけ計算するスコア計算器を作る。"""
         return StreamingWakeWordScorer(self._mel_frontend, self._speech_embedding, self._classify)
 
-    def _classify(self, embeddings) -> float:
+    def _classify(self, embeddings: FloatArray) -> float:
         """音声埋め込みの並び（1×16×96）から、検知スコアを返す。"""
         outputs = self._classifier.run(None, {self._classifier_input_name: embeddings})
         return float(outputs[0][0, 0])
@@ -189,10 +224,10 @@ class WakeWordListener:
         devices: Iterable[str],
         model_dir: str | Path,
         threshold: float,
-        on_recording_ready: Callable[..., None],
+        on_recording_ready: RecordingReadyCallback,
         *,
         listen_mode: str = "wakeword",
-        on_detected: Callable[..., bool | None] | None = None,
+        on_detected: DetectedCallback | None = None,
         on_followup_expired: Callable[[], None] | None = None,
         followup_seconds: float = 0.0,
         audio_source: AudioInputStream | None = None,
@@ -214,7 +249,7 @@ class WakeWordListener:
         vad_check_seconds: float = 0.32,
         score_log_path: str = "",
         embedding_hef_path: str = "",
-        on_recording_audio: Callable[..., None] | None = None,
+        on_recording_audio: RecordingAudioCallback | None = None,
     ) -> None:
         """監視対象デバイスと検知後録音の条件を保持する。
 
@@ -261,10 +296,10 @@ class WakeWordListener:
         self._vad_check_seconds = vad_check_seconds
         self._score_log_path = Path(score_log_path).expanduser() if score_log_path.strip() else None
         self._embedding_hef_path = Path(embedding_hef_path).expanduser() if embedding_hef_path.strip() else ""
-        self._vad_model: object | None = None
+        self._vad_model: SileroVadModel | None = None
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        self._proc: subprocess.Popen | None = None
+        self._proc: subprocess.Popen[bytes] | None = None
 
     def start(self) -> None:
         """バックグラウンドで監視を開始する。"""
@@ -336,13 +371,13 @@ class WakeWordListener:
                 if self._stop.wait(2.0):
                     return
 
-    def _run_vad_stream(self, vad_model: object) -> None:
+    def _run_vad_stream(self, vad_model: SileroVadModel) -> None:
         """rawストリームを読み、VAD発話開始後の音声を既存処理へ渡す。"""
         stream = self._open_input_stream()
         pre_roll_chunks = max(1, int(self._pre_roll_seconds * 1000 / self._chunk_ms))
-        raw_ring = deque(maxlen=pre_roll_chunks)
+        raw_ring: deque[bytes] = deque(maxlen=pre_roll_chunks)
         detect_chunks = max(1, math.ceil(self._vad_start_seconds * 1000 / self._chunk_ms))
-        detect_ring = deque(maxlen=detect_chunks)
+        detect_ring: deque[bytes] = deque(maxlen=detect_chunks)
         last_check = 0.0
         try:
             while not self._stop.is_set():
@@ -377,7 +412,7 @@ class WakeWordListener:
         scorer = model.create_scorer()
         actual_samples = 0
         pre_roll_chunks = max(1, int(self._pre_roll_seconds * 1000 / self._chunk_ms))
-        raw_ring = deque(maxlen=pre_roll_chunks)
+        raw_ring: deque[bytes] = deque(maxlen=pre_roll_chunks)
         last_predict = 0.0
         last_score_log = time.monotonic()
         best_score_since_log = 0.0
@@ -409,13 +444,12 @@ class WakeWordListener:
                     self.last_detected_score = score
                     self._append_score_log(score, threshold, detected=True)
                     self._followup_deadline = 0.0
-                    if self._on_detected is not None:
-                        if self._on_detected() is False:
-                            log.info("ウェイクワード検知をアプリ側で無視しました")
-                            scorer.reset()
-                            raw_ring.clear()
-                            actual_samples = 0
-                            continue
+                    if self._on_detected is not None and self._on_detected() is False:
+                        log.info("ウェイクワード検知をアプリ側で無視しました")
+                        scorer.reset()
+                        raw_ring.clear()
+                        actual_samples = 0
+                        continue
                     wav_path = self._record_utterance(stream.read, pre_roll_frames=list(raw_ring))
                     scorer.reset()
                     raw_ring.clear()
@@ -425,7 +459,7 @@ class WakeWordListener:
             stream.close()
 
     def _handle_followup(
-        self, data: bytes, stream: "_WakeWordInputStream", scorer: StreamingWakeWordScorer, raw_ring: deque
+        self, data: bytes, stream: "_WakeWordInputStream", scorer: StreamingWakeWordScorer, raw_ring: deque[bytes]
     ) -> bool:
         """追いかけ受付窓を判定する。録音を起こした、または窓を閉じたら True を返す。
 
@@ -475,7 +509,7 @@ class WakeWordListener:
         except OSError:
             log.debug("ウェイクワードスコアログを書き込めませんでした", exc_info=True)
 
-    def _open_arecord(self) -> subprocess.Popen:
+    def _open_arecord(self) -> subprocess.Popen[bytes]:
         """候補デバイスからarecord raw入力を開始する。"""
         last_error = ""
         for device in self._devices:
@@ -621,7 +655,7 @@ class WakeWordListener:
                 log.exception("録音中の音声を渡せませんでした")
                 return
 
-    def _load_vad_model(self) -> object | None:
+    def _load_vad_model(self) -> SileroVadModel | None:
         """Silero VADモデルを遅延読み込みする。"""
         if self._vad_model is not None:
             return self._vad_model
@@ -690,7 +724,7 @@ class _SharedWakeWordInputStream(_WakeWordInputStream):
 class _ArecordWakeWordInputStream(_WakeWordInputStream):
     """専用arecordプロセスをウェイクワード入力として扱う。"""
 
-    def __init__(self, proc: subprocess.Popen, bytes_per_chunk: int, capture_sample_rate: int) -> None:
+    def __init__(self, proc: subprocess.Popen[bytes], bytes_per_chunk: int, capture_sample_rate: int) -> None:
         """プロセスと読み取り条件を保持する。"""
         self._proc = proc
         self._bytes_per_chunk = bytes_per_chunk
@@ -753,16 +787,18 @@ def _resample_pcm16(data: bytes, from_rate: int, to_rate: int) -> bytes:
         if usable <= 0:
             return b""
         downsampled = samples[:usable].reshape(-1, ratio).mean(axis=1)
-        return np.clip(downsampled, -32768, 32767).astype("<i2").tobytes()
+        downsampled_bytes: bytes = np.clip(downsampled, -32768, 32767).astype("<i2").tobytes()
+        return downsampled_bytes
     duration = samples.size / float(from_rate)
     target_size = max(1, int(round(duration * to_rate)))
     source_index = np.linspace(0, samples.size - 1, num=samples.size, dtype=np.float32)
     target_index = np.linspace(0, samples.size - 1, num=target_size, dtype=np.float32)
     converted = np.interp(target_index, source_index, samples.astype(np.float32))
-    return np.clip(converted, -32768, 32767).astype("<i2").tobytes()
+    converted_bytes: bytes = np.clip(converted, -32768, 32767).astype("<i2").tobytes()
+    return converted_bytes
 
 
-def _pcm16_frames_to_float(frames: list[bytes]) -> np.ndarray:
+def _pcm16_frames_to_float(frames: list[bytes]) -> FloatArray:
     """PCM16フレーム列を16kHz float32波形へ変換する。"""
     import numpy as np
 

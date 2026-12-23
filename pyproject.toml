@@ -17,12 +17,17 @@ dependencies = [
     "pyyaml",
     "av>=14",
     "websockets>=13",
+    # Python 3.11 でも、上書きしたメソッドに @override を付けるため
+    "typing-extensions>=4.4",
 ]
 
 [project.optional-dependencies]
 dev = [
+    "mypy",
     "pytest",
     "pytest-cov",
+    "types-pyyaml",
+    "types-requests",
 ]
 face = [
     "opencv-python-headless",
@@ -57,3 +62,25 @@ omit = [
     "src/argos/hardware/gpio.py",
     "src/argos/main.py",
 ]
+
+[tool.mypy]
+strict = true
+disallow_any_explicit = true
+
+# 型情報を持たない外部ライブラリと、機器や任意の追加機能でだけ入るライブラリ。
+# ARGOS 側のコードの型は厳しく見たまま、これらの import だけ「型なし」として扱う。
+[[tool.mypy.overrides]]
+module = [
+    "adafruit_rgb_display.*",
+    "board",
+    "cv2",
+    "digitalio",
+    "faster_whisper",
+    "gpiozero",
+    "gpiozero.*",
+    "hailo_platform",
+    "kokoro",
+    "onnxruntime",
+    "soundfile",
+]
+ignore_missing_imports = true

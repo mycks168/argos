@@ -4,13 +4,13 @@ import argparse
 import fcntl
 import json
 import os
-from pathlib import Path
 import shutil
 import ssl
 import subprocess
 import time
 import urllib.request
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 from argos.yaml_config import project_environment
 

@@ -20,8 +20,10 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import parse_qs, urlparse
+
 from requests import RequestException
 
+from argos.services.agent.console_protocol import parse_console_command
 from argos.services.dashboard.audio_devices import (
     list_audio_devices,
     measure_microphone,
@@ -29,18 +31,20 @@ from argos.services.dashboard.audio_devices import (
 )
 from argos.services.dashboard.location import DEFAULT_GPS_DEVICE_PATH, read_location
 from argos.services.dashboard.settings_config import (
-    load_settings_form,
     changed_setting_keys,
+    load_settings_form,
     needs_runner_restart,
     save_settings_form,
 )
 from argos.services.dashboard.state import DashboardState
 from argos.services.dashboard.status_labels import STATUS_LABELS
-from argos.services.dashboard.terminal_stream_endpoint import is_valid_turn_id, serve_terminal_stream
+from argos.services.dashboard.terminal_stream_endpoint import (
+    is_valid_turn_id,
+    serve_terminal_stream,
+)
 from argos.services.dashboard.tls import ensure_self_signed_certificate
 from argos.services.dashboard.websocket_channel import ServerWebSocket
 from argos.services.http_base import JsonRequestHandler, bearer_header_matches
-from argos.services.agent.console_protocol import parse_console_command
 from argos.services.opus_codec import (
     OpusCodecError,
     decode_audio_to_wav,

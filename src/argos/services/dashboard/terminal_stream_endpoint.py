@@ -13,7 +13,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Protocol
 
-from argos.services.dashboard.websocket_channel import ServerWebSocket, WebSocketClosed
+from argos.services.dashboard.websocket_channel import ServerWebSocket, WebSocketClosedError
 
 log = logging.getLogger(__name__)
 
@@ -102,7 +102,7 @@ def serve_terminal_stream(
         _send_quietly(channel, {"event": "error", "message": str(exc)})
         channel.close()
         return
-    except (TimeoutError, WebSocketClosed) as exc:
+    except (TimeoutError, WebSocketClosedError) as exc:
         log.info("端末のストリーミングが始まりませんでした: %s", exc)
         channel.close()
         return
@@ -129,7 +129,7 @@ def _relay_audio(channel: ServerWebSocket, turn: StreamTurn) -> bool:
     while True:
         try:
             message = channel.receive(IDLE_TIMEOUT_SECONDS)
-        except (TimeoutError, WebSocketClosed) as exc:
+        except (TimeoutError, WebSocketClosedError) as exc:
             log.info("端末のストリーミングを途中で閉じます: %s", exc)
             return False
         if isinstance(message, bytes):
@@ -158,7 +158,7 @@ def _send_quietly(channel: ServerWebSocket, event: TurnEvent) -> bool:
     try:
         channel.send_json(event)
         return True
-    except (WebSocketClosed, OSError):
+    except (WebSocketClosedError, OSError):
         return False
 
 

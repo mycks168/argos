@@ -15,11 +15,35 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
-from typing import Any
+from typing import IO, Protocol
+
+from argos.json_types import JsonObject, JsonValue
+import contextlib
 
 log = logging.getLogger(__name__)
 
 PLAYBACK_CLASS = "Stream/Output/Audio"
+
+
+class WatchedProcess(Protocol):
+    """監視に使う pw-dump のプロセスのうち、使う操作だけの形。"""
+
+    @property
+    def stdout(self) -> IO[bytes] | None:
+        """pw-dump の標準出力。"""
+
+    def terminate(self) -> None:
+        """プロセスを止める。"""
+
+    def poll(self) -> int | None:
+        """終わっていれば終了コード、動いていれば None を返す。"""
+
+
+class StartProcess(Protocol):
+    """pw-dump を起動する関数の形。subprocess.Popen と同じ呼び方をする。"""
+
+    def __call__(self, args: list[str], *, stdout: int, stderr: int) -> WatchedProcess:
+        """プロセスを起動して返す。"""
 
 
 class StreamActivityTracker:
@@ -28,7 +52,7 @@ class StreamActivityTracker:
     def __init__(self, app_names: Iterable[str]) -> None:
         """監視するアプリ名（大文字小文字は区別しない）を保持する。"""
         self._app_names = {name.strip().lower() for name in app_names if name.strip()}
-        self._props: dict[int, dict[str, Any]] = {}
+        self._props: dict[int, dict[str, JsonValue]] = {}
         self._states: dict[int, str] = {}
 
     @property
@@ -41,7 +65,7 @@ class StreamActivityTracker:
         self._props.clear()
         self._states.clear()
 
-    def feed(self, element: dict[str, Any]) -> bool:
+    def feed(self, element: JsonObject) -> bool:
         """1つのオブジェクトの更新を反映し、動作中かどうかが変わったらTrueを返す。
 
         削除は `info` が null で届く。ストリームの属性は作成時に届き、状態
@@ -56,6 +80,8 @@ class StreamActivityTracker:
             self._props.pop(node_id, None)
             self._states.pop(node_id, None)
             return before != self.active
+        if not isinstance(info, dict):
+            return False
         props = info.get("props")
         if isinstance(props, dict) and props:
             self._props.setdefault(node_id, {}).update(props)
@@ -72,7 +98,7 @@ class StreamActivityTracker:
         return str(props.get("application.name", "")).strip().lower() in self._app_names
 
 
-def iter_json_elements(buffer: str) -> Iterator[tuple[dict[str, Any], str]]:
+def iter_json_elements(buffer: str) -> Iterator[tuple[JsonObject, str]]:
     """閉じていないJSON配列の先頭から、完成した要素を順に取り出す。
 
     `pw-dump -m` は配列を閉じずに要素を流し続けるため、要素ごとに読み出す。
@@ -108,7 +134,7 @@ class PriorityStreamWatcher:
         *,
         release_delay: float = 0.6,
         restart_delay: float = 3.0,
-        popen: Callable[..., Any] = subprocess.Popen,
+        popen: StartProcess = subprocess.Popen,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         """監視対象と通知先、時間の設定を保持する。"""
@@ -121,7 +147,7 @@ class PriorityStreamWatcher:
         self._clock = clock
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        self._proc: Any = None
+        self._proc: WatchedProcess | None = None
         self._holding = False
         self._idle_since: float | None = None
 
@@ -146,15 +172,13 @@ class PriorityStreamWatcher:
         self._stop.set()
         proc = self._proc
         if proc is not None:
-            try:
+            with contextlib.suppress(OSError):
                 proc.terminate()
-            except OSError:
-                pass
         if self._thread is not None:
             self._thread.join(timeout=3)
         self._release()
 
-    def handle(self, element: dict[str, Any]) -> None:
+    def handle(self, element: JsonObject) -> None:
         """pw-dumpの1要素を処理する。動き始めたら保留を通知する。"""
         self._tracker.feed(element)
         self.evaluate()
@@ -216,10 +240,11 @@ class PriorityStreamWatcher:
             if self._stop.wait(self._restart_delay):
                 return
 
-    def _read(self, proc: Any) -> None:
+    def _read(self, proc: WatchedProcess) -> None:
         """pw-dumpの出力を読み、要素ごとに処理する。終了か停止で戻る。"""
-        stream = proc.stdout
-        fd = stream.fileno()
+        if proc.stdout is None:
+            return
+        fd = proc.stdout.fileno()
         decoder_buffer = b""
         text = ""
         while not self._stop.is_set():

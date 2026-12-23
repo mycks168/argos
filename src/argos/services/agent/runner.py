@@ -16,12 +16,11 @@ from typing import Callable
 from urllib.parse import urlparse
 
 from argos.config import AgentSlot, Settings, resolve_agent_slot_model
-from argos.services.agent.client import AgentClient, create_provider_client
-from argos.services.http_base import JsonRequestHandler, bearer_header_matches
 from argos.services.agent.background_answers import BackgroundAnswer
 from argos.services.agent.background_text import background_text
 from argos.services.agent.claude_tmux_session import write_private_json
-
+from argos.services.agent.client import ProviderClient, create_provider_client
+from argos.services.http_base import JsonRequestHandler, bearer_header_matches
 
 log = logging.getLogger(__name__)
 MAX_BODY_BYTES = 1024 * 1024
@@ -280,7 +279,7 @@ class AgentRunner:
         self,
         settings: Settings,
         store: AgentJobStore,
-        client_factory: Callable[[Settings, AgentSlot], AgentClient] = create_provider_client,
+        client_factory: Callable[[Settings, AgentSlot], ProviderClient] = create_provider_client,
     ) -> None:
         """設定、ジョブストア、providerクライアント作成関数を保持する。"""
         self._settings = settings
@@ -447,7 +446,7 @@ class AgentRunnerServer:
         class Handler(JsonRequestHandler):
             """Agent Runner HTTPハンドラー。"""
 
-            def do_GET(self) -> None:
+            def do_GET(self) -> None:  # noqa: N802 - http.server が do_<HTTPメソッド名> の名前で呼ぶため
                 """ジョブ状態や未配信ジョブを返す。"""
                 if not _is_authorized(self.headers.get("Authorization", ""), token):
                     self._send_json({"error": "unauthorized"}, HTTPStatus.UNAUTHORIZED)
@@ -469,7 +468,7 @@ class AgentRunnerServer:
                     return
                 self._send_json({"error": "not found"}, HTTPStatus.NOT_FOUND)
 
-            def do_POST(self) -> None:
+            def do_POST(self) -> None:  # noqa: N802 - http.server が do_<HTTPメソッド名> の名前で呼ぶため
                 """ジョブ作成や配信済み更新を受け付ける。"""
                 if not _is_authorized(self.headers.get("Authorization", ""), token):
                     self._send_json({"error": "unauthorized"}, HTTPStatus.UNAUTHORIZED)
@@ -510,14 +509,14 @@ class AgentRunnerServer:
                 suffix = "/deliver"
                 if parsed.path.startswith("/api/jobs/") and parsed.path.endswith(suffix):
                     job_id = parsed.path.removeprefix("/api/jobs/")[: -len(suffix)].strip("/")
-                    job = runner.mark_delivered(
+                    delivered = runner.mark_delivered(
                         job_id,
                         self.headers.get("X-Argos-Delivery-Owner", ""),
                     )
-                    if job is None:
+                    if delivered is None:
                         self._send_json({"error": "job not found or delivery locked"}, HTTPStatus.CONFLICT)
                         return
-                    self._send_json(_job_payload(job), HTTPStatus.OK)
+                    self._send_json(_job_payload(delivered), HTTPStatus.OK)
                     return
                 if parsed.path == "/api/slots/reset":
                     try:

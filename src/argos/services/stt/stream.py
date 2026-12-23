@@ -13,10 +13,16 @@ import queue
 import random
 import re
 import threading
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Callable, Iterator
+from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
+
+from argos.json_types import JsonObject
+from argos.json_values import to_float, to_optional_text
+
+if TYPE_CHECKING:
+    import numpy.typing as npt
 
 
 log = logging.getLogger(__name__)
@@ -50,7 +56,7 @@ class _OpusPacket(bytes):
 # （質問94件中38件）。質問の例は聞き方を変えて入れる。
 # 「聞き手」「答えを知らない」「日本語で」を外すと、小型の LLM が質問に答えて言い切ったり、
 # 日本語以外で返したりする（stt-gateway の変更履歴 2026-11-15）。
-ARGOS_ACK_OPTIONS: dict[str, Any] = {
+ARGOS_ACK_OPTIONS: JsonObject = {
     "system_prompt": (
         "あなたは会話の聞き手です。あなたの返事の後に、別の担当が相手にきちんと答えます。"
         "あなたは答えを知らないので、質問や依頼には答えず、これから取りかかることだけを一言で伝えます。"
@@ -99,7 +105,7 @@ def build_start_options(
     backchannel_phrases: tuple[str, ...],
     backchannel_min_interval_ms: int,
     backchannel_silence_ms: int = 0,
-) -> dict[str, Any]:
+) -> JsonObject:
     """start に付ける、発話ごとの ack と backchannel の指定を作る。
 
     相槌のタイミングは stt-gateway が無音の長さと区切りの判定で決めるため、ARGOS が送るのは
@@ -109,7 +115,7 @@ def build_start_options(
     ack を読み上げない設定（進捗音声がオフ）のときは "ack": false にして、
     stt-gateway に LLM で返事を作らせない。
     """
-    backchannel: dict[str, Any] = {
+    backchannel: JsonObject = {
         "min_interval_ms": backchannel_min_interval_ms,
     }
     if backchannel_silence_ms > 0:
@@ -120,6 +126,26 @@ def build_start_options(
         "ack": json.loads(json.dumps(ARGOS_ACK_OPTIONS)) if ack_enabled else False,
         "backchannel": backchannel,
     }
+
+
+class StreamConnection(Protocol):
+    """stt-gateway /stream との WebSocket 接続のうち、使う操作だけの形。"""
+
+    def send(self, message: str | bytes) -> None:
+        """文字列（JSON）または音声のかたまりを送る。"""
+
+    def close(self) -> None:
+        """接続を閉じる。"""
+
+    def __iter__(self) -> Iterator[str | bytes]:
+        """届いたメッセージを順に返す。"""
+
+
+class StreamConnector(Protocol):
+    """WebSocket で接続する関数の形。websockets の connect と同じ呼び方をする。"""
+
+    def __call__(self, url: str, *, additional_headers: dict[str, str], open_timeout: float) -> StreamConnection:
+        """接続を開いて返す。"""
 
 
 class SttStreamError(RuntimeError):
@@ -207,7 +233,7 @@ class OpusPacketEncoder:
         packets.extend(bytes(packet) for packet in self._codec.encode(None))
         return packets
 
-    def _encode_frame(self, samples: np.ndarray) -> list[bytes]:
+    def _encode_frame(self, samples: npt.NDArray[np.int16]) -> list[bytes]:
         """1 フレーム分の音声を符号化する。"""
         frame = self._av.AudioFrame.from_ndarray(samples.reshape(1, -1), format="s16", layout="mono")
         frame.sample_rate = self._rate
@@ -232,9 +258,9 @@ class SttStreamUtterance:
         sample_rate: int,
         bitrate: int,
         on_backchannel: Callable[[str, int], object] | None = None,
-        connect: Callable[..., Any] | None = None,
+        connect: StreamConnector | None = None,
         encoder_factory: Callable[[int, int], OpusPacketEncoder] = OpusPacketEncoder,
-        start_options: dict[str, Any] | None = None,
+        start_options: JsonObject | None = None,
         backchannel_start_delay_ms: float = 0.0,
     ) -> None:
         """接続先と音声の形式、相槌を受け取ったときの呼び出し先、start に付ける指定を保持する。
@@ -255,7 +281,7 @@ class SttStreamUtterance:
         self._started = False
         self._queue: queue.Queue[object] = queue.Queue()
         self._lock = threading.Lock()
-        self._ws: Any = None
+        self._ws: StreamConnection | None = None
         self._closed = False
         self._ended = False
         self._error: Exception | None = None
@@ -268,7 +294,7 @@ class SttStreamUtterance:
         self._live_from_ms: float | None = None
         self._sender: threading.Thread | None = None
         # 調査用の記録。届いた相槌と、この発話で相槌を使えたか。
-        self._backchannel_events: list[dict[str, Any]] = []
+        self._backchannel_events: list[JsonObject] = []
         self._backchannel_available: bool | None = None
         self._backchannel_unavailable_reason: str | None = None
 
@@ -277,7 +303,7 @@ class SttStreamUtterance:
         """接続や送信に失敗して、文字起こしを得られない状態ならTrueを返す。"""
         return self._error is not None
 
-    def debug_summary(self) -> dict[str, Any]:
+    def debug_summary(self) -> JsonObject:
         """調査用に、この発話の結果と、届いた相槌の記録を返す。"""
         return {
             "audio_ms": round(self._fed_ms),
@@ -382,12 +408,13 @@ class SttStreamUtterance:
         self._transcript_ready.set()
         self._ack_ready.set()
 
-    def _open_connection(self) -> Any:
+    def _open_connection(self) -> StreamConnection:
         """WebSocket で接続する。"""
-        connect = self._connect
-        if connect is None:
-            from websockets.sync.client import connect
         headers = {"Authorization": f"Bearer {self._token}"} if self._token else {}
+        if self._connect is not None:
+            return self._connect(self._url, additional_headers=headers, open_timeout=CONNECT_TIMEOUT_SECONDS)
+        from websockets.sync.client import connect
+
         return connect(self._url, additional_headers=headers, open_timeout=CONNECT_TIMEOUT_SECONDS)
 
     def _send_loop(self) -> None:
@@ -415,8 +442,9 @@ class SttStreamUtterance:
                 if isinstance(item, _OpusPacket):
                     ws.send(bytes(item))
                     continue
-                for packet in encoder.encode(item):  # type: ignore[arg-type]
-                    ws.send(packet)
+                if isinstance(item, bytes):
+                    for packet in encoder.encode(item):
+                        ws.send(packet)
             if self._closed:
                 return
             for packet in encoder.flush():
@@ -428,7 +456,7 @@ class SttStreamUtterance:
                 self._fail(SttStreamError(f"stt-gateway /stream への送信に失敗しました: {exc}"))
                 self.close()
 
-    def _receive_loop(self, ws: Any) -> None:
+    def _receive_loop(self, ws: StreamConnection) -> None:
         """サーバからのイベントを受け取り、種類ごとに処理する。"""
         try:
             for message in ws:
@@ -449,13 +477,13 @@ class SttStreamUtterance:
                 self._fail(SttStreamError("文字起こし結果を受け取る前に接続が切れました"))
             self._ack_ready.set()
 
-    def _handle_event(self, event: dict[str, Any]) -> None:
+    def _handle_event(self, event: JsonObject) -> None:
         """1 つのイベントを処理する。"""
         kind = event.get("type")
         if kind == "started":
             self._started = True
             self._backchannel_available = bool(event.get("backchannel"))
-            self._backchannel_unavailable_reason = event.get("backchannel_unavailable_reason")
+            self._backchannel_unavailable_reason = to_optional_text(event.get("backchannel_unavailable_reason"))
             if not self._backchannel_available:
                 log.info("この発話では相槌を使えません: %s", self._backchannel_unavailable_reason)
         elif kind == "backchannel":
@@ -479,7 +507,7 @@ class SttStreamUtterance:
             if code in FATAL_ERROR_CODES or (code == "invalid_message" and not self._started):
                 self._fail(SttStreamError(f"stt-gateway /stream エラー {code}: {detail}"))
 
-    def _handle_backchannel(self, event: dict[str, Any]) -> None:
+    def _handle_backchannel(self, event: JsonObject) -> None:
         """相槌のイベントを、録音中で、発話の開始より後の位置なら呼び出し先へ渡す。
 
         調査のため、届いた相槌はすべて、位置・確率・遅れ・渡したかどうかを記録してログに出す。
@@ -487,7 +515,7 @@ class SttStreamUtterance:
         録音は実時間で送るため、話した時点から相槌が届くまでの時間の目安になる。
         """
         text = str(event.get("text", "")).strip()
-        offset_ms = float(event.get("offset_ms") or 0)
+        offset_ms = to_float(event.get("offset_ms"))
         probability = event.get("probability")
         lag_ms = self._fed_ms - offset_ms
         if not text:
@@ -536,8 +564,8 @@ class SttStreamClient:
         language: str,
         bearer_token: str = "",
         opus_bitrate: str = "24k",
-        connect: Callable[..., Any] | None = None,
-        start_options: dict[str, Any] | None = None,
+        connect: StreamConnector | None = None,
+        start_options: JsonObject | None = None,
         backchannel_start_delay_ms: float = 0.0,
     ) -> None:
         """stt-gateway のベース URL、言語、Bearer トークン、Opus のビットレート、start に付ける指定、

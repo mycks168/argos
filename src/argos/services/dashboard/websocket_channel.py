@@ -16,6 +16,7 @@ from websockets.frames import Frame, Opcode
 from websockets.http11 import Request
 from websockets.protocol import State
 from websockets.server import ServerProtocol
+import contextlib
 
 # 1 回の読み取りの上限。Opus の 20ms のパケットは 100 バイトほどなので、十分に大きい。
 RECEIVE_CHUNK_BYTES = 65536
@@ -25,7 +26,7 @@ SWITCHING_PROTOCOLS = 101
 NORMAL_CLOSURE = 1000
 
 
-class WebSocketClosed(Exception):
+class WebSocketClosedError(Exception):
     """相手が閉じた・接続が切れたときに送出する。"""
 
 
@@ -68,18 +69,18 @@ class ServerWebSocket:
     def receive(self, timeout_seconds: float) -> str | bytes:
         """次のメッセージを返す。テキストは str、バイナリは bytes。
 
-        timeout_seconds の間なにも届かなければ TimeoutError、閉じられたら WebSocketClosed を送出する。
+        timeout_seconds の間なにも届かなければ TimeoutError、閉じられたら WebSocketClosedError を送出する。
         """
         while not self._pending:
             self._read_frames(timeout_seconds)
         return self._pending.pop(0)
 
     def send_json(self, payload: dict[str, object]) -> None:
-        """JSON をテキストのメッセージで送る。閉じていれば WebSocketClosed を送出する。"""
+        """JSON をテキストのメッセージで送る。閉じていれば WebSocketClosedError を送出する。"""
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         with self._lock:
             if self._protocol.state is not State.OPEN:
-                raise WebSocketClosed("WebSocket は閉じています")
+                raise WebSocketClosedError("WebSocket は閉じています")
             self._protocol.send_text(data)
             self._flush_locked()
 
@@ -88,10 +89,8 @@ class ServerWebSocket:
         with self._lock:
             if self._protocol.state is State.OPEN:
                 self._protocol.send_close(NORMAL_CLOSURE)
-                try:
+                with contextlib.suppress(OSError):
                     self._flush_locked()
-                except OSError:
-                    pass
 
     def _read_frames(self, timeout_seconds: float) -> None:
         """ソケットから読み、届いたフレームをメッセージにまとめる。"""
@@ -101,7 +100,7 @@ class ServerWebSocket:
         except TimeoutError as exc:
             raise TimeoutError(f"{timeout_seconds:.0f}秒のあいだ何も届きませんでした") from exc
         except OSError as exc:
-            raise WebSocketClosed(f"接続が切れました: {exc}") from exc
+            raise WebSocketClosedError(f"接続が切れました: {exc}") from exc
         with self._lock:
             if data:
                 self._protocol.receive_data(data)
@@ -115,7 +114,7 @@ class ServerWebSocket:
                 self._collect(frame)
         is_closed = not data or self._protocol.state in (State.CLOSING, State.CLOSED)
         if is_closed and not self._pending:
-            raise WebSocketClosed("相手が接続を閉じました")
+            raise WebSocketClosedError("相手が接続を閉じました")
 
     def _collect(self, frame: Frame) -> None:
         """データのフレームを、分割されていればつなげてメッセージにする。"""
