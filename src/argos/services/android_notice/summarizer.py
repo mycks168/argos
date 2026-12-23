@@ -8,10 +8,10 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Protocol
 
 import requests
 
+from argos.http_types import PostJson
 from argos.json_types import JsonObject
 
 log = logging.getLogger(__name__)
@@ -23,12 +23,6 @@ SYSTEM_PROMPT = (
 )
 
 
-
-class PostJson(Protocol):
-    """JSON を送って応答を受け取る（requests.post と同じ呼び方）。"""
-
-    def __call__(self, url: str, *, json: JsonObject, timeout: float) -> requests.Response:
-        """url へ json を送り、応答を返す。"""
 
 class OllamaSummarizer:
     """OllamaのチャットAPIで要約する。HTTPの送信は外から渡せるので、実機なしで検証できる。"""

@@ -11,6 +11,7 @@ from contextlib import contextmanager
 import requests
 
 from argos.config import AgentSlot, Settings, resolve_agent_slot_model
+from argos.json_types import JsonObject
 
 
 class RunnerSlotBusyError(RuntimeError):
@@ -190,13 +191,12 @@ class RunnerAgentClient:
 
         return RemoteArgosClient(self._settings, slot).load_current_history()
 
-    def _request(self, method: str, path: str, **kwargs: object) -> dict[str, object]:
+    def _request(self, method: str, path: str, *, json: JsonObject | None = None) -> dict[str, object]:
         """Runner APIへHTTPリクエストを送る。"""
-        headers = dict(kwargs.pop("headers", {}) or {})
-        headers["X-Argos-Delivery-Owner"] = self._delivery_owner
+        headers = {"X-Argos-Delivery-Owner": self._delivery_owner}
         if self._token:
             headers["Authorization"] = f"Bearer {self._token}"
-        response = requests.request(method, f"{self._base_url}{path}", headers=headers, timeout=5, **kwargs)
+        response = requests.request(method, f"{self._base_url}{path}", headers=headers, timeout=5, json=json)
         if response.status_code == 409:
             try:
                 data = response.json()

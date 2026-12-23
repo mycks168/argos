@@ -5,17 +5,20 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import Any
 
 import yaml
+
+
+# YAML の表1つ。値は文字列・数値・真偽値・配列・入れ子の表のどれか。
+YamlTable = dict[str, object]
 
 
 class _IndentedSafeDumper(yaml.SafeDumper):
     """配列も親キーの下へインデントして読みやすく出力する。"""
 
-    def increase_indent(self, flow: bool = False, indentless: bool = False) -> int:
+    def increase_indent(self, flow: bool = False, indentless: bool = False) -> None:
         """ブロック形式の配列でインデント省略を無効にする。"""
-        return super().increase_indent(flow, False)
+        super().increase_indent(flow, False)
 
 
 SECTION_PREFIXES = {
@@ -176,9 +179,9 @@ def apply_yaml_environment(path: Path | None, process_environment: set[str]) -> 
 
 def write_yaml_from_environment(values: dict[str, str], path: Path) -> None:
     """旧env値を階層YAMLへ変換し、未知の値も失わず保存する。"""
-    data: dict[str, Any] = {}
+    data: YamlTable = {}
     remaining = dict(values)
-    slots: list[dict[str, Any]] = []
+    slots: list[YamlTable] = []
     unified = remaining.pop("ARGOS_AGENT_SLOTS_JSON", "").strip()
     if unified:
         payload = json.loads(unified)
@@ -192,7 +195,7 @@ def write_yaml_from_environment(values: dict[str, str], path: Path) -> None:
             if not raw:
                 break
             parts = [part.strip() for part in raw.split(",", 4)]
-            slot: dict[str, Any] = {"type": "local", "name": parts[0]}
+            slot: YamlTable = {"type": "local", "name": parts[0]}
             for key, position in (("provider", 1), ("cwd", 2), ("voicevox_speaker", 3), ("model", 4)):
                 if len(parts) > position and parts[position]:
                     slot[key] = _typed_value(parts[position])
@@ -259,13 +262,13 @@ def write_yaml_from_environment(values: dict[str, str], path: Path) -> None:
     path.chmod(0o600)
 
 
-def _load_agent_slots(data: dict[str, Any], values: dict[str, str]) -> None:
+def _load_agent_slots(data: YamlTable, values: dict[str, str]) -> None:
     """agent.slotsを順序を保った共通スロット設定へ変換する。"""
     agent = data.get("agent", {})
     slots = agent.get("slots", []) if isinstance(agent, dict) else []
     if not isinstance(slots, list):
         raise ValueError("agent.slotsは配列で指定してください")
-    normalized: list[dict[str, Any]] = []
+    normalized: list[YamlTable] = []
     for slot in slots:
         if not isinstance(slot, dict):
             raise ValueError("agent.slotsの各要素はテーブルで指定してください")
@@ -279,7 +282,7 @@ def _load_agent_slots(data: dict[str, Any], values: dict[str, str]) -> None:
         values["ARGOS_AGENT_SLOTS_JSON"] = json.dumps(normalized, ensure_ascii=False)
 
 
-def _load_exact_values(data: dict[str, Any], values: dict[str, str]) -> None:
+def _load_exact_values(data: YamlTable, values: dict[str, str]) -> None:
     """接頭辞だけでは表現できないYAML項目を既存設定名へ変換する。"""
     for (section, key), name in EXACT_MAPPINGS.items():
         table = _nested_table(data, section)
@@ -287,7 +290,7 @@ def _load_exact_values(data: dict[str, Any], values: dict[str, str]) -> None:
             values[name] = _stringify(table[key])
 
 
-def _load_named_commands(data: dict[str, Any], values: dict[str, str]) -> None:
+def _load_named_commands(data: YamlTable, values: dict[str, str]) -> None:
     """provider別利用枠コマンドを環境変数へ変換する。"""
     agent = data.get("agent", {})
     commands = agent.get("usage_commands", {}) if isinstance(agent, dict) else {}
@@ -296,7 +299,7 @@ def _load_named_commands(data: dict[str, Any], values: dict[str, str]) -> None:
             values[f"ARGOS_AGENT_USAGE_COMMAND_{str(provider).upper()}"] = _stringify(command)
 
 
-def _load_list_values(data: dict[str, Any], values: dict[str, str]) -> None:
+def _load_list_values(data: YamlTable, values: dict[str, str]) -> None:
     """YAML配列で表現する主要な複数値設定を変換する。"""
     for (section, key), (name, separator) in LIST_MAPPINGS.items():
         table = _nested_table(data, section)
@@ -305,7 +308,7 @@ def _load_list_values(data: dict[str, Any], values: dict[str, str]) -> None:
             values[name] = separator.join(_stringify(item) for item in value)
 
 
-def _load_json_values(data: dict[str, Any], values: dict[str, str]) -> None:
+def _load_json_values(data: YamlTable, values: dict[str, str]) -> None:
     """YAMLの配列やテーブルを、JSONの文字列にして既存設定名へ変換する。"""
     for (section, key), name in JSON_MAPPINGS.items():
         table = _nested_table(data, section)
@@ -313,9 +316,9 @@ def _load_json_values(data: dict[str, Any], values: dict[str, str]) -> None:
             values[name] = json.dumps(table[key], ensure_ascii=False)
 
 
-def _nested_table(data: dict[str, Any], dotted: str) -> Any:
+def _nested_table(data: YamlTable, dotted: str) -> object:
     """ドット区切りのテーブルを辿る。"""
-    current: Any = data
+    current: object = data
     for part in dotted.split("."):
         if not isinstance(current, dict):
             return None
@@ -323,7 +326,7 @@ def _nested_table(data: dict[str, Any], dotted: str) -> Any:
     return current
 
 
-def _stringify(value: Any) -> str:
+def _stringify(value: object) -> str:
     """YAML値を既存設定ローダーが扱える文字列へ変換する。"""
     if isinstance(value, bool):
         return "true" if value else "false"
@@ -348,7 +351,7 @@ def _typed_value(value: str) -> str | int | float | bool:
     return value
 
 
-def _ensure_table(data: dict[str, Any], dotted: str) -> dict[str, Any]:
+def _ensure_table(data: YamlTable, dotted: str) -> YamlTable:
     """書込用のネストしたテーブルを返す。"""
     current = data
     for part in dotted.split("."):
@@ -359,11 +362,11 @@ def _ensure_table(data: dict[str, Any], dotted: str) -> dict[str, Any]:
     return current
 
 
-def _remove_empty_table(data: dict[str, Any], dotted: str) -> None:
+def _remove_empty_table(data: YamlTable, dotted: str) -> None:
     """空の末端テーブルを削除する。"""
     parts = dotted.split(".")
-    current: dict[str, Any] = data
-    parents: list[tuple[dict[str, Any], str]] = []
+    current: YamlTable = data
+    parents: list[tuple[YamlTable, str]] = []
     for part in parts:
         child = current.get(part)
         if not isinstance(child, dict):

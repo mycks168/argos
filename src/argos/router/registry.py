@@ -18,13 +18,14 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
 import yaml
 
 from argos.extensions import personal_router_tools_dir, personal_skills_dir
+from argos.json_types import JsonObject
 
 log = logging.getLogger(__name__)
 
@@ -57,7 +58,7 @@ class ToolParam:
     minimum: int | None = None
     maximum: int | None = None
 
-    def validate(self, value: Any) -> str:
+    def validate(self, value: object) -> str:
         """値を検証し、コマンドへ埋め込む文字列にして返す。"""
         if self.type == "enum":
             if not isinstance(value, str) or value not in self.choices:
@@ -67,7 +68,7 @@ class ToolParam:
             if isinstance(value, bool):
                 raise ToolError(f"{self.name} は整数で指定してください")
             try:
-                number = int(value)
+                number = int(value if isinstance(value, (int, float, str)) else "")
             except (TypeError, ValueError) as exc:
                 raise ToolError(f"{self.name} は整数で指定してください") from exc
             if (self.minimum is not None and number < self.minimum) or (
@@ -85,10 +86,10 @@ class ToolParam:
             raise ToolError(f"{self.name} に制御文字は使えません")
         return text
 
-    def json_schema(self) -> dict[str, Any]:
+    def json_schema(self) -> JsonObject:
         """LLM の tools API に渡す JSON Schema を返す。"""
         if self.type == "enum":
-            schema: dict[str, Any] = {"type": "string", "enum": list(self.choices)}
+            schema: JsonObject = {"type": "string", "enum": list(self.choices)}
         elif self.type == "integer":
             schema = {"type": "integer"}
             if self.minimum is not None:
@@ -127,7 +128,7 @@ class ToolSpec:
         """定義ファイルのあるフォルダ。コマンドの {skill_dir} に入る。"""
         return self.source.parent
 
-    def tool_schema(self) -> dict[str, Any]:
+    def tool_schema(self) -> JsonObject:
         """ollama の tools API に渡す1ツール分の定義を返す。"""
         description = self.description
         if self.examples:
@@ -145,7 +146,7 @@ class ToolSpec:
             },
         }
 
-    def validate_args(self, args: dict[str, Any] | None) -> dict[str, str]:
+    def validate_args(self, args: Mapping[str, object] | None) -> dict[str, str]:
         """引数を検証し、コマンドへ埋め込む文字列の辞書を返す。知らない引数はエラーにする。"""
         args = dict(args or {})
         known = {param.name for param in self.params}
@@ -238,7 +239,7 @@ def _definition_files(dirs: tuple[Path, ...]) -> list[Path]:
     return files
 
 
-def _str_tuple(value: Any, field_name: str) -> tuple[str, ...]:
+def _str_tuple(value: object, field_name: str) -> tuple[str, ...]:
     """文字列の配列を検証してタプルにする。"""
     if value is None:
         return ()
@@ -247,7 +248,7 @@ def _str_tuple(value: Any, field_name: str) -> tuple[str, ...]:
     return tuple(value)
 
 
-def _parse_param(name: str, raw: Any) -> ToolParam:
+def _parse_param(name: str, raw: object) -> ToolParam:
     """引数1つ分の定義を検証する。"""
     if not TOOL_NAME_PATTERN.match(name) or name in RESERVED_PLACEHOLDERS:
         raise ToolError(f"引数名が使えません: {name}")
@@ -278,7 +279,7 @@ def _parse_param(name: str, raw: Any) -> ToolParam:
     )
 
 
-def parse_tool(raw: Any, source: Path) -> ToolSpec:
+def parse_tool(raw: object, source: Path) -> ToolSpec:
     """ツール1つ分の定義を検証して ToolSpec にする。"""
     if not isinstance(raw, dict):
         raise ToolError("ツールの定義はテーブルで指定してください")
@@ -298,11 +299,12 @@ def parse_tool(raw: Any, source: Path) -> ToolSpec:
     if not isinstance(params_raw, dict):
         raise ToolError(f"{name}: params はテーブルで指定してください")
     params = tuple(_parse_param(str(key), value) for key, value in params_raw.items())
-    reply_by, reply_map = "", ()
+    reply_by = ""
+    reply_map: tuple[tuple[str, str], ...] = ()
     if isinstance(reply, dict):
         # reply: {by: <enum引数>, <値>: <文>, ..., default: <文>} の形。値ごとに返事を変える。
         reply = dict(reply)
-        reply_by = reply.pop("by", "")
+        reply_by = str(reply.pop("by", ""))
         target = next((param for param in params if param.name == reply_by and param.type == "enum"), None)
         if target is None:
             raise ToolError(f"{name}: reply の by には enum の引数名を書いてください")
@@ -461,7 +463,7 @@ class ToolRegistry:
             raise ToolError(f"ツールがありません: {name}")
         return spec
 
-    def run(self, name: str, args: dict[str, Any] | None = None, *, undo: bool = False) -> ToolResult:
+    def run(self, name: str, args: Mapping[str, object] | None = None, *, undo: bool = False) -> ToolResult:
         """ツールを検証して実行する。undo=True なら元に戻すコマンドを実行する。"""
         spec = self.get(name)
         values = spec.validate_args(args)

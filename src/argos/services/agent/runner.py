@@ -16,7 +16,7 @@ from typing import Callable
 from urllib.parse import urlparse
 
 from argos.config import AgentSlot, Settings, resolve_agent_slot_model
-from argos.services.agent.client import AgentClient, create_provider_client
+from argos.services.agent.client import ProviderClient, create_provider_client
 from argos.services.http_base import JsonRequestHandler, bearer_header_matches
 from argos.services.agent.background_answers import BackgroundAnswer
 from argos.services.agent.background_text import background_text
@@ -280,7 +280,7 @@ class AgentRunner:
         self,
         settings: Settings,
         store: AgentJobStore,
-        client_factory: Callable[[Settings, AgentSlot], AgentClient] = create_provider_client,
+        client_factory: Callable[[Settings, AgentSlot], ProviderClient] = create_provider_client,
     ) -> None:
         """設定、ジョブストア、providerクライアント作成関数を保持する。"""
         self._settings = settings

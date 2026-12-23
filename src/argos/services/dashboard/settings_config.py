@@ -6,11 +6,13 @@ import os
 import tempfile
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 
 import yaml
 
-SETTING_FIELDS: tuple[dict[str, Any], ...] = (
+# 設定画面の項目の説明や、config.yaml の表。値は YAML・JSON として読み書きできるもの。
+SettingsTable = dict[str, object]
+
+SETTING_FIELDS: tuple[SettingsTable, ...] = (
     {
         "key": "audio.output_volume",
         "section": "音声",
@@ -334,10 +336,10 @@ RUNNER_SETTING_PREFIXES = ("agent.", "agents.", "runner.", "environment.")
 MAX_CONFIG_BACKUPS = 5
 
 
-def load_settings_form(config_path: Path) -> dict[str, Any]:
+def load_settings_form(config_path: Path) -> SettingsTable:
     """設定画面用の項目定義と現在値を返す。"""
     data = _load_yaml_mapping(config_path)
-    fields: list[dict[str, Any]] = []
+    fields: list[SettingsTable] = []
     for key, value in _flatten_config(data):
         field = _make_field(key, value)
         fields.append(field)
@@ -419,9 +421,9 @@ def _prune_backups(config_path: Path, keep: int) -> None:
             continue
 
 
-def _flatten_config(data: dict[str, Any], prefix: str = "") -> list[tuple[str, Any]]:
+def _flatten_config(data: SettingsTable, prefix: str = "") -> list[tuple[str, object]]:
     """設定辞書を画面編集可能なドット区切り項目へ展開する。"""
-    result: list[tuple[str, Any]] = []
+    result: list[tuple[str, object]] = []
     for name, value in data.items():
         key = f"{prefix}.{name}" if prefix else str(name)
         if isinstance(value, dict):
@@ -431,12 +433,12 @@ def _flatten_config(data: dict[str, Any], prefix: str = "") -> list[tuple[str, A
     return result
 
 
-def _make_field(key: str, value: Any) -> dict[str, Any]:
+def _make_field(key: str, value: object) -> SettingsTable:
     """現在値から画面項目の表示情報と入力形式を組み立てる。"""
     override = FIELD_BY_KEY.get(key, {})
     section = key.split(".", 1)[0]
     leaf = key.rsplit(".", 1)[-1]
-    field: dict[str, Any] = {
+    field: SettingsTable = {
         "key": key,
         "section": section,
         "section_label": SECTION_LABELS.get(section, section),
@@ -505,7 +507,7 @@ def _fallback_description(key: str) -> str:
     return suffixes.get(leaf, f"{parent or 'ARGOS'}機能の「{leaf}」を調整する詳細設定です。")
 
 
-def _validate_dynamic_value(key: str, current: Any, value: Any) -> Any:
+def _validate_dynamic_value(key: str, current: object, value: object) -> object:
     """既存値の型に合わせて全設定エディターの入力を検証する。"""
     if key == "ptt.devices":
         import json
@@ -540,7 +542,7 @@ def _validate_dynamic_value(key: str, current: Any, value: Any) -> Any:
     return value
 
 
-def _load_yaml_mapping(config_path: Path) -> dict[str, Any]:
+def _load_yaml_mapping(config_path: Path) -> SettingsTable:
     """YAMLをルート辞書として読み込む。"""
     try:
         data = yaml.safe_load(config_path.read_text(encoding="utf-8"))
@@ -553,9 +555,9 @@ def _load_yaml_mapping(config_path: Path) -> dict[str, Any]:
     return data
 
 
-def _nested_get(data: dict[str, Any], dotted_key: str, default: Any) -> Any:
+def _nested_get(data: SettingsTable, dotted_key: str, default: object) -> object:
     """ドット区切りのキーから値を取得する。"""
-    current: Any = data
+    current: object = data
     for part in dotted_key.split("."):
         if not isinstance(current, dict) or part not in current:
             return default
@@ -563,7 +565,7 @@ def _nested_get(data: dict[str, Any], dotted_key: str, default: Any) -> Any:
     return current
 
 
-def _nested_set(data: dict[str, Any], dotted_key: str, value: Any) -> None:
+def _nested_set(data: SettingsTable, dotted_key: str, value: object) -> None:
     """ドット区切りのキーへ値を設定する。"""
     parts = dotted_key.split(".")
     current = data
@@ -576,7 +578,7 @@ def _nested_set(data: dict[str, Any], dotted_key: str, value: Any) -> None:
     current[parts[-1]] = value
 
 
-def _validate_value(field: dict[str, Any], value: Any) -> Any:
+def _validate_value(field: SettingsTable, value: object) -> object:
     """項目定義に従って値を検証し、保存用の型へ変換する。"""
     field_type = field["type"]
     label = field["label"]
@@ -589,7 +591,7 @@ def _validate_value(field: dict[str, Any], value: Any) -> Any:
             raise ValueError(f"{label}は500文字以内で指定してください")
         return value.strip()
     if field_type == "select":
-        allowed = {option["value"] for option in field["options"]}
+        allowed = _option_values(field)
         if value not in allowed:
             raise ValueError(f"{label}の選択肢が正しくありません")
         return value
@@ -598,7 +600,24 @@ def _validate_value(field: dict[str, Any], value: Any) -> Any:
             raise ValueError(f"{label}は数値で指定してください")
         if field_type == "integer" and not isinstance(value, int):
             raise ValueError(f"{label}は整数で指定してください")
-        if value < field["min"] or value > field["max"]:
+        minimum, maximum = _bounds(field)
+        if value < minimum or value > maximum:
             raise ValueError(f"{label}は{field['min']}から{field['max']}で指定してください")
         return value
     raise ValueError(f"{label}の入力形式が未対応です")
+
+
+def _option_values(field: SettingsTable) -> set[object]:
+    """選択式の項目で、選べる値の集まりを返す。"""
+    options = field.get("options", [])
+    if not isinstance(options, list):
+        return set()
+    return {option.get("value") for option in options if isinstance(option, dict)}
+
+
+def _bounds(field: SettingsTable) -> tuple[float, float]:
+    """数値の項目の最小値と最大値を返す。決まっていなければ上下の制限なしとする。"""
+    minimum, maximum = field.get("min"), field.get("max")
+    lower = float(minimum) if isinstance(minimum, (int, float)) else float("-inf")
+    upper = float(maximum) if isinstance(maximum, (int, float)) else float("inf")
+    return lower, upper
