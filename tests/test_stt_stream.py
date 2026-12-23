@@ -556,3 +556,15 @@ def test_terminal_packets_are_sent_as_is_and_backchannel_has_offset():
     assert received == [("うん", 60)]
     assert [message for message in ws.sent if isinstance(message, bytes)] == packets
     assert utterance.debug_summary()["audio_ms"] == 100
+
+
+def test_packets_for_passes_through_terminal_packets_and_ignores_unknown_items():
+    """端末の Opus パケットは作り直さずに送り、音声でないものは送らない。"""
+    from argos.services.stt.stream import _OpusPacket, _packets_for
+
+    class NeverEncode:
+        def encode(self, pcm):
+            raise AssertionError("作り直してはいけない")
+
+    assert _packets_for(_OpusPacket(b"opus"), NeverEncode()) == [b"opus"]
+    assert _packets_for("not audio", NeverEncode()) == []

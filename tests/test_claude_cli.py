@@ -241,3 +241,40 @@ def test_claude_reset_current(monkeypatch, tmp_path):
     # セッションファイルの中身が空になっているか確認
     state_data = json.loads(Path(settings.agent_state_path).read_text(encoding="utf-8"))
     assert slot_key not in state_data
+
+
+def test_stream_output_skips_lines_that_are_not_text_deltas():
+    """壊れた行・JSON の配列・本文の差分でないイベントは、差分として扱わない。"""
+    from argos.services.claude.cli import _StreamOutput
+
+    output = _StreamOutput()
+
+    assert output.read_line("not json") == ""
+    assert output.read_line("[1, 2]") == ""
+    assert output.read_line('{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"input_json_delta"}}}') == ""
+    assert output.read_line('{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"あ"}}}') == "あ"
+    assert output.read_line('{"type":"result","result":"あい"}') == ""
+    assert (output.streamed_text, output.result_text) == ("あ", "あい")
+
+
+def test_claude_ask_stream_failure_resets_session_and_raises(monkeypatch, tmp_path):
+    """claude が失敗で終わったら、セッションを捨てて標準エラーの末尾付きで例外にする。"""
+    import io
+
+    import pytest
+
+    class FakeProc:
+        stdout = iter(())
+        stderr = io.StringIO("x" * 1500 + "boom")
+
+        def wait(self):
+            return 1
+
+    monkeypatch.setattr("argos.services.claude.cli.subprocess.Popen", lambda *a, **k: FakeProc())
+    client = ClaudeCliClient(_settings(tmp_path))
+
+    with pytest.raises(RuntimeError, match="claude-cli エラー 1") as error:
+        client.ask("こんにちは")
+
+    assert str(error.value).endswith("boom") and len(str(error.value)) < 1100
+    assert client._conversations[0].session_id == ""

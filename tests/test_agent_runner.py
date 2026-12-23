@@ -816,3 +816,76 @@ def test_job_pruning_thread_runs_now_and_stops(tmp_path):
     thread.join(2)
     assert not thread.is_alive()
     assert len(calls) == 2
+
+
+class _RoutesRunner:
+    """経路の振り分けだけを確かめるための Runner の代わり。"""
+
+    def __init__(self, job=None, error=None):
+        self.job = job
+        self.error = error
+        self.reset = []
+
+    def get_job(self, job_id, owner):
+        return self.job
+
+    def mark_delivered(self, job_id, owner):
+        return self.job
+
+    def claim_undelivered(self, owner):
+        return []
+
+    def start_job(self, *args):
+        raise self.error
+
+    def reset_slot(self, name, provider):
+        self.reset.append((name, provider))
+
+
+def test_runner_routes_report_missing_paths_jobs_and_owner():
+    """知らないパス・見つからないジョブ・持ち主のない受け取りを、それぞれの状態で返す。"""
+    from http import HTTPStatus
+
+    from argos.services.agent.runner import _RunnerRoutes
+
+    routes = _RunnerRoutes(_RoutesRunner())
+
+    assert routes.get("/other", "")[1] == HTTPStatus.NOT_FOUND
+    assert routes.get("/api/jobs/abc", "me")[1] == HTTPStatus.CONFLICT
+    assert routes.post("/other", "", dict)[1] == HTTPStatus.NOT_FOUND
+    assert routes.post("/api/jobs/abc/deliver", "me", dict)[1] == HTTPStatus.CONFLICT
+    assert routes.post("/api/jobs/claim", "", dict) == ({"error": "delivery owner is required"}, HTTPStatus.BAD_REQUEST)
+
+
+def test_runner_routes_turn_bad_requests_into_400():
+    """中身の読み取りやジョブの作成で入力エラーになったら、400 で理由を返す。"""
+    from http import HTTPStatus
+
+    from argos.services.agent.runner import _RunnerRoutes
+
+    def broken_body():
+        raise ValueError("JSONが壊れています")
+
+    routes = _RunnerRoutes(_RoutesRunner(error=ValueError("slot_name が必要です")))
+
+    assert routes.post("/api/jobs", "", dict) == ({"error": "slot_name が必要です"}, HTTPStatus.BAD_REQUEST)
+    assert routes.post("/api/slots/reset", "", broken_body) == ({"error": "JSONが壊れています"}, HTTPStatus.BAD_REQUEST)
+
+
+def test_runner_routes_claim_reset_and_busy_slot():
+    """受け取り・スロットのリセット・使用中のスロットへの依頼を、それぞれの応答にする。"""
+    from http import HTTPStatus
+    from types import SimpleNamespace
+
+    from argos.services.agent.runner import AgentSlotBusyError, _RunnerRoutes
+
+    busy = AgentSlotBusyError.__new__(AgentSlotBusyError)
+    busy.job = SimpleNamespace(job_id="job-1")
+    runner = _RoutesRunner(error=busy)
+    routes = _RunnerRoutes(runner)
+
+    assert routes.post("/api/jobs/claim", "me", dict) == ({"jobs": []}, HTTPStatus.OK)
+    assert routes.post("/api/slots/reset", "", lambda: {"slot_name": "A", "provider": "claude"}) == ({"ok": True}, HTTPStatus.OK)
+    assert runner.reset == [("A", "claude")]
+    payload, status = routes.post("/api/jobs", "", dict)
+    assert status == HTTPStatus.CONFLICT and payload["active_job_id"] == "job-1"

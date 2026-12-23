@@ -242,6 +242,15 @@ class OpusPacketEncoder:
         return [bytes(packet) for packet in self._codec.encode(frame)]
 
 
+def _packets_for(item: object, encoder: OpusPacketEncoder) -> list[bytes]:
+    """送り待ちの1つを、送る Opus パケットにする。端末が作ったパケットはそのまま送る。"""
+    if isinstance(item, _OpusPacket):
+        return [bytes(item)]
+    if isinstance(item, bytes):
+        return list(encoder.encode(item))
+    return []
+
+
 class SttStreamUtterance:
     """1 つの発話について、音声の送信とイベントの受信を進める。
 
@@ -419,42 +428,46 @@ class SttStreamUtterance:
 
     def _send_loop(self) -> None:
         """接続して start を送り、ためた音声を Opus にして送り、最後に end を送る。"""
+        ws = self._connect_for_sending()
+        if ws is None:
+            return
+        try:
+            self._send_stream(ws)
+        except Exception as exc:
+            if not self._closed:
+                log.warning("stt-gateway /stream への送信に失敗しました: url=%s error=%s", self._url, exc)
+                self._fail(SttStreamError(f"stt-gateway /stream への送信に失敗しました: {exc}"))
+                self.close()
+
+    def _connect_for_sending(self) -> StreamConnection | None:
+        """接続を開いて覚える。つながらない、または接続中に閉じられたら None を返す。"""
         try:
             ws = self._open_connection()
         except Exception as exc:
-            log.warning("stt-gateway /stream に接続できません: %s", exc)
+            log.warning("stt-gateway /stream に接続できません: url=%s error=%s", self._url, exc)
             self._fail(SttStreamError(f"stt-gateway /stream に接続できません: {exc}"))
-            return
+            return None
         with self._lock:
             if self._closed:
                 ws.close()
-                return
+                return None
             self._ws = ws
-        try:
-            encoder = self._encoder_factory(self._sample_rate, self._bitrate)
-            start = {"type": "start", "encoding": "opus", "language": self._language, **self._start_options}
-            ws.send(json.dumps(start, ensure_ascii=False))
-            threading.Thread(target=self._receive_loop, args=(ws,), name="stt-stream-recv", daemon=True).start()
-            while True:
-                item = self._queue.get()
-                if item is _END:
-                    break
-                if isinstance(item, _OpusPacket):
-                    ws.send(bytes(item))
-                    continue
-                if isinstance(item, bytes):
-                    for packet in encoder.encode(item):
-                        ws.send(packet)
-            if self._closed:
-                return
-            for packet in encoder.flush():
+        return ws
+
+    def _send_stream(self, ws: StreamConnection) -> None:
+        """start を送って受信を始め、ためた音声を送り切ってから end を送る。"""
+        encoder = self._encoder_factory(self._sample_rate, self._bitrate)
+        start = {"type": "start", "encoding": "opus", "language": self._language, **self._start_options}
+        ws.send(json.dumps(start, ensure_ascii=False))
+        threading.Thread(target=self._receive_loop, args=(ws,), name="stt-stream-recv", daemon=True).start()
+        while (item := self._queue.get()) is not _END:
+            for packet in _packets_for(item, encoder):
                 ws.send(packet)
-            ws.send(json.dumps({"type": "end"}))
-        except Exception as exc:
-            if not self._closed:
-                log.warning("stt-gateway /stream への送信に失敗しました: %s", exc)
-                self._fail(SttStreamError(f"stt-gateway /stream への送信に失敗しました: {exc}"))
-                self.close()
+        if self._closed:
+            return
+        for packet in encoder.flush():
+            ws.send(packet)
+        ws.send(json.dumps({"type": "end"}))
 
     def _receive_loop(self, ws: StreamConnection) -> None:
         """サーバからのイベントを受け取り、種類ごとに処理する。"""
