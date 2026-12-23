@@ -60,6 +60,33 @@ def run_text(command: list[str], timeout: float = 8.0) -> str | None:
     return result.stdout if result.returncode == 0 else None
 
 
+PW_DUMP_TIMEOUT_SECONDS = 5.0
+
+
+def _audio_streams(dump: str | None) -> list[list[str | None]] | str:
+    """`pw-dump` の出力から、音声のストリーム（アプリ名・種類・状態）を取り出す。"""
+    if not dump:
+        return "pw-dumpが応答しません"
+    try:
+        return [_stream_row(item) for item in json.loads(dump) if _is_stream_node(item)]
+    except (ValueError, AttributeError):
+        return "解析できません"
+
+
+def _is_stream_node(item: dict[str, dict[str, dict[str, str]]]) -> bool:
+    """PipeWire の部品のうち、音声のストリームかを返す。"""
+    props = item.get("info", {}).get("props", {})
+    return str(item.get("type", "")).endswith("Node") and "Stream" in props.get("media.class", "")
+
+
+def _stream_row(item: dict[str, dict[str, dict[str, str]]]) -> list[str | None]:
+    """音声のストリームの、アプリ名・種類・状態を並べる。"""
+    info = item["info"]
+    props = info.get("props", {})
+    state = info.get("state")
+    return [props.get("application.name"), props.get("media.class"), state if isinstance(state, str) else None]
+
+
 def parse_status(text: str | None) -> dict[str, str]:
     """`waydroid status` の出力を、項目名と値の辞書にする。"""
     values: dict[str, str] = {}
@@ -134,19 +161,7 @@ class Watchdog:
             sample["swap_free_kb"] = int(info["SwapFree"].split()[0])
         except (OSError, KeyError, ValueError):
             pass
-        streams = run_text(["pw-dump"], timeout=5.0)
-        if streams:
-            try:
-                nodes: list[list[str | None]] = []
-                for item in json.loads(streams):
-                    props = item.get("info", {}).get("props", {})
-                    if item.get("type", "").endswith("Node") and "Stream" in props.get("media.class", ""):
-                        nodes.append([props.get("application.name"), props.get("media.class"), item["info"].get("state")])
-                sample["streams"] = nodes
-            except (ValueError, AttributeError):
-                sample["streams"] = "解析できません"
-        else:
-            sample["streams"] = "pw-dumpが応答しません"
+        sample["streams"] = _audio_streams(run_text(["pw-dump"], timeout=PW_DUMP_TIMEOUT_SECONDS))
         return sample
 
     def check_audio(self) -> bool | None:
@@ -177,14 +192,24 @@ class Watchdog:
         if healthy is None:
             self._failures = 0
             return "skip"
-        if healthy and self._window_missing is not None:
+        return self._tick_healthy() if healthy else self._tick_broken()
+
+    def _tick_healthy(self) -> str:
+        """音声の部品が動いているときの見張り。地図のウィンドウも見張るなら、そちらも確かめる。"""
+        if self._window_missing is not None:
             return self.check_window() or "ok"
-        if healthy:
-            self._failures = 0
-            return "ok"
+        self._failures = 0
+        return "ok"
+
+    def _tick_broken(self) -> str:
+        """音声の部品が壊れているときの見張り。続けて壊れていたら、上限の範囲で再起動する。"""
         self._failures += 1
         if self._failures < self._fail_threshold:
             return "suspect"
+        return self._restart_within_limit()
+
+    def _restart_within_limit(self) -> str:
+        """時間あたりの回数の上限に達していなければ、Waydroid を再起動する。"""
         now = self._clock()
         self._restarts = [moment for moment in self._restarts if now - moment < self._window]
         self.save_incident("limited" if len(self._restarts) >= self._max_restarts else "restart")
@@ -212,6 +237,10 @@ class Watchdog:
         self._window_misses += 1
         if self._window_misses < self._window_threshold or self._restore_window is None:
             return "window-suspect"
+        return self._restore_window_within_limit(self._restore_window)
+
+    def _restore_window_within_limit(self, restore_window: Callable[[], object]) -> str:
+        """出し直しの間隔と、時間あたりの回数の上限の範囲で、地図のウィンドウを出し直す。"""
         now = self._clock()
         self._window_restores = [moment for moment in self._window_restores if now - moment < self._window]
         if self._window_restores and now - self._window_restores[-1] < self._window_cooldown:
@@ -221,7 +250,7 @@ class Watchdog:
         self._window_restores.append(now)
         self._window_misses = 0
         log.warning("地図のウィンドウが消えているため、出し直します")
-        self._restore_window()
+        restore_window()
         return "window-restored"
 
     def save_incident(self, action: str) -> Path | None:

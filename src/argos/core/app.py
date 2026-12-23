@@ -68,7 +68,7 @@ from argos.hardware.input_profiles import (
     product_id,
 )
 from argos.hardware.lcd import St7789TextDisplay
-from argos.router.fast_router import FastRouter
+from argos.router.fast_router import FastRouter, OllamaEndpoint
 from argos.router.registry import ToolError, ToolRegistry
 from argos.services.acknowledgement.selector import AcknowledgementSelector
 from argos.services.agent import create_agent_client
@@ -337,9 +337,11 @@ class ArgosApp:
         self._fast_router: FastRouter | None = (
             FastRouter(
                 self._tool_registry,
-                url=settings.router.url,
-                model=settings.router.model,
-                timeout_seconds=settings.router.timeout_seconds,
+                OllamaEndpoint(
+                    url=settings.router.url,
+                    model=settings.router.model,
+                    timeout_seconds=settings.router.timeout_seconds,
+                ),
             )
             if settings.router.enabled and not settings.dry_run
             else None

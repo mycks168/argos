@@ -132,7 +132,22 @@ def project_environment() -> dict[str, str]:
 
 def load_yaml_environment(path: Path | None = None) -> dict[str, str]:
     """YAML設定を既存環境変数名の辞書へ変換する。"""
-    config_path = path or default_config_path()
+    data = _read_yaml_root(path or default_config_path())
+    values: dict[str, str] = {}
+    environment = data.get("environment", {})
+    if isinstance(environment, dict):
+        values.update({str(name): _stringify(value) for name, value in environment.items()})
+    _load_section_values(data, values)
+    _load_exact_values(data, values)
+    _load_agent_slots(data, values)
+    _load_named_commands(data, values)
+    _load_list_values(data, values)
+    _load_json_values(data, values)
+    return values
+
+
+def _read_yaml_root(config_path: Path) -> YamlTable:
+    """config.yaml を読み、ルートのマッピングを返す。ファイルがなければ空にする。"""
     try:
         data = yaml.safe_load(config_path.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -140,33 +155,94 @@ def load_yaml_environment(path: Path | None = None) -> dict[str, str]:
     except (OSError, UnicodeError, yaml.YAMLError) as exc:
         raise ValueError(f"config.yamlを読み込めません: {exc}") from exc
     if data is None:
-        data = {}
+        return {}
     if not isinstance(data, dict):
         raise ValueError("config.yamlのルートはマッピングで指定してください")
+    return data
 
-    values: dict[str, str] = {}
-    environment = data.get("environment", {})
-    if isinstance(environment, dict):
-        for name, value in environment.items():
-            values[str(name)] = _stringify(value)
 
+def _load_section_values(data: YamlTable, values: dict[str, str]) -> None:
+    """各分野の単純な値を、分野ごとの接頭辞を付けた環境変数名で読み込む。"""
     for section, prefix in SECTION_PREFIXES.items():
         table = _nested_table(data, section)
         if not isinstance(table, dict):
             continue
         for key, value in table.items():
-            if isinstance(value, (dict, list)):
-                continue
-            if (section, str(key)) in EXACT_MAPPINGS:
+            # 表や配列、個別に対応付けた項目は、専用の読み込みで扱う
+            if isinstance(value, (dict, list)) or (section, str(key)) in EXACT_MAPPINGS:
                 continue
             values[prefix + str(key).upper()] = _stringify(value)
 
-    _load_exact_values(data, values)
-    _load_agent_slots(data, values)
-    _load_named_commands(data, values)
-    _load_list_values(data, values)
-    _load_json_values(data, values)
-    return values
+
+USAGE_COMMAND_PREFIX = "ARGOS_AGENT_USAGE_COMMAND_"
+# ARGOS_AGENT_SLOT_<n> の「名前,種類,作業フォルダ,話者,モデル」のうち、名前より後ろの並び
+NUMBERED_SLOT_FIELDS = (("provider", 1), ("cwd", 2), ("voicevox_speaker", 3), ("model", 4))
+
+
+def _pop_agent_slots(remaining: dict[str, str]) -> list[YamlTable]:
+    """スロットの環境変数（JSON・番号付き・リモート）を取り出し、YAML のスロット一覧にする。"""
+    unified = remaining.pop("ARGOS_AGENT_SLOTS_JSON", "").strip()
+    if unified:
+        slots = [item for item in _json_array(unified, "ARGOS_AGENT_SLOTS_JSON") if isinstance(item, dict)]
+    else:
+        slots = _pop_numbered_slots(remaining)
+    remote = remaining.pop("ARGOS_REMOTE_ARGOS_SLOTS", "").strip()
+    if remote:
+        slots.extend({"type": "remote", **item} for item in _json_array(remote, "ARGOS_REMOTE_ARGOS_SLOTS") if isinstance(item, dict))
+    return slots
+
+
+def _json_array(raw: str, name: str) -> list[object]:
+    """環境変数の JSON 配列を読む。配列でなければ、変数名を含めて入力エラーにする。"""
+    payload = json.loads(raw)
+    if not isinstance(payload, list):
+        raise ValueError(f"{name}はJSON配列で指定してください")
+    return payload
+
+
+def _pop_numbered_slots(remaining: dict[str, str]) -> list[YamlTable]:
+    """ARGOS_AGENT_SLOT_1 から順に、番号が途切れるまでスロットを取り出す。"""
+    slots: list[YamlTable] = []
+    index = 1
+    while raw := remaining.pop(f"ARGOS_AGENT_SLOT_{index}", ""):
+        parts = [part.strip() for part in raw.split(",", len(NUMBERED_SLOT_FIELDS))]
+        slot: YamlTable = {"type": "local", "name": parts[0]}
+        slot.update({key: _typed_value(parts[position]) for key, position in NUMBERED_SLOT_FIELDS if len(parts) > position and parts[position]})
+        slots.append(slot)
+        index += 1
+    return slots
+
+
+def _move_mapped_values(data: YamlTable, remaining: dict[str, str]) -> None:
+    """個別に対応付けた値・JSON の値・区切りの一覧を、決まった場所へ移す。"""
+    for (section, key), name in EXACT_MAPPINGS.items():
+        if name in remaining:
+            _ensure_table(data, section)[key] = _typed_value(remaining.pop(name))
+    for (section, key), name in JSON_MAPPINGS.items():
+        if name in remaining:
+            _ensure_table(data, section)[key] = json.loads(remaining.pop(name))
+    for (section, key), (name, separator) in LIST_MAPPINGS.items():
+        if name in remaining:
+            _ensure_table(data, section)[key] = [part for part in remaining.pop(name).split(separator) if part]
+
+
+def _move_prefixed_values(data: YamlTable, remaining: dict[str, str]) -> None:
+    """分野の接頭辞を持つ値を、その分野の表へ移す。長い接頭辞から当てて、取り違えを防ぐ。"""
+    for section, prefix in sorted(SECTION_PREFIXES.items(), key=lambda item: len(item[1]), reverse=True):
+        table = _ensure_table(data, section)
+        for name in [name for name in remaining if name.startswith(prefix)]:
+            key = name[len(prefix) :].lower()
+            # スロットと利用状況のコマンドは、専用の取り出しで扱う
+            if key and not key.startswith(("slot_", "usage_command_")):
+                table[key] = _typed_value(remaining.pop(name))
+        if not table:
+            _remove_empty_table(data, section)
+
+
+def _pop_usage_commands(remaining: dict[str, str]) -> YamlTable:
+    """エージェントごとの利用状況のコマンドを取り出す。"""
+    names = [name for name in remaining if name.startswith(USAGE_COMMAND_PREFIX)]
+    return {name.removeprefix(USAGE_COMMAND_PREFIX).lower(): _typed_value(remaining.pop(name)) for name in names}
 
 
 def apply_yaml_environment(path: Path | None, process_environment: set[str]) -> dict[str, str]:
@@ -182,70 +258,12 @@ def write_yaml_from_environment(values: dict[str, str], path: Path) -> None:
     """旧env値を階層YAMLへ変換し、未知の値も失わず保存する。"""
     data: YamlTable = {}
     remaining = dict(values)
-    slots: list[YamlTable] = []
-    unified = remaining.pop("ARGOS_AGENT_SLOTS_JSON", "").strip()
-    if unified:
-        payload = json.loads(unified)
-        if not isinstance(payload, list):
-            raise ValueError("ARGOS_AGENT_SLOTS_JSONはJSON配列で指定してください")
-        slots.extend(item for item in payload if isinstance(item, dict))
-    else:
-        index = 1
-        while True:
-            raw = remaining.pop(f"ARGOS_AGENT_SLOT_{index}", "")
-            if not raw:
-                break
-            parts = [part.strip() for part in raw.split(",", 4)]
-            slot: YamlTable = {"type": "local", "name": parts[0]}
-            for key, position in (("provider", 1), ("cwd", 2), ("voicevox_speaker", 3), ("model", 4)):
-                if len(parts) > position and parts[position]:
-                    slot[key] = _typed_value(parts[position])
-            slots.append(slot)
-            index += 1
-    legacy_remote = remaining.pop("ARGOS_REMOTE_ARGOS_SLOTS", "").strip()
-    if legacy_remote:
-        payload = json.loads(legacy_remote)
-        if not isinstance(payload, list):
-            raise ValueError("ARGOS_REMOTE_ARGOS_SLOTSはJSON配列で指定してください")
-        for item in payload:
-            if isinstance(item, dict):
-                slots.append({"type": "remote", **item})
+    slots = _pop_agent_slots(remaining)
     if slots:
         _ensure_table(data, "agent")["slots"] = slots
-
-    for (section, key), name in EXACT_MAPPINGS.items():
-        if name in remaining:
-            _ensure_table(data, section)[key] = _typed_value(remaining.pop(name))
-
-    for (section, key), name in JSON_MAPPINGS.items():
-        if name in remaining:
-            _ensure_table(data, section)[key] = json.loads(remaining.pop(name))
-
-    for (section, key), (name, separator) in LIST_MAPPINGS.items():
-        if name not in remaining:
-            continue
-        raw = remaining.pop(name)
-        _ensure_table(data, section)[key] = [part for part in raw.split(separator) if part]
-
-    for section, prefix in sorted(SECTION_PREFIXES.items(), key=lambda item: len(item[1]), reverse=True):
-        table = _ensure_table(data, section)
-        for name in list(remaining):
-            if not name.startswith(prefix):
-                continue
-            key = name[len(prefix) :].lower()
-            if not key or key.startswith("slot_") or key.startswith("usage_command_"):
-                continue
-            table[key] = _typed_value(remaining.pop(name))
-        if not table:
-            _remove_empty_table(data, section)
-
-    usage_commands = {
-        name.removeprefix("ARGOS_AGENT_USAGE_COMMAND_").lower(): _typed_value(value)
-        for name, value in list(remaining.items())
-        if name.startswith("ARGOS_AGENT_USAGE_COMMAND_")
-    }
-    for provider in usage_commands:
-        remaining.pop(f"ARGOS_AGENT_USAGE_COMMAND_{provider.upper()}", None)
+    _move_mapped_values(data, remaining)
+    _move_prefixed_values(data, remaining)
+    usage_commands = _pop_usage_commands(remaining)
     if usage_commands:
         _ensure_table(data, "agent")["usage_commands"] = usage_commands
     if remaining:
