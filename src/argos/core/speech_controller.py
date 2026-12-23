@@ -14,9 +14,11 @@ import queue
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from argos.config import Settings
+from argos.core.speech_synthesis import SpeechSynthesizer
 from argos.core.status_controller import StatusController
 from argos.services.dashboard.state import DashboardState
 from argos.services.response_text import SpeechStreamFilter, text_for_speech
@@ -25,15 +27,24 @@ from argos.services.tts.chunker import TextChunker
 if TYPE_CHECKING:
     from argos.hardware.audio import AudioPlayer
     from argos.hardware.lcd import St7789TextDisplay
-    from argos.services.tts.cache import TTSCacheManager
-    from argos.services.tts.filter import TtsFilterClient
-    from argos.services.tts.kokoro import KokoroClient
-    from argos.services.tts.voicevox import VoicevoxClient
 
 log = logging.getLogger(__name__)
 
 # 1文を読み終えて、次の文がこの秒数来なければ「考え中」に戻す。文の間の短い切れ目で表示がちらつかないようにする。
 SPEAKING_GAP_SECONDS = 0.5
+# 応答の読み上げが終わるのを待つ上限の秒数
+RESPONSE_SPEECH_JOIN_SECONDS = 300
+
+
+@dataclass(frozen=True)
+class SpeechOutputs:
+    """読み上げの出し先。音・LCD・ダッシュボード・状態表示と、エラーの知らせ先。"""
+
+    audio: AudioPlayer
+    lcd: St7789TextDisplay | None
+    dashboard_state: DashboardState
+    status: StatusController
+    report_error: Callable[[str, Exception], None]
 
 
 class SpeechController:
@@ -41,40 +52,24 @@ class SpeechController:
 
     def __init__(
         self,
-        *,
         settings: Settings,
-        audio: AudioPlayer,
-        lcd: St7789TextDisplay | None,
-        tts_filter: TtsFilterClient,
-        voicevox: VoicevoxClient,
-        kokoro: KokoroClient,
-        tts_cache: TTSCacheManager,
-        dashboard_state: DashboardState,
-        status: StatusController,
-        voicevox_speakers_by_slot_key: dict[str, int],
-        current_slot_key: Callable[[], str],
+        synthesizer: SpeechSynthesizer,
+        outputs: SpeechOutputs,
         is_current_slot: Callable[[str], bool],
-        report_error: Callable[[str, Exception], None],
         shutdown: threading.Event,
-        muted: bool = False,
     ) -> None:
-        """依存する各サービスクライアントとコールバックを保持する。"""
+        """設定・音声の作り手・出し先と、読み上げを止める条件を保持する。ミュートは set_muted で変える。"""
         self._settings = settings
-        self._audio = audio
-        self._lcd = lcd
-        self._tts_filter = tts_filter
-        self._voicevox = voicevox
-        self._kokoro = kokoro
-        self._tts_cache = tts_cache
-        self._dashboard_state = dashboard_state
-        self._status = status
-        self._voicevox_speakers_by_slot_key = voicevox_speakers_by_slot_key
-        self._current_slot_key = current_slot_key
+        self._synthesizer = synthesizer
+        self._audio = outputs.audio
+        self._lcd = outputs.lcd
+        self._dashboard_state = outputs.dashboard_state
+        self._status = outputs.status
+        self._report_error = outputs.report_error
         self._is_current_slot = is_current_slot
-        self._report_error = report_error
         self._shutdown = shutdown
         self._mute_lock = threading.Lock()
-        self._muted = muted
+        self._muted = False
         self._last_tts_finished_at = 0.0
         # 応答・状態案内を読み上げている間の数。画面の状態表示は別のスロットの処理で
         # 書き換わることがあるため、「ARGOSが話している最中か」は、これで判断する。
@@ -136,7 +131,7 @@ class SpeechController:
 
     def synthesize_for_notice(self, text: str, speaker: int) -> bytes:
         """通知の読み上げ用に音声を作る。失敗してもエラー通知は出さない（循環を防ぐ）。"""
-        return self._synthesize_tts(text, report_errors=False, speaker=speaker)
+        return self._synthesizer.synthesize(text, report_errors=False, speaker=speaker)
 
     def play_notice_audio(self, wav_data: bytes, text: str = "") -> bool:
         """通知の音声（読み上げ・警告音）を再生し、最後まで再生できたらTrueを返す。
@@ -155,11 +150,11 @@ class SpeechController:
 
     def current_speaker_id(self) -> int:
         """現在のスロットのVOICEVOX話者IDを返す。"""
-        return self._voicevox_speaker_for_slot("")
+        return self._synthesizer.voices.speaker_for()
 
     def known_speaker_ids(self) -> set[int]:
         """スロットごとの話者IDと、既定の話者IDをまとめて返す。"""
-        return {*self._voicevox_speakers_by_slot_key.values(), self._settings.voicevox.speaker}
+        return self._synthesizer.voices.known_speaker_ids()
 
     def speak_status(self, text: str, should_cancel: Callable[[], bool] | None = None) -> None:
         """短い状態メッセージを読み上げる。読み上げている間は、話している最中として数える。"""
@@ -177,18 +172,8 @@ class SpeechController:
         if self._settings.dry_run:
             print(f"ARGOS> {text}")
             return
-        try:
-            normalized = self._tts_filter.normalize(text)
-        except Exception as exc:
-            log.exception("状態通知のTTSフィルターに失敗しました")
-            self._report_error("TTSフィルター", exc)
-            return
-        try:
-            wav_data = self._synthesize_tts(normalized)
-        except Exception:
-            log.exception("状態通知のTTSに失敗しました")
-            return
-        if self.is_muted() or (should_cancel is not None and should_cancel()):
+        wav_data = self._status_audio(text)
+        if wav_data is None or self.is_muted() or (should_cancel is not None and should_cancel()):
             return
         try:
             self._wake_dashboard_display()
@@ -197,6 +182,20 @@ class SpeechController:
             log.exception("状態通知の音声再生に失敗しました")
             self._report_error("音声再生", exc)
 
+    def _status_audio(self, text: str) -> bytes | None:
+        """状態案内の文を整えて音声にする。失敗したら記録して None を返す。"""
+        try:
+            normalized = self._synthesizer.normalize(text)
+        except Exception as exc:
+            log.exception("状態通知のTTSフィルターに失敗しました")
+            self._report_error("TTSフィルター", exc)
+            return None
+        try:
+            return self._synthesizer.synthesize(normalized)
+        except Exception:
+            log.exception("状態通知のTTSに失敗しました")
+            return None
+
     def speak_response_stream(self, deltas: Iterable[str], dashboard_message_id: str = "", slot_key: str = "") -> str:
         """応答差分を句読点で分割し、TTS へ順次投入する。読み上げている間は、話している最中として数える。"""
         with self._speaking_activity():
@@ -204,54 +203,63 @@ class SpeechController:
 
     def _speak_response_stream(self, deltas: Iterable[str], dashboard_message_id: str = "", slot_key: str = "") -> str:
         """応答差分を句読点で分割し、TTS へ順次投入する（数え上げの内側の処理）。"""
-        full_response = ""
-        chunker = TextChunker(self._settings.tts.delimiters)
         if self._settings.dry_run:
-            if not self.is_muted():
-                print("ARGOS> ", end="", flush=True)
-            for delta in deltas:
-                full_response += delta
-                if dashboard_message_id:
-                    self._dashboard_state.append_message(dashboard_message_id, delta)
-                if not self.is_muted():
-                    print(delta, end="", flush=True)
-            if not self.is_muted():
-                print()
-            return full_response
-
+            return self._print_response(deltas, dashboard_message_id)
         stream_generation = self._current_generation()
+        chunker = TextChunker(self._settings.tts.delimiters)
         # 図・表・コードなど、画面にだけ出すものを読み上げから外す。
         speech_filter = SpeechStreamFilter()
         tts_queue: queue.Queue[str | None] = queue.Queue()
         worker = threading.Thread(target=self._tts_worker, args=(tts_queue, stream_generation, slot_key), daemon=True)
         worker.start()
-
+        full_response = ""
         for delta in deltas:
             full_response += delta
-            if dashboard_message_id:
-                self._dashboard_state.append_message(dashboard_message_id, delta)
+            self._append_dashboard_message(dashboard_message_id, delta)
             log.info("エージェント応答差分: %s", delta[:120])
             for chunk in chunker.push(speech_filter.push(delta)):
-                if self._current_generation() != stream_generation:
-                    log.info("キャンセル済みのため TTS チャンクを読み上げません: %s", chunk[:80])
-                    continue
-                if slot_key and not self._is_current_slot(slot_key):
-                    log.info("非表示スロットのため TTS チャンクを読み上げません: %s", chunk[:80])
-                    continue
-                log.info("TTS チャンク投入: %s", chunk[:80])
-                tts_queue.put(chunk)
-
-        final_chunks = chunker.push(speech_filter.finish())
-        rest = chunker.flush()
-        if rest:
-            final_chunks.append(rest)
-        for chunk in final_chunks:
-            if self._current_generation() == stream_generation and (not slot_key or self._is_current_slot(slot_key)):
+                self._enqueue_chunk(tts_queue, chunk, stream_generation, slot_key)
+        for chunk in _final_chunks(chunker, speech_filter):
+            if self._can_speak_chunk(stream_generation, slot_key):
                 log.info("TTS 最終チャンク投入: %s", chunk[:80])
                 tts_queue.put(chunk)
         tts_queue.put(None)
-        worker.join(timeout=300)
+        worker.join(timeout=RESPONSE_SPEECH_JOIN_SECONDS)
         return full_response
+
+    def _print_response(self, deltas: Iterable[str], dashboard_message_id: str) -> str:
+        """dry_run のとき、応答を読み上げずに画面へ出す。"""
+        full_response = ""
+        if not self.is_muted():
+            print("ARGOS> ", end="", flush=True)
+        for delta in deltas:
+            full_response += delta
+            self._append_dashboard_message(dashboard_message_id, delta)
+            if not self.is_muted():
+                print(delta, end="", flush=True)
+        if not self.is_muted():
+            print()
+        return full_response
+
+    def _append_dashboard_message(self, dashboard_message_id: str, delta: str) -> None:
+        """ダッシュボードの会話に応答の続きを足す。会話の ID がなければ何もしない。"""
+        if dashboard_message_id:
+            self._dashboard_state.append_message(dashboard_message_id, delta)
+
+    def _can_speak_chunk(self, generation: int, slot_key: str) -> bool:
+        """取り消されておらず、表示中のスロットの応答なら、読み上げてよい。"""
+        return self._current_generation() == generation and (not slot_key or self._is_current_slot(slot_key))
+
+    def _enqueue_chunk(self, tts_queue: queue.Queue[str | None], chunk: str, generation: int, slot_key: str) -> None:
+        """読み上げてよい文だけを、読み上げの順番待ちに入れる。読み上げない理由は記録する。"""
+        if self._current_generation() != generation:
+            log.info("キャンセル済みのため TTS チャンクを読み上げません: %s", chunk[:80])
+            return
+        if slot_key and not self._is_current_slot(slot_key):
+            log.info("非表示スロットのため TTS チャンクを読み上げません: %s", chunk[:80])
+            return
+        log.info("TTS チャンク投入: %s", chunk[:80])
+        tts_queue.put(chunk)
 
     def synthesize_response_stream(
         self, deltas: Iterable[str], slot_key: str = ""
@@ -280,11 +288,7 @@ class SpeechController:
                     yield ("audio", wav_data)
         if self._settings.dry_run:
             return
-        final_chunks = chunker.push(speech_filter.finish())
-        rest = chunker.flush()
-        if rest:
-            final_chunks.append(rest)
-        for chunk in final_chunks:
+        for chunk in _final_chunks(chunker, speech_filter):
             wav_data = self._synthesize_chunk(chunk, slot_key)
             if wav_data is not None:
                 yield ("audio", wav_data)
@@ -295,22 +299,27 @@ class SpeechController:
 
     def _synthesize_chunk(self, chunk: str, slot_key: str = "") -> bytes | None:
         """1チャンクを正規化して合成し、失敗時はNoneを返す（ターンは継続する）。"""
-        speech_text = text_for_speech(chunk)
-        if not speech_text.strip():
+        normalized = self._normalized_speech_text(chunk)
+        if not normalized:
             return None
         try:
-            normalized = self._tts_filter.normalize(speech_text)
-        except Exception as exc:
-            log.exception("端末ターンのTTSフィルターに失敗しました")
-            self._report_error("TTSフィルター", exc)
-            return None
-        if not normalized.strip():
-            return None
-        try:
-            return self._synthesize_tts(normalized, slot_key)
+            return self._synthesizer.synthesize(normalized, slot_key)
         except Exception:
             log.exception("端末ターンのTTSに失敗しました")
             return None
+
+    def _normalized_speech_text(self, chunk: str) -> str:
+        """読み上げる部分だけを取り出して整える。読み上げるものがないか、失敗したら空文字を返す。"""
+        speech_text = text_for_speech(chunk)
+        if not speech_text.strip():
+            return ""
+        try:
+            normalized = self._synthesizer.normalize(speech_text)
+        except Exception as exc:
+            log.exception("端末ターンのTTSフィルターに失敗しました")
+            self._report_error("TTSフィルター", exc)
+            return ""
+        return normalized if normalized.strip() else ""
 
     def _next_tts_chunk(self, tts_queue: queue.Queue[str | None], generation: int) -> str | None:
         """次の文を待つ。しばらく来なければ、エージェントがまだ考えているとして「考え中」に戻す。"""
@@ -321,59 +330,60 @@ class SpeechController:
             return tts_queue.get()
 
     def _tts_worker(self, tts_queue: queue.Queue[str | None], generation: int, slot_key: str = "") -> None:
-        """TTS チャンクを順に合成して再生する。"""
+        """TTS チャンクを順に合成して再生する。止めるべきときは、残りを捨てて終える。"""
         while True:
             chunk = self._next_tts_chunk(tts_queue, generation)
             if chunk is None:
                 return
-            if self._current_generation() != generation:
+            if not self._speak_chunk(chunk, generation, slot_key):
                 self._drain_tts_queue(tts_queue)
                 return
-            if slot_key and not self._is_current_slot(slot_key):
-                self._drain_tts_queue(tts_queue)
-                return
-            if self._should_stop_speaking(generation):
-                self._drain_tts_queue(tts_queue)
-                return
-            self._show_lcd(chunk)
-            self._status.set(generation, "speaking")
-            try:
-                normalized = self._tts_filter.normalize(chunk)
-            except Exception as exc:
-                log.exception("TTSフィルターに失敗しました")
-                self._report_error("TTSフィルター", exc)
-                self._drain_tts_queue(tts_queue)
-                return
-            if self._current_generation() != generation:
-                self._drain_tts_queue(tts_queue)
-                return
-            try:
-                wav_data = self._synthesize_tts(normalized, slot_key)
-            except Exception:
-                log.exception("TTSに失敗しました")
-                self._drain_tts_queue(tts_queue)
-                return
-            if self._current_generation() != generation:
-                self._drain_tts_queue(tts_queue)
-                return
-            if self._should_stop_speaking(generation):
-                self._drain_tts_queue(tts_queue)
-                return
-            try:
-                self._wake_dashboard_display()
-                self._speaking_wakeword = self._chunk_contains_wakeword(normalized)
-                self._audio.play_wav(wav_data)
-                self._mark_tts_finished()
-            except Exception as exc:
-                log.exception("音声再生に失敗しました")
-                self._report_error("音声再生", exc)
-                self._drain_tts_queue(tts_queue)
-                return
-            finally:
-                self._speaking_wakeword = False
-            if self._current_generation() != generation:
-                self._drain_tts_queue(tts_queue)
-                return
+
+    def _speak_chunk(self, chunk: str, generation: int, slot_key: str) -> bool:
+        """1文を合成して再生する。続けて読み上げてよければ True、やめるなら False を返す。"""
+        if not self._can_speak_chunk(generation, slot_key) or self._should_stop_speaking(generation):
+            return False
+        self._show_lcd(chunk)
+        self._status.set(generation, "speaking")
+        speech = self._chunk_audio(chunk, generation, slot_key)
+        if speech is None or self._should_stop_speaking(generation):
+            return False
+        normalized, wav_data = speech
+        if not self._play_chunk(normalized, wav_data):
+            return False
+        return self._current_generation() == generation
+
+    def _chunk_audio(self, chunk: str, generation: int, slot_key: str) -> tuple[str, bytes] | None:
+        """1文を整えて音声にし、整えた文と音声を返す。失敗したか取り消されたら None を返す。"""
+        try:
+            normalized = self._synthesizer.normalize(chunk)
+        except Exception as exc:
+            log.exception("TTSフィルターに失敗しました")
+            self._report_error("TTSフィルター", exc)
+            return None
+        if self._current_generation() != generation:
+            return None
+        try:
+            wav_data = self._synthesizer.synthesize(normalized, slot_key)
+        except Exception:
+            log.exception("TTSに失敗しました")
+            return None
+        return normalized, wav_data
+
+    def _play_chunk(self, normalized: str, wav_data: bytes) -> bool:
+        """1文の音声を再生する。再生に失敗したら知らせて False を返す。"""
+        try:
+            self._wake_dashboard_display()
+            self._speaking_wakeword = self._chunk_contains_wakeword(normalized)
+            self._audio.play_wav(wav_data)
+            self._mark_tts_finished()
+        except Exception as exc:
+            log.exception("音声再生に失敗しました")
+            self._report_error("音声再生", exc)
+            return False
+        finally:
+            self._speaking_wakeword = False
+        return True
 
     def _drain_tts_queue(self, tts_queue: queue.Queue[str | None]) -> None:
         """キャンセル済みの TTS キューに残ったチャンクを破棄する。"""
@@ -382,56 +392,6 @@ class SpeechController:
                 tts_queue.get_nowait()
             except queue.Empty:
                 return
-
-    def _synthesize_tts(self, text: str, slot_key: str = "", *, report_errors: bool = True, speaker: int | None = None) -> bytes:
-        """VOICEVOXを優先し、未設定または失敗時はKokoroで音声を生成する。
-
-        Kokoroが未導入なら、試さずに飛ばし、使えない理由を1つのエラーにまとめる。
-        report_errors=Falseは、エラー通知の読み上げ自身が使うとき用で、失敗を通知にしない
-        （通知が通知を呼ぶ循環を防ぐ）。speakerを指定すると、その話者IDで生成する。
-        """
-        speaker_id = self._voicevox_speaker_for_slot(slot_key) if speaker is None else speaker
-        if self._settings.tts.cache_enabled:
-            cached = self._tts_cache.get(text, speaker_id)
-            if cached is not None:
-                return cached
-
-        voicevox_error: Exception | None = None
-        if self._settings.voicevox.url.strip():
-            try:
-                wav_data = self._voicevox.synthesize(text, speaker=speaker_id)
-                if self._settings.tts.cache_enabled:
-                    self._tts_cache.set(text, speaker_id, wav_data)
-                return wav_data
-            except Exception as exc:
-                voicevox_error = exc
-                if getattr(self._kokoro, "available", True):
-                    log.exception("VOICEVOXに失敗しました。Kokoroへフォールバックします")
-                    if report_errors:
-                        self._report_error("VOICEVOX", exc)
-                else:
-                    log.exception("VOICEVOXに失敗しました。Kokoroも未導入のため、音声を作れません")
-        if not getattr(self._kokoro, "available", True):
-            reason = f"VOICEVOXに失敗しました({voicevox_error})" if voicevox_error else "VOICEVOXが未設定です"
-            error = RuntimeError(f"{reason}。ローカルのKokoroも未導入のため、音声を作れません。")
-            if report_errors:
-                self._report_error("音声合成", error)
-            raise error
-        try:
-            wav_data = self._kokoro.synthesize(text)
-            if self._settings.tts.cache_enabled:
-                self._tts_cache.set(text, speaker_id, wav_data)
-            return wav_data
-        except Exception as exc:
-            log.exception("Kokoroに失敗しました")
-            if report_errors:
-                self._report_error("音声合成", exc)
-            raise
-
-    def _voicevox_speaker_for_slot(self, slot_key: str = "") -> int:
-        """指定スロットまたは現在スロットのVOICEVOX話者IDを返す。"""
-        key = slot_key or self._current_slot_key()
-        return self._voicevox_speakers_by_slot_key.get(key, self._settings.voicevox.speaker)
 
     def _should_stop_speaking(self, generation: int) -> bool:
         """読み上げをやめるべきかを返す。
@@ -460,3 +420,12 @@ class SpeechController:
     def _current_generation(self) -> int:
         """現在の対話世代トークンを返す。"""
         return self._status.current_generation()
+
+
+def _final_chunks(chunker: TextChunker, speech_filter: SpeechStreamFilter) -> list[str]:
+    """応答の終わりに、まだ区切れていない残りの文を取り出す。"""
+    final_chunks = chunker.push(speech_filter.finish())
+    rest = chunker.flush()
+    if rest:
+        final_chunks.append(rest)
+    return final_chunks

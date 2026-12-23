@@ -38,8 +38,9 @@ from argos.core.notice_speaker import (
 )
 from argos.core.periodic_monitor import PeriodicMonitor
 from argos.core.slot_announcer import SlotAnnouncer
-from argos.core.speech_controller import SpeechController
+from argos.core.speech_controller import SpeechController, SpeechOutputs
 from argos.core.speech_route import SpeechRoute, TerminalNoticeHub
+from argos.core.speech_synthesis import SlotVoices, SpeechSynthesizer, TtsEngines
 from argos.core.status_controller import StatusController
 from argos.core.terminal_stream_turn import (
     TerminalStreamPorts,
@@ -466,23 +467,24 @@ class ArgosApp:
         self._restart_delay_seconds = 0.5
         self._status = StatusController(self._dashboard_state, self._auth.is_authenticated)
         initial_muted = saved_audio_state.muted if saved_audio_state.muted is not None else False
-        self._speech = SpeechController(
-            settings=settings,
-            audio=self._audio,
-            lcd=self._lcd,
-            tts_filter=self._tts_filter,
-            voicevox=self._voicevox,
-            kokoro=self._kokoro,
-            tts_cache=self._tts_cache,
-            dashboard_state=self._dashboard_state,
-            status=self._status,
-            voicevox_speakers_by_slot_key=self._voicevox_speakers_by_slot_key,
-            current_slot_key=lambda: _app_slot_key(self._agent.current_name, self._agent.current_provider),
-            is_current_slot=self._is_current_slot_key,
-            report_error=self._report_error,
-            shutdown=self._shutdown,
-            muted=initial_muted,
+        synthesizer = SpeechSynthesizer(
+            settings,
+            TtsEngines(self._tts_filter, self._voicevox, self._kokoro, self._tts_cache),
+            SlotVoices(
+                self._voicevox_speakers_by_slot_key,
+                settings.voicevox.speaker,
+                lambda: _app_slot_key(self._agent.current_name, self._agent.current_provider),
+            ),
+            self._report_error,
         )
+        self._speech = SpeechController(
+            settings,
+            synthesizer,
+            SpeechOutputs(self._audio, self._lcd, self._dashboard_state, self._status, self._report_error),
+            self._is_current_slot_key,
+            self._shutdown,
+        )
+        self._speech.set_muted(initial_muted)
         self._slot_announcer = SlotAnnouncer(self._announce_slot_switch)
         self._backchannel = BackchannelPlayer(
             synthesize=self._speech.synthesize_for_notice,
@@ -1115,12 +1117,14 @@ class ArgosApp:
                 should_record_short_press=self._is_auth_locked,
                 timing=self._settings.ptt.double_click,
             )
-            self._profile_inputs.append(ProfileInput(
+            profile_input = ProfileInput(
                 profile,
                 lambda action, value, amount, identity=identity: self._on_profile_action(identity, action, value, amount),
                 lambda identity=identity: self._profile_disconnected(identity),
                 self._shutdown,
-            ))
+            )
+            profile_input.start()
+            self._profile_inputs.append(profile_input)
 
     def _profile_record(self, identity: str, pressed: bool) -> None:
         """別機器で始めた録音を奪わず、所有する機器だけが停止・送信する。"""
