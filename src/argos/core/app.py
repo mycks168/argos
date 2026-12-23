@@ -427,21 +427,7 @@ class ArgosApp:
             settings.auth.trust_seconds,
             settings.auth.failure_threshold,
         )
-        self._face_auth = FaceAuthVerifier(
-            settings.auth.face_enabled,
-            settings.auth.face_samples_dir,
-            settings.auth.face_capture_command,
-            settings.auth.face_capture_path,
-            settings.auth.face_threshold,
-            settings.auth.face_min_matches,
-            settings.auth.face_detection_enabled,
-            settings.auth.face_min_detected_faces,
-            settings.auth.face_max_detected_faces,
-            settings.auth.face_image_rotation,
-            settings.auth.face_detector_model_path,
-            settings.auth.face_recognizer_model_path,
-            settings.auth.face_sface_threshold,
-        )
+        self._face_auth = FaceAuthVerifier.from_settings(settings.auth)
         self._security_alert = SecurityAlertDispatcher(settings.auth.alert_command)
         self._button = ButtonPtt(
             PttHandlers(

@@ -17,21 +17,7 @@ def main() -> None:
     args = parser.parse_args()
 
     settings = load_settings()
-    verifier = FaceAuthVerifier(
-        True,
-        settings.auth_face_samples_dir,
-        settings.auth_face_capture_command,
-        settings.auth_face_capture_path,
-        settings.auth_face_threshold,
-        settings.auth_face_min_matches,
-        settings.auth_face_detection_enabled,
-        settings.auth_face_min_detected_faces,
-        settings.auth_face_max_detected_faces,
-        settings.auth_face_image_rotation,
-        settings.auth_face_detector_model_path,
-        settings.auth_face_recognizer_model_path,
-        settings.auth_face_sface_threshold,
-    )
+    verifier = FaceAuthVerifier.from_settings(settings.auth, enabled=True)
     for index in range(args.count):
         image_path = verifier.capture()
         detection = verifier.detect(image_path)
