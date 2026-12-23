@@ -10,7 +10,6 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
-
 log = logging.getLogger(__name__)
 _EVENT = struct.Struct("@llHHi")
 _EV_KEY = 1

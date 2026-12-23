@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from argos.agent_slot_options import is_tmux_provider
-
 import hashlib
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Protocol
 
+from argos.agent_slot_options import is_tmux_provider
 from argos.config import AgentSlot, Settings, resolve_agent_slot_model
 from argos.extensions import personal_skills_dir
 from argos.services.agent.prompt_state import SystemPromptStateStore

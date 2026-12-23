@@ -12,18 +12,25 @@ import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from argos.services.agent.background_answers import BackgroundAnswers
-from argos.services.agent.parent_replies import ParentReplies
-from argos.services.agent.background_text import background_text
 
-from argos.config import AgentSlot, Settings, resolve_agent_slot_command, resolve_agent_slot_model
-from argos.services.agent.claude_tmux_session import (
-    ClaudeTmuxSession, ClaudeTmuxSpec, ClaudeTmuxState, write_private_json,
+from argos.config import (
+    AgentSlot,
+    Settings,
+    resolve_agent_slot_command,
+    resolve_agent_slot_model,
 )
+from argos.services.agent.background_answers import BackgroundAnswers
+from argos.services.agent.background_text import background_text
 from argos.services.agent.claude_tmux_events import completed_answer, read_events
-from argos.services.agent.tmux_input import encode_terminal_text
+from argos.services.agent.claude_tmux_session import (
+    ClaudeTmuxSession,
+    ClaudeTmuxSpec,
+    ClaudeTmuxState,
+    write_private_json,
+)
+from argos.services.agent.parent_replies import ParentReplies
 from argos.services.agent.tmux_commands import interactive_command
-
+from argos.services.agent.tmux_input import encode_terminal_text
 
 POLL_INTERVAL_SECONDS = 0.2
 STARTUP_TIMEOUT_SECONDS = 60.0

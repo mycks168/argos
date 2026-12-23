@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import hashlib
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -14,9 +14,12 @@ import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from argos.services.agent.tmux_transport import COMMAND_TIMEOUT_SECONDS, TmuxSlotIdentity, TmuxTransport
 from argos.services.agent.tmux_commands import agy_environment, codex_hooks
-
+from argos.services.agent.tmux_transport import (
+    COMMAND_TIMEOUT_SECONDS,
+    TmuxSlotIdentity,
+    TmuxTransport,
+)
 
 QUESTION_INSTRUCTION = (
     "ユーザーへの確認や質問は通常の文章で返してください。"

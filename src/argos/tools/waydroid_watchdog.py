@@ -19,8 +19,9 @@ import logging
 import os
 import subprocess
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Protocol, TypedDict
 
 log = logging.getLogger("argos.waydroid_watchdog")
 
@@ -31,6 +32,23 @@ AUDIO_SERVICE = "media.audio_flinger"
 AUDIO_SERVICE_FOUND = f"Service {AUDIO_SERVICE}: found"
 STATE_DIR = Path.home() / ".local/state/argos"
 INCIDENT_DIR = STATE_DIR / "waydroid-incidents"
+
+
+class RunText(Protocol):
+    """外部コマンドを実行し、標準出力を返す関数の形。失敗したら None を返す。"""
+
+    def __call__(self, command: list[str], timeout: float = ...) -> str | None:
+        """コマンドを実行する。"""
+
+
+class HostSample(TypedDict, total=False):
+    """落ちる直前の状態を調べるための、ホストの様子の1回分。取れなかった項目は入らない。"""
+
+    time: float
+    loadavg: tuple[float, float, float]
+    mem_available_kb: int
+    swap_free_kb: int
+    streams: list[list[str | None]] | str
 
 
 def run_text(command: list[str], timeout: float = 8.0) -> str | None:
@@ -64,7 +82,7 @@ class Watchdog:
     def __init__(
         self,
         *,
-        run: Callable[..., str | None] = run_text,
+        run: RunText = run_text,
         restart: Callable[[], None],
         clock: Callable[[], float] = time.monotonic,
         wall: Callable[[], float] = time.time,
@@ -74,7 +92,7 @@ class Watchdog:
         max_restarts: int = 3,
         window_seconds: float = 3600.0,
         history_size: int = 60,
-        sample_host: Callable[[], dict[str, Any]] | None = None,
+        sample_host: Callable[[], HostSample] | None = None,
         window_missing: Callable[[], bool | None] | None = None,
         restore_window: Callable[[], None] | None = None,
         window_threshold: int = 3,
@@ -92,7 +110,7 @@ class Watchdog:
         self._max_restarts = max_restarts
         self._window = window_seconds
         self._sample_host = sample_host or self.default_host_sample
-        self._history: collections.deque[dict[str, Any]] = collections.deque(maxlen=history_size)
+        self._history: collections.deque[HostSample] = collections.deque(maxlen=history_size)
         self._failures = 0
         self._restarts: list[float] = []
         self._session_seen_at: float | None = None
@@ -105,9 +123,9 @@ class Watchdog:
         self._window_restores: list[float] = []
 
     @staticmethod
-    def default_host_sample() -> dict[str, Any]:
+    def default_host_sample() -> HostSample:
         """落ちる直前の状態を調べるための、ホストの様子を1回分、集める。"""
-        sample: dict[str, Any] = {}
+        sample: HostSample = {}
         try:
             sample["loadavg"] = os.getloadavg()
             with open("/proc/meminfo", encoding="utf-8") as handle:
@@ -119,7 +137,7 @@ class Watchdog:
         streams = run_text(["pw-dump"], timeout=5.0)
         if streams:
             try:
-                nodes = []
+                nodes: list[list[str | None]] = []
                 for item in json.loads(streams):
                     props = item.get("info", {}).get("props", {})
                     if item.get("type", "").endswith("Node") and "Stream" in props.get("media.class", ""):
@@ -153,7 +171,8 @@ class Watchdog:
 
     def tick(self) -> str:
         """1回分の見張り。行った処理の名前（ok/skip/suspect/restarted/limited）を返す。"""
-        self._history.append({"time": self._wall(), **self._sample_host()})
+        entry: HostSample = {"time": self._wall(), **self._sample_host()}
+        self._history.append(entry)
         healthy = self.check_audio()
         if healthy is None:
             self._failures = 0

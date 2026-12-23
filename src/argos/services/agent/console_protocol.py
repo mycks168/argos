@@ -9,7 +9,6 @@ from typing import NewType
 
 from argos.services.agent.tmux_transport import TerminalSize
 
-
 ConnectionId = NewType("ConnectionId", str)
 MAX_KEY_BYTES = 64 * 1024
 

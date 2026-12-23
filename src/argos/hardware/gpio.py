@@ -8,7 +8,6 @@ import threading
 import time
 from collections.abc import Callable
 
-
 log = logging.getLogger(__name__)
 
 

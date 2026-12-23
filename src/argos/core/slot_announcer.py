@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import logging
 import threading
-from time import monotonic
 from collections.abc import Callable
+from time import monotonic
 
 log = logging.getLogger(__name__)
 

@@ -11,19 +11,27 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import Protocol
 
-from argos.config import AgentSlot, Settings
 from argos.agent_slot_options import is_tmux_provider
+from argos.config import AgentSlot, Settings
 from argos.services.agent.claude_tmux_client import ClaudeTmuxClient
 from argos.services.agent.claude_tmux_session import run_tmux
 from argos.services.agent.console_protocol import (
-    CloseConsole, ConnectionId, ConsoleAck, ConsoleCommand, ConsoleOpened, ConsoleRead,
-    ConsoleResponse, OpenConsole, ReadConsole, ResizeConsole, WriteConsole,
+    CloseConsole,
+    ConnectionId,
+    ConsoleAck,
+    ConsoleCommand,
+    ConsoleOpened,
+    ConsoleRead,
+    ConsoleResponse,
+    OpenConsole,
+    ReadConsole,
+    ResizeConsole,
+    WriteConsole,
 )
-from argos.services.agent.remote_console import RemoteConsole, remote_execution_mode
 from argos.services.agent.remote_argos import RemoteArgosClient
+from argos.services.agent.remote_console import RemoteConsole, remote_execution_mode
 from argos.services.agent.terminal_pty import TerminalPty
 from argos.services.agent.tmux_transport import TerminalSize
-
 
 MAX_CONNECTIONS = 16
 REMOTE_MODE_CACHE_SECONDS = 60

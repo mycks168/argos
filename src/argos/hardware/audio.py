@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import io
+import logging
 import math
 import os
+import queue
 import signal
 import struct
 import subprocess
@@ -12,11 +14,8 @@ import threading
 import time
 import uuid
 import wave
-import logging
-from pathlib import Path
 from collections.abc import Callable, Iterable
-import queue
-
+from pathlib import Path
 
 WAV_PATH = "/tmp/argos/utterance.wav"
 WAV_PREFIX = "utterance-"

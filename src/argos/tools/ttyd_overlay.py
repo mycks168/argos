@@ -15,9 +15,8 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from argos.yaml_config import load_yaml_environment
 from argos.services.dashboard.tls import ensure_self_signed_certificate
-
+from argos.yaml_config import load_yaml_environment
 
 DEFAULT_TTYD_HOST = "127.0.0.1"
 DEFAULT_TTYD_PORT = 7681

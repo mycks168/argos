@@ -10,7 +10,6 @@ import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-
 KEYWORD_HASH_PREFIX = "pbkdf2_sha256"
 KEYWORD_HASH_ITERATIONS = 210_000
 

@@ -11,7 +11,6 @@ from PIL import Image, ImageDraw, ImageFont
 
 from argos.config_groups import LcdSettings
 
-
 log = logging.getLogger(__name__)
 
 IPA_FONT_CANDIDATES = (

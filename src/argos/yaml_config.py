@@ -8,7 +8,6 @@ from pathlib import Path
 
 import yaml
 
-
 # YAML の表1つ。値は文字列・数値・真偽値・配列・入れ子の表のどれか。
 YamlTable = dict[str, object]
 

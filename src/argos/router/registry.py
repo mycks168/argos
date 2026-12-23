@@ -130,19 +130,20 @@ class ToolSpec:
 
     def tool_schema(self) -> JsonObject:
         """ollama の tools API に渡す1ツール分の定義を返す。"""
+        return {"type": "function", "function": self.function_schema()}
+
+    def function_schema(self) -> JsonObject:
+        """ツールの名前・説明・引数の定義を返す。tool_schema の function の中身。"""
         description = self.description
         if self.examples:
             description += "（例：" + "／".join(self.examples) + "）"
         return {
-            "type": "function",
-            "function": {
-                "name": self.name,
-                "description": description,
-                "parameters": {
-                    "type": "object",
-                    "properties": {param.name: param.json_schema() for param in self.params},
-                    "required": [param.name for param in self.params if param.required],
-                },
+            "name": self.name,
+            "description": description,
+            "parameters": {
+                "type": "object",
+                "properties": {param.name: param.json_schema() for param in self.params},
+                "required": [param.name for param in self.params if param.required],
             },
         }
 

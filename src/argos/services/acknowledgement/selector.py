@@ -8,7 +8,11 @@ from pathlib import Path
 
 import yaml
 
-from argos.services.acknowledgement.phrase_rules import PhraseRule, match_phrase, parse_rules
+from argos.services.acknowledgement.phrase_rules import (
+    PhraseRule,
+    match_phrase,
+    parse_rules,
+)
 
 log = logging.getLogger(__name__)
 

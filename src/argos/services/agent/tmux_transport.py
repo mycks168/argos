@@ -9,7 +9,6 @@ from dataclasses import dataclass
 
 from argos.services.agent.tmux_input import encode_terminal_text
 
-
 COMMAND_TIMEOUT_SECONDS = 5
 MIN_TERMINAL_SIZE = 2
 MAX_TERMINAL_SIZE = 1000

@@ -30,65 +30,100 @@ from argos.config import (
 )
 from argos.core.android_notice_watcher import AndroidNoticeWatcher
 from argos.core.auth_coordinator import AuthCoordinator
-from argos.core.notice_speaker import BUSY_STATUS_CODES, CONVERSATION_STATUS_CODES, NoticeSpeaker
+from argos.core.backchannel_player import BackchannelPlayer
+from argos.core.notice_speaker import (
+    BUSY_STATUS_CODES,
+    CONVERSATION_STATUS_CODES,
+    NoticeSpeaker,
+)
 from argos.core.periodic_monitor import PeriodicMonitor
-from argos.core.speech_controller import SpeechController
 from argos.core.slot_announcer import SlotAnnouncer
+from argos.core.speech_controller import SpeechController
 from argos.core.speech_route import SpeechRoute, TerminalNoticeHub
 from argos.core.status_controller import StatusController
-from argos.core.terminal_stream_turn import TerminalStreamPorts, TerminalStreamTurn, TurnEvent
+from argos.core.terminal_stream_turn import (
+    TerminalStreamPorts,
+    TerminalStreamTurn,
+    TurnEvent,
+)
 from argos.core.terminal_turn_ids import TerminalTurnIds
-from argos.services.agent.background_text import background_text
 from argos.hardware.audio import (
+    STT_LEADING_SILENCE_SECONDS,
     AudioInputStream,
     AudioPlayer,
     Recorder,
-    STT_LEADING_SILENCE_SECONDS,
     StreamRecorder,
     check_audio_level,
     cleanup_stale_recordings,
 )
 from argos.hardware.audio_priority import PriorityStreamWatcher
-from argos.hardware.button import ButtonPtt, PttHandlers
 from argos.hardware.bluetooth_media import BluetoothMediaInput
-from argos.hardware.input_profiles import ProfileInput, matches_device, parse_profiles, product_id
+from argos.hardware.button import ButtonPtt, PttHandlers
 from argos.hardware.gpio import GpioPttInput
+from argos.hardware.input_profiles import (
+    ProfileInput,
+    matches_device,
+    parse_profiles,
+    product_id,
+)
 from argos.hardware.lcd import St7789TextDisplay
-from argos.core.backchannel_player import BackchannelPlayer
 from argos.router.fast_router import FastRouter
 from argos.router.registry import ToolError, ToolRegistry
 from argos.services.acknowledgement.selector import AcknowledgementSelector
 from argos.services.agent import create_agent_client
+from argos.services.agent.background_text import background_text
+from argos.services.agent.console_protocol import (
+    ConsoleCommand,
+    ConsoleResponse,
+    ObservedTerminalInput,
+    split_terminal_input,
+)
 from argos.services.agent.runner_client import RunnerSlotBusyError
-from argos.services.agent.console_protocol import ConsoleCommand, ConsoleResponse, ObservedTerminalInput, split_terminal_input
 from argos.services.agent_usage import AgentUsageProvider
 from argos.services.android_notice.rules import parse_apps, parse_mute_rules
 from argos.services.android_notice.summarizer import OllamaSummarizer
 from argos.services.audio_state import AudioStateStore
 from argos.services.auth import AuthGate
+from argos.services.bluetooth_chime import (
+    BluetoothConnectionChime,
+    build_bluetooth_chime,
+)
+from argos.services.bluetooth_devices import read_connected_bluetooth_types
 from argos.services.conversation_store import ConversationStore
 from argos.services.dashboard.server import DashboardServer, DashboardTlsConfig
 from argos.services.dashboard.state import DashboardState
 from argos.services.face_auth import FaceAuthVerifier
 from argos.services.greeting import GreetingManager
-from argos.services.bluetooth_chime import BluetoothConnectionChime, build_bluetooth_chime
-from argos.services.bluetooth_devices import read_connected_bluetooth_types
 from argos.services.network import read_wifi_status
+from argos.services.notice_speech import PhraseStore
 from argos.services.security_alert import SecurityAlertDispatcher
 from argos.services.startup import build_alarm_sound, build_startup_chime
-from argos.services.stt.gateway import SttGatewayClient
 from argos.services.stt.debug_recording import save_debug_recording
-from argos.services.stt.stream import SttStreamClient, SttStreamUtterance, build_start_options
-from argos.services.notice_speech import PhraseStore
+from argos.services.stt.gateway import SttGatewayClient
+from argos.services.stt.stream import (
+    SttStreamClient,
+    SttStreamUtterance,
+    build_start_options,
+)
 from argos.services.stt.whisper import FasterWhisperClient
 from argos.services.tts.cache import TTSCacheManager
 from argos.services.tts.filter import TtsFilterClient
 from argos.services.tts.kokoro import KokoroClient
 from argos.services.tts.voicevox import VoicevoxClient
-from argos.services.wakeword import WakeWordListener, save_false_positive_candidate, save_positive_candidate
-from argos.services.wakeword.addressing import OllamaAddressingJudge, last_conversation_turn
-from argos.services.wakeword.verification import RejectedUtterance, check_wakeword_utterance
+from argos.services.wakeword import (
+    WakeWordListener,
+    save_false_positive_candidate,
+    save_positive_candidate,
+)
+from argos.services.wakeword.addressing import (
+    OllamaAddressingJudge,
+    last_conversation_turn,
+)
 from argos.services.wakeword.livekit import SAMPLE_RATE as WAKEWORD_SAMPLE_RATE
+from argos.services.wakeword.verification import (
+    RejectedUtterance,
+    check_wakeword_utterance,
+)
 from argos.yaml_config import default_config_path
 
 log = logging.getLogger(__name__)

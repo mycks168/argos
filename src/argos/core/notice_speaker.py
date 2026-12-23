@@ -8,7 +8,14 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
 
-from argos.services.notice_speech import ERROR_PHRASES, PhraseStore, SpeechPlan, build_error_tone, build_plan, is_valid_wav
+from argos.services.notice_speech import (
+    ERROR_PHRASES,
+    PhraseStore,
+    SpeechPlan,
+    build_error_tone,
+    build_plan,
+    is_valid_wav,
+)
 
 log = logging.getLogger(__name__)
 

@@ -8,8 +8,8 @@ import struct
 import subprocess
 import wave
 from io import BytesIO
-from argos.json_types import JsonObject
 
+from argos.json_types import JsonObject
 
 ALSA_HARDWARE_LINE = re.compile(
     r"^card\s+(?P<card_no>\d+):\s+(?P<card_id>[^\s]+)\s+\[(?P<card_name>[^\]]+)\],"

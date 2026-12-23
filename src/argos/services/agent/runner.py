@@ -16,12 +16,11 @@ from typing import Callable
 from urllib.parse import urlparse
 
 from argos.config import AgentSlot, Settings, resolve_agent_slot_model
-from argos.services.agent.client import ProviderClient, create_provider_client
-from argos.services.http_base import JsonRequestHandler, bearer_header_matches
 from argos.services.agent.background_answers import BackgroundAnswer
 from argos.services.agent.background_text import background_text
 from argos.services.agent.claude_tmux_session import write_private_json
-
+from argos.services.agent.client import ProviderClient, create_provider_client
+from argos.services.http_base import JsonRequestHandler, bearer_header_matches
 
 log = logging.getLogger(__name__)
 MAX_BODY_BYTES = 1024 * 1024

@@ -511,6 +511,7 @@ def _validate_dynamic_value(key: str, current: object, value: object) -> object:
     """既存値の型に合わせて全設定エディターの入力を検証する。"""
     if key == "ptt.devices":
         import json
+
         from argos.hardware.input_profiles import parse_profiles
 
         parse_profiles(json.dumps(value, ensure_ascii=False))

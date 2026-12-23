@@ -8,7 +8,6 @@ from enum import Enum
 from threading import Lock, Timer
 from typing import Callable
 
-
 # 反応の良い有線ボタンで、普通の速さの2回押しを取りこぼさない値。
 DEFAULT_DOUBLE_CLICK_MAX_PRESS_SECONDS = 0.35
 DEFAULT_DOUBLE_CLICK_MAX_GAP_SECONDS = 0.50

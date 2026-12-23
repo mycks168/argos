@@ -14,7 +14,6 @@ from pathlib import Path
 
 from argos.config import AgentSlot
 
-
 log = logging.getLogger(__name__)
 
 

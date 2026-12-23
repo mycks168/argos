@@ -9,7 +9,12 @@ from pathlib import Path
 from typing import Protocol
 
 from argos.config import AgentSlot, Settings
-from argos.services.agent.background_answers import BackgroundAnswer, BackgroundAnswers, BackgroundBusyError, BackgroundUnavailableError
+from argos.services.agent.background_answers import (
+    BackgroundAnswer,
+    BackgroundAnswers,
+    BackgroundBusyError,
+    BackgroundUnavailableError,
+)
 from argos.services.agent.claude_tmux_client import ClaudeTmuxClient
 from argos.services.agent.claude_tmux_session import write_private_json
 from argos.services.agent.parent_replies import ParentReplies

@@ -12,7 +12,6 @@ from pathlib import Path
 from subprocess import CompletedProcess
 from typing import Protocol
 
-
 CERTIFICATE_VALID_DAYS = 825
 
 

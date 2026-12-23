@@ -9,6 +9,7 @@ from datetime import datetime
 
 from argos.config import AgentUsageCommand
 from argos.json_types import JsonObject
+from argos.json_values import to_float
 
 
 def _now_iso() -> str:
@@ -148,8 +149,8 @@ def _parse_bucket(
     if not isinstance(value, dict):
         return None
     
-    remain_percentage = _to_float(value.get("remain_percentage"))
-    use_percentage = _to_float(value.get("use_percentage"))
+    remain_percentage = to_float(value.get("remain_percentage"))
+    use_percentage = to_float(value.get("use_percentage"))
     reset_at = str(value.get("reset_at") or "")
     
     return UsageBucket(
@@ -158,14 +159,4 @@ def _parse_bucket(
         use_percentage=use_percentage,
         reset_at=reset_at,
     )
-
-
-def _to_float(value: object) -> float:
-    """値をfloatに変換する。"""
-    if not isinstance(value, (int, float, str)):
-        return 0.0
-    try:
-        return float(value)
-    except (ValueError, TypeError):
-        return 0.0
 

@@ -5,18 +5,37 @@ from __future__ import annotations
 import json
 import math
 import subprocess
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from enum import Enum
 from pathlib import Path
-from typing import Any
+from types import ModuleType
+from typing import TYPE_CHECKING, Literal, TypedDict
 
 from PIL import Image
+
+if TYPE_CHECKING:
+    import numpy as np
+    import numpy.typing as npt
 
 
 FINGERPRINT_VERSION = 2
 SFACE_VERSION = 3
 FINGERPRINT_SIZE = 16
-_CV2_AUTO = object()
+
+
+class _Cv2Choice(Enum):
+    """OpenCV を自動で読み込むことを表す目印。None（使わない）と区別するために使う。"""
+
+    AUTO = "auto"
+
+
+class FaceSample(TypedDict, total=False):
+    """登録済みの顔のサンプル。SFace の特徴量か、明暗の指紋のどちらかを持つ。"""
+
+    embedding: list[float]
+    fingerprint: str
 
 
 @dataclass(frozen=True)
@@ -178,9 +197,9 @@ class FaceAuthVerifier:
         """SFaceモデル一式が配置済みか返す。"""
         return self._detection_enabled and self._detector_model_path.exists() and self._recognizer_model_path.exists()
 
-    def _load_samples(self) -> list[dict[str, Any]]:
+    def _load_samples(self) -> list[FaceSample]:
         """登録済みサンプルを読み込む。"""
-        samples: list[dict[str, Any]] = []
+        samples: list[FaceSample] = []
         for sample_path in sorted(self._samples_dir.glob("*.json")):
             try:
                 payload = json.loads(sample_path.read_text(encoding="utf-8"))
@@ -205,8 +224,8 @@ def image_fingerprint(
     rotation: int = 0,
 ) -> str:
     """画像を明暗の指紋へ変換する。"""
-    with Image.open(image_path) as image:
-        image = _rotate_image_for_detection(image.convert("RGB"), rotation)
+    with Image.open(image_path) as source:
+        image = _rotate_image_for_detection(source.convert("RGB"), rotation)
         if box is not None:
             image = _crop_box_with_margin(image, box)
         gray = image.convert("L").resize((FINGERPRINT_SIZE, FINGERPRINT_SIZE))
@@ -251,11 +270,11 @@ def _crop_box_with_margin(image: Image.Image, box: tuple[int, int, int, int]) ->
 
 def detect_faces(
     image_path: Path,
-    cv2_module: Any = _CV2_AUTO,
+    cv2_module: ModuleType | None | Literal[_Cv2Choice.AUTO] = _Cv2Choice.AUTO,
     yunet_model_path: str = "",
 ) -> FaceDetectionResult:
     """OpenCVで画像内の顔数を検出する。"""
-    cv2 = _load_cv2() if cv2_module is _CV2_AUTO else cv2_module
+    cv2 = _load_cv2() if cv2_module is _Cv2Choice.AUTO else cv2_module
     if cv2 is None:
         return FaceDetectionResult(False, 0, "OpenCVが未導入のため顔検出できません。")
     if yunet_model_path and Path(yunet_model_path).expanduser().exists() and hasattr(cv2, "FaceDetectorYN_create"):
@@ -280,13 +299,15 @@ def detect_faces(
         faces = classifier.detectMultiScale(candidate, scaleFactor=1.03, minNeighbors=3, minSize=(50, 50))
         significant_faces = _significant_faces(faces)
         if significant_faces:
-            boxes = tuple(tuple(int(value) for value in face) for face in significant_faces)
+            boxes = tuple(significant_faces)
             count = len(boxes)
             return FaceDetectionResult(True, count, f"顔を{count}件検出しました。", boxes, rotation)
     return FaceDetectionResult(True, 0, "顔が検出できません。")
 
 
-def _detect_yunet_faces(image_path: Path, model_path: Path, cv2: Any) -> tuple[Any, list[list[float]]]:
+def _detect_yunet_faces(
+    image_path: Path, model_path: Path, cv2: ModuleType
+) -> tuple[npt.NDArray[np.uint8], list[list[float]]]:
     """YuNetで顔候補を検出する。"""
     image = cv2.imread(str(image_path))
     if image is None:
@@ -299,23 +320,25 @@ def _detect_yunet_faces(image_path: Path, model_path: Path, cv2: Any) -> tuple[A
     return image, [[float(value) for value in face] for face in faces]
 
 
-def _cv2_face_array(face: list[float]) -> Any:
+def _cv2_face_array(face: list[float]) -> npt.NDArray[np.float32]:
     """SFaceへ渡す顔配列を作る。"""
     import numpy as np
 
     return np.array(face, dtype="float32")
 
 
-def _significant_faces(faces: Any) -> list[tuple[int, int, int, int]]:
+def _significant_faces(faces: Iterable[Sequence[float]]) -> list[tuple[int, int, int, int]]:
     """最大顔に近い大きさの検出だけを残す。"""
-    boxes = [tuple(int(value) for value in face) for face in faces]
+    boxes = [(int(face[0]), int(face[1]), int(face[2]), int(face[3])) for face in faces]
     if not boxes:
         return []
     largest_area = max(width * height for _x, _y, width, height in boxes)
     return [box for box in boxes if box[2] * box[3] >= largest_area * 0.8]
 
 
-def _face_detection_candidates(gray_image: Any, cv2: Any) -> list[tuple[int, Any]]:
+def _face_detection_candidates(
+    gray_image: npt.NDArray[np.uint8], cv2: ModuleType
+) -> list[tuple[int, npt.NDArray[np.uint8]]]:
     """回転した画像候補を返す。"""
     if not hasattr(cv2, "rotate"):
         return [(0, gray_image)]
@@ -327,13 +350,14 @@ def _face_detection_candidates(gray_image: Any, cv2: Any) -> list[tuple[int, Any
     ]
 
 
-def _load_cv2() -> Any:
+def _load_cv2() -> ModuleType | None:
     """OpenCVを遅延インポートする。"""
     try:
         import cv2
     except ImportError:
         return None
-    return cv2
+    cv2_module: ModuleType = cv2
+    return cv2_module
 
 
 def hamming_distance(left: str, right: str) -> int:
@@ -355,6 +379,6 @@ def cosine_similarity(left: list[float], right: list[float]) -> float:
     return dot / (left_norm * right_norm)
 
 
-def _has_embedding_samples(samples: list[dict[str, Any]]) -> bool:
+def _has_embedding_samples(samples: list[FaceSample]) -> bool:
     """SFace特徴量サンプルが含まれるか返す。"""
     return any("embedding" in sample for sample in samples)
