@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
@@ -507,40 +508,68 @@ def _fallback_description(key: str) -> str:
     return suffixes.get(leaf, f"{parent or 'ARGOS'}機能の「{leaf}」を調整する詳細設定です。")
 
 
+MAX_FREE_TEXT_CHARS = 10000
+MAX_FIELD_TEXT_CHARS = 500
+DEVICE_FIELD_TYPES = {"audio-input", "audio-output", "audio-input-list"}
+
+
+def _validate_ptt_devices(value: object) -> object:
+    """入力機器のプロファイルを、起動時と同じ解析で確かめる。"""
+    import json
+
+    from argos.hardware.input_profiles import parse_profiles
+
+    parse_profiles(json.dumps(value, ensure_ascii=False))
+    return value
+
+
+# bool は int の派生型なので、真偽値の行を整数より先に置く
+CURRENT_TYPE_RULES: tuple[tuple[type, Callable[[object], bool], str], ...] = (
+    (bool, lambda value: isinstance(value, bool), "オンまたはオフ"),
+    (int, lambda value: _is_plain_number(value) and isinstance(value, int), "整数"),
+    (float, lambda value: _is_plain_number(value), "数値"),
+    (list, lambda value: isinstance(value, list), "配列"),
+    (dict, lambda value: isinstance(value, dict), "JSONオブジェクト"),
+)
+
+
+def _coerce_like_current(key: str, current: object, value: object) -> object:
+    """既存値の型（真偽・整数・数値・配列・オブジェクト・文字列）に合わせて値を確かめる。"""
+    for current_type, is_valid, kind in CURRENT_TYPE_RULES:
+        if isinstance(current, current_type):
+            _require(value, is_valid(value), f"{key}は{kind}で指定してください")
+            return float(_plain_number(value, "")) if current_type is float else value
+    is_text = isinstance(value, str) and len(value) <= MAX_FREE_TEXT_CHARS
+    return _require(value, is_text, f"{key}は{MAX_FREE_TEXT_CHARS}文字以内で指定してください")
+
+
+def _require(value: object, is_valid: bool, message: str) -> object:
+    """条件を満たさなければ、利用者向けの文言で入力エラーにする。"""
+    if not is_valid:
+        raise ValueError(message)
+    return value
+
+
+def _is_plain_number(value: object) -> bool:
+    """真偽値を除いた整数・小数かを返す。"""
+    return not isinstance(value, bool) and isinstance(value, int | float)
+
+
+def _plain_number(value: object, message: str) -> int | float:
+    """真偽値を除いた整数・小数として返す。それ以外は入力エラーにする。"""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise ValueError(message)
+    return value
+
+
 def _validate_dynamic_value(key: str, current: object, value: object) -> object:
     """既存値の型に合わせて全設定エディターの入力を検証する。"""
     if key == "ptt.devices":
-        import json
-
-        from argos.hardware.input_profiles import parse_profiles
-
-        parse_profiles(json.dumps(value, ensure_ascii=False))
-        return value
-    if key in FIELD_BY_KEY and FIELD_BY_KEY[key]["type"] not in {"audio-input", "audio-output", "audio-input-list"}:
-        return _validate_value(FIELD_BY_KEY[key], value)
-    if isinstance(current, bool):
-        if not isinstance(value, bool):
-            raise ValueError(f"{key}はオンまたはオフで指定してください")
-        return value
-    if isinstance(current, int):
-        if isinstance(value, bool) or not isinstance(value, int):
-            raise ValueError(f"{key}は整数で指定してください")
-        return value
-    if isinstance(current, float):
-        if isinstance(value, bool) or not isinstance(value, int | float):
-            raise ValueError(f"{key}は数値で指定してください")
-        return float(value)
-    if isinstance(current, list):
-        if not isinstance(value, list):
-            raise ValueError(f"{key}は配列で指定してください")
-        return value
-    if isinstance(current, dict):
-        if not isinstance(value, dict):
-            raise ValueError(f"{key}はJSONオブジェクトで指定してください")
-        return value
-    if not isinstance(value, str) or len(value) > 10000:
-        raise ValueError(f"{key}は10000文字以内で指定してください")
-    return value
+        return _validate_ptt_devices(value)
+    field = FIELD_BY_KEY.get(key)
+    if field is not None and field["type"] not in DEVICE_FIELD_TYPES:
+        return _validate_value(field, value)
+    return _coerce_like_current(key, current, value)
 
 
 def _load_yaml_mapping(config_path: Path) -> SettingsTable:
@@ -579,33 +608,50 @@ def _nested_set(data: SettingsTable, dotted_key: str, value: object) -> None:
     current[parts[-1]] = value
 
 
+def _validate_boolean(field: SettingsTable, value: object) -> object:
+    """オン・オフの項目を確かめる。"""
+    return _require(value, isinstance(value, bool), f"{field['label']}はオンまたはオフで指定してください")
+
+
+def _validate_text(field: SettingsTable, value: object) -> object:
+    """文字の項目を確かめ、前後の空白を除く。"""
+    if not isinstance(value, str) or len(value) > MAX_FIELD_TEXT_CHARS:
+        raise ValueError(f"{field['label']}は{MAX_FIELD_TEXT_CHARS}文字以内で指定してください")
+    return value.strip()
+
+
+def _validate_select(field: SettingsTable, value: object) -> object:
+    """選択式の項目を確かめる。"""
+    return _require(value, value in _option_values(field), f"{field['label']}の選択肢が正しくありません")
+
+
+def _validate_number(field: SettingsTable, value: object) -> object:
+    """整数・数値の項目を、型と範囲で確かめる。"""
+    label = field["label"]
+    number = _plain_number(value, f"{label}は数値で指定してください")
+    if field["type"] == "integer" and not isinstance(number, int):
+        raise ValueError(f"{label}は整数で指定してください")
+    minimum, maximum = _bounds(field)
+    if number < minimum or number > maximum:
+        raise ValueError(f"{label}は{field['min']}から{field['max']}で指定してください")
+    return value
+
+
+FIELD_VALIDATORS = {
+    "boolean": _validate_boolean,
+    "text": _validate_text,
+    "select": _validate_select,
+    "integer": _validate_number,
+    "number": _validate_number,
+}
+
+
 def _validate_value(field: SettingsTable, value: object) -> object:
     """項目定義に従って値を検証し、保存用の型へ変換する。"""
-    field_type = field["type"]
-    label = field["label"]
-    if field_type == "boolean":
-        if not isinstance(value, bool):
-            raise ValueError(f"{label}はオンまたはオフで指定してください")
-        return value
-    if field_type == "text":
-        if not isinstance(value, str) or len(value) > 500:
-            raise ValueError(f"{label}は500文字以内で指定してください")
-        return value.strip()
-    if field_type == "select":
-        allowed = _option_values(field)
-        if value not in allowed:
-            raise ValueError(f"{label}の選択肢が正しくありません")
-        return value
-    if field_type in {"integer", "number"}:
-        if isinstance(value, bool) or not isinstance(value, int | float):
-            raise ValueError(f"{label}は数値で指定してください")
-        if field_type == "integer" and not isinstance(value, int):
-            raise ValueError(f"{label}は整数で指定してください")
-        minimum, maximum = _bounds(field)
-        if value < minimum or value > maximum:
-            raise ValueError(f"{label}は{field['min']}から{field['max']}で指定してください")
-        return value
-    raise ValueError(f"{label}の入力形式が未対応です")
+    validator = FIELD_VALIDATORS.get(str(field["type"]))
+    if validator is None:
+        raise ValueError(f"{field['label']}の入力形式が未対応です")
+    return validator(field, value)
 
 
 def _option_values(field: SettingsTable) -> set[object]:

@@ -256,6 +256,10 @@ class NoticeSpeaker:
         now = self._clock()
         if now < self._next_warm_at:
             return False
+        return self._store_missing_phrases(now)
+
+    def _store_missing_phrases(self, now: float) -> bool:
+        """まだ保存していないエラーの言葉を合成して保存する。すべて保存できたらTrueを返す。"""
         phrases = sorted(set(ERROR_PHRASES.values()))
         missing = [(text, speaker) for speaker in set(self._speakers()) for text in phrases if not self._store.has(text, speaker)]
         try:

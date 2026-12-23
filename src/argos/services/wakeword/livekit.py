@@ -15,6 +15,7 @@ import uuid
 import wave
 from collections import deque
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
@@ -217,6 +218,33 @@ class LiveKitWakeWordModel:  # pragma: no cover
         return float(outputs[0][0, 0])
 
 
+SCORE_LOG_INTERVAL_SECONDS = 1.0
+
+
+@dataclass
+class _StreamProgress:
+    """ストリーム検知の途中経過（採点に使える音の量と、採点・スコア記録の時刻）。"""
+
+    last_score_log: float
+    actual_samples: int = 0
+    last_predict: float = 0.0
+    best_score_since_log: float = 0.0
+
+
+@dataclass(frozen=True)
+class _ListenContext:
+    """検知中に使う入力ストリーム・採点器・録音の前置き用の音声をまとめたもの。"""
+
+    stream: "_WakeWordInputStream"
+    scorer: StreamingWakeWordScorer
+    raw_ring: deque[bytes]
+
+    def reset(self) -> None:
+        """採点器と前置き用の音声を捨て、次の検知をまっさらな状態から始める。"""
+        self.scorer.reset()
+        self.raw_ring.clear()
+
+
 class WakeWordListener:
     """ALSA入力を常時監視し、検知後の発話WAVをコールバックへ渡す。"""
 
@@ -411,12 +439,9 @@ class WakeWordListener:
         """rawストリームを読みながら検知する。"""
         stream = self._open_input_stream()
         scorer = model.create_scorer()
-        actual_samples = 0
         pre_roll_chunks = max(1, int(self._pre_roll_seconds * 1000 / self._chunk_ms))
         raw_ring: deque[bytes] = deque(maxlen=pre_roll_chunks)
-        last_predict = 0.0
-        last_score_log = time.monotonic()
-        best_score_since_log = 0.0
+        progress = _StreamProgress(last_score_log=time.monotonic())
         try:
             while not self._stop.is_set():
                 data = stream.read()
@@ -424,40 +449,52 @@ class WakeWordListener:
                     continue
                 raw_ring.append(data)
                 if self._followup_deadline and self._handle_followup(data, stream, scorer, raw_ring):
-                    actual_samples = 0
+                    progress.actual_samples = 0
                     continue
-                samples = _pcm16_samples(data)
-                scorer.push(samples)
-                actual_samples += len(samples)
-                now = time.monotonic()
-                if actual_samples < int(SAMPLE_RATE * self._min_actual_seconds) or now - last_predict < self._interval_seconds:
-                    continue
-                last_predict = now
-                score = scorer.score()
-                best_score_since_log = max(best_score_since_log, score)
-                log.debug("ウェイクワードスコア: %.4f threshold=%.4f", score, threshold)
-                if now - last_score_log >= 1.0:
-                    self._append_score_log(best_score_since_log, threshold, detected=False)
-                    best_score_since_log = 0.0
-                    last_score_log = now
-                if score >= threshold:
-                    log.info("ウェイクワード検知: score=%.4f threshold=%.4f", score, threshold)
-                    self.last_detected_score = score
-                    self._append_score_log(score, threshold, detected=True)
-                    self._followup_deadline = 0.0
-                    if self._on_detected is not None and self._on_detected() is False:
-                        log.info("ウェイクワード検知をアプリ側で無視しました")
-                        scorer.reset()
-                        raw_ring.clear()
-                        actual_samples = 0
-                        continue
-                    wav_path = self._record_utterance(stream.read, pre_roll_frames=list(raw_ring))
-                    scorer.reset()
-                    raw_ring.clear()
-                    if wav_path:
-                        self._on_recording_ready(wav_path)
+                score = self._next_score(scorer, data, progress, threshold)
+                if score is not None and score >= threshold:
+                    self._handle_wake_word(score, threshold, _ListenContext(stream, scorer, raw_ring), progress)
         finally:
             stream.close()
+
+    def _next_score(
+        self, scorer: StreamingWakeWordScorer, data: bytes, progress: "_StreamProgress", threshold: float
+    ) -> float | None:
+        """音声を採点器へ渡し、採点する頃合いならスコアを返す。まだなら None を返す。"""
+        samples = _pcm16_samples(data)
+        scorer.push(samples)
+        progress.actual_samples += len(samples)
+        now = time.monotonic()
+        has_enough_audio = progress.actual_samples >= int(SAMPLE_RATE * self._min_actual_seconds)
+        if not has_enough_audio or now - progress.last_predict < self._interval_seconds:
+            return None
+        progress.last_predict = now
+        score = scorer.score()
+        progress.best_score_since_log = max(progress.best_score_since_log, score)
+        log.debug("ウェイクワードスコア: %.4f threshold=%.4f", score, threshold)
+        if now - progress.last_score_log >= SCORE_LOG_INTERVAL_SECONDS:
+            self._append_score_log(progress.best_score_since_log, threshold, detected=False)
+            progress.best_score_since_log = 0.0
+            progress.last_score_log = now
+        return score
+
+    def _handle_wake_word(
+        self, score: float, threshold: float, context: "_ListenContext", progress: "_StreamProgress"
+    ) -> None:
+        """ウェイクワードを検知したら、アプリ側が受け付けたときだけ続きの発話を録音する。"""
+        log.info("ウェイクワード検知: score=%.4f threshold=%.4f", score, threshold)
+        self.last_detected_score = score
+        self._append_score_log(score, threshold, detected=True)
+        self._followup_deadline = 0.0
+        if self._on_detected is not None and self._on_detected() is False:
+            log.info("ウェイクワード検知をアプリ側で無視しました")
+            context.reset()
+            progress.actual_samples = 0
+            return
+        wav_path = self._record_utterance(context.stream.read, pre_roll_frames=list(context.raw_ring))
+        context.reset()
+        if wav_path:
+            self._on_recording_ready(wav_path)
 
     def _handle_followup(
         self, data: bytes, stream: "_WakeWordInputStream", scorer: StreamingWakeWordScorer, raw_ring: deque[bytes]
@@ -468,34 +505,41 @@ class WakeWordListener:
         続ける。発話（RMSが無音しきい値以上）を検知したらウェイクワード無しで録音し、
         締め切りを過ぎたら on_followup_expired を呼んで窓を閉じる。
         """
+        context = _ListenContext(stream, scorer, raw_ring)
         if self._followup_reset_pending:
             self._followup_reset_pending = False
-            scorer.reset()
-            raw_ring.clear()
+            context.reset()
         now = time.monotonic()
         if now < self._followup_listen_from:
             # 残響が消えるまでの音声は、発話の検知にも録音の前置きにも使わない
             raw_ring.clear()
             return False
         if now >= self._followup_deadline:
-            self._followup_deadline = 0.0
-            if self._on_followup_expired is not None:
-                self._on_followup_expired()
+            self._close_followup()
             return True
         if _pcm16_rms(data) < self._silence_rms_threshold:
             return False
+        self._record_followup(context)
+        return True
+
+    def _close_followup(self) -> None:
+        """追いかけ受付の締め切りを過ぎたので窓を閉じ、アプリへ知らせる。"""
+        self._followup_deadline = 0.0
+        if self._on_followup_expired is not None:
+            self._on_followup_expired()
+
+    def _record_followup(self, context: "_ListenContext") -> None:
+        """追いかけ受付で発話が始まったら、アプリ側が受け付けたときだけ録音する。"""
         self._followup_deadline = 0.0
         log.info("追いかけ受付の発話を検知しました")
         accepted = self._on_detected is None or self._on_detected(followup=True) is not False
-        pre_roll = list(raw_ring)
-        scorer.reset()
-        raw_ring.clear()
+        pre_roll = list(context.raw_ring)
+        context.reset()
         if not accepted:
-            return True
-        wav_path = self._record_utterance(stream.read, pre_roll_frames=pre_roll)
+            return
+        wav_path = self._record_utterance(context.stream.read, pre_roll_frames=pre_roll)
         if wav_path:
             self._on_recording_ready(wav_path, followup=True)
-        return True
 
     def _append_score_log(self, score: float, threshold: float, *, detected: bool) -> None:
         """tmpfs上の調査用ファイルへウェイクワードスコアを追記する。"""

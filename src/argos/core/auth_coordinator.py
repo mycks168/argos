@@ -89,22 +89,26 @@ class AuthCoordinator:
             # 顔認証で解除できたが、この発話は本人確認のためのものなのでLLMへは渡さない。
             self._speak_status("本人確認しました。")
             return False
-        if not transcript.strip():
+        if transcript.strip():
+            self._verify_keyword(transcript, token)
+        else:
             # 無言（PTT短押し想定）。キーワード照合はせず、失敗カウントも増やさない。
             self._status.set(token, "locked")
-            return False
+        return False
+
+    def _verify_keyword(self, transcript: str, token: int) -> None:
+        """発話を本人確認キーワードと照らし、結果に合わせてロック状態と案内を更新する。"""
         result = self._auth.verify_keyword(transcript)
         log.info("本人確認キーワード照合: transcript=%r authenticated=%s message=%s", transcript, result.authenticated, result.message)
         if result.authenticated:
             self.stop_warning()
             self._status.set(token, "ready")
             self._speak_status(result.message)
-            return False
+            return
         self._status.set(token, "locked")
         self._dashboard_state.add_error_notification("本人確認", result.message)
         if result.alert:
             self._dispatch_security_alert("本人確認", "本人確認に複数回失敗しました。")
-        return False
 
     def try_face_auth(self, source: str, token: int) -> bool:
         """顔認証が有効なら照合し、成功時は認証状態を延長する。"""

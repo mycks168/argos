@@ -83,22 +83,29 @@ class BackchannelPlayer:
         text = text.strip()
         if not text:
             return False
-        if not self.enabled:
-            log.info("相槌の音量が0のため鳴らしません: %s", text)
-            return False
-        if not self._can_play():
-            log.info("いまは鳴らせないため、相槌を捨てます: %s", text)
-            return False
-        if self._skip_rate > 0 and self._chance() < self._skip_rate:
-            log.info("ときどき相槌を見送るため、鳴らしません: %s", text)
-            return False
-        if not self._busy.acquire(blocking=False):
-            log.info("前の相槌を鳴らしているため、相槌を捨てます: %s", text)
+        reason = self._reason_not_to_play()
+        if reason is not None:
+            log.info("%sため、相槌を鳴らしません: %s", reason, text)
             return False
         threading.Thread(
             target=self._play_in_background, args=(text, time.monotonic()), name="backchannel", daemon=True
         ).start()
         return True
+
+    def _reason_not_to_play(self) -> str | None:
+        """母艦で相槌を鳴らさない理由を返す。鳴らせるなら再生中の印を取って None を返す。"""
+        # 印を取る判定は副作用があるので最後に置き、前の判定で見送るときは評価しない
+        checks: tuple[tuple[Callable[[], bool], str], ...] = (
+            (lambda: not self.enabled, "相槌の音量が0の"),
+            (lambda: not self._can_play(), "いまは鳴らせない"),
+            (self._should_skip_by_chance, "ときどき相槌を見送る"),
+            (lambda: not self._busy.acquire(blocking=False), "前の相槌を鳴らしている"),
+        )
+        return next((reason for is_blocked, reason in checks if is_blocked()), None)
+
+    def _should_skip_by_chance(self) -> bool:
+        """自然に聞こえるよう、設定した割合で相槌を見送るかを決める。"""
+        return self._skip_rate > 0 and self._chance() < self._skip_rate
 
     def audio_for_terminal(self, text: str) -> bytes | None:
         """端末で鳴らす相槌の音声を返す。鳴らさないとき（空・音量0・ときどき見送る）は None。
@@ -108,7 +115,7 @@ class BackchannelPlayer:
         text = text.strip()
         if not text or not self.enabled:
             return None
-        if self._skip_rate > 0 and self._chance() < self._skip_rate:
+        if self._should_skip_by_chance():
             log.info("ときどき相槌を見送るため、端末へ送りません: %s", text)
             return None
         return self._audio_for(text)

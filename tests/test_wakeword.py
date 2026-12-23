@@ -637,3 +637,57 @@ def test_wakeword_listener_keeps_recording_when_audio_callback_fails(monkeypatch
 
     with wave.open(ready[0], "rb") as wav_file:
         assert wav_file.getnframes() == 1280 * 3
+
+
+def test_next_score_waits_for_enough_audio_and_logs_best_score(monkeypatch):
+    """音が足りないうちは採点せず、記録の間隔を過ぎたら最高スコアを書き出す。"""
+    listener = _followup_listener([])
+    logged = []
+    monkeypatch.setattr(listener, "_append_score_log", lambda score, threshold, *, detected: logged.append(score))
+    listener._min_actual_seconds = 0.1
+    listener._interval_seconds = 0.0
+    progress = livekit_module._StreamProgress(last_score_log=time.monotonic() - 2.0)
+    scorer = _FixedScorer(0.7)
+
+    assert listener._next_score(scorer, b"\x00\x00" * 800, progress, 0.5) is None
+    assert listener._next_score(scorer, b"\x00\x00" * 800, progress, 0.5) == 0.7
+
+    assert logged == [0.7]
+    assert progress.best_score_since_log == 0.0
+
+
+def test_handle_wake_word_ignored_by_app_resets_without_recording():
+    """アプリ側が検知を無視したら、録音せずに採点器と前置きの音声を捨てる。"""
+    listener = WakeWordListener(
+        devices=("mic",),
+        model_dir="/tmp/model",
+        threshold=0.5,
+        on_detected=lambda followup=False: False,
+        on_recording_ready=lambda *a, **k: pytest.fail("録音してはいけない"),
+    )
+    scorer, raw_ring = _ResetRecorder(), deque([b"pre"])
+    progress = livekit_module._StreamProgress(last_score_log=0.0, actual_samples=100)
+
+    listener._handle_wake_word(0.9, 0.5, livekit_module._ListenContext(None, scorer, raw_ring), progress)
+
+    assert scorer.reset_count == 1 and not raw_ring
+    assert progress.actual_samples == 0
+    assert listener.last_detected_score == 0.9
+
+
+def test_record_followup_skips_recording_when_app_declines():
+    """追いかけ受付の発話でも、アプリ側が受け付けなければ録音しない。"""
+    listener = WakeWordListener(
+        devices=("mic",),
+        model_dir="/tmp/model",
+        threshold=0.5,
+        on_detected=lambda followup=False: False,
+        on_recording_ready=lambda *a, **k: pytest.fail("録音してはいけない"),
+    )
+    listener._followup_deadline = time.monotonic() + 5
+    scorer, raw_ring = _ResetRecorder(), deque([b"pre"])
+
+    listener._record_followup(livekit_module._ListenContext(None, scorer, raw_ring))
+
+    assert listener._followup_deadline == 0.0
+    assert scorer.reset_count == 1 and not raw_ring

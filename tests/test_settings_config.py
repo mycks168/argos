@@ -180,3 +180,95 @@ def test_prune_backups_ignores_files_it_cannot_delete(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "unlink", fail)
     settings_config._prune_backups(config_path, 1)
     assert len(list(tmp_path.glob("config.yaml.backup-*"))) == 3
+
+
+@pytest.mark.parametrize(
+    ("current", "value", "expected"),
+    [
+        (True, False, False),
+        (3, 4, 4),
+        (1.5, 2, 2.0),
+        ([1], [2], [2]),
+        ({"a": 1}, {"b": 2}, {"b": 2}),
+        ("text", "new", "new"),
+    ],
+)
+def test_validate_dynamic_value_accepts_values_matching_current_type(current, value, expected):
+    """既存値と同じ型の入力は、そのまま（小数は float にして）受け付ける。"""
+    from argos.services.dashboard.settings_config import _validate_dynamic_value
+
+    result = _validate_dynamic_value("custom.value", current, value)
+
+    assert result == expected
+    assert type(result) is type(expected)
+
+
+@pytest.mark.parametrize(
+    ("current", "value", "message"),
+    [
+        (True, 1, "オンまたはオフ"),
+        (3, True, "整数"),
+        (3, 1.5, "整数"),
+        (1.5, "x", "数値"),
+        (1.5, False, "数値"),
+        ([1], "x", "配列"),
+        ({"a": 1}, [], "JSONオブジェクト"),
+        ("text", 1, "10000文字以内"),
+        ("text", "x" * 10001, "10000文字以内"),
+    ],
+)
+def test_validate_dynamic_value_rejects_values_of_other_types(current, value, message):
+    """既存値と違う型の入力を、型の名前を含む文言で拒否する。"""
+    from argos.services.dashboard.settings_config import _validate_dynamic_value
+
+    with pytest.raises(ValueError, match=message):
+        _validate_dynamic_value("custom.value", current, value)
+
+
+def test_validate_dynamic_value_uses_field_definition_and_profile_parser():
+    """定義のある項目は定義で、入力機器は起動時と同じ解析で確かめる。"""
+    from argos.services.dashboard.settings_config import _validate_dynamic_value
+
+    assert _validate_dynamic_value("audio.output_volume", 70, 30) == 30
+    with pytest.raises(ValueError, match="0から100"):
+        _validate_dynamic_value("audio.output_volume", 70, 101)
+    assert _validate_dynamic_value("ptt.devices", [], []) == []
+    with pytest.raises(ValueError):
+        _validate_dynamic_value("ptt.devices", [], [{"name": "x"}])
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "expected"),
+    [
+        ({"type": "boolean", "label": "L"}, True, True),
+        ({"type": "text", "label": "L"}, "  abc  ", "abc"),
+        ({"type": "select", "label": "L", "options": [{"value": "a"}, "bad"]}, "a", "a"),
+        ({"type": "integer", "label": "L", "min": 0, "max": 10}, 5, 5),
+        ({"type": "number", "label": "L"}, 1.5, 1.5),
+    ],
+)
+def test_validate_value_accepts_each_field_type(field, value, expected):
+    """項目の型ごとに、正しい入力を保存用の値にする。"""
+    from argos.services.dashboard.settings_config import _validate_value
+
+    assert _validate_value(field, value) == expected
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ({"type": "text", "label": "L"}, "x" * 501, "500文字以内"),
+        ({"type": "text", "label": "L"}, 1, "500文字以内"),
+        ({"type": "select", "label": "L", "options": "bad"}, "a", "選択肢"),
+        ({"type": "integer", "label": "L"}, 1.5, "整数"),
+        ({"type": "number", "label": "L"}, True, "数値"),
+        ({"type": "number", "label": "L", "min": 0, "max": 1}, 2, "0から1"),
+        ({"type": "color", "label": "L"}, 1, "未対応"),
+    ],
+)
+def test_validate_value_rejects_invalid_input_for_each_field_type(field, value, message):
+    """項目の型ごとに、正しくない入力を拒否する。"""
+    from argos.services.dashboard.settings_config import _validate_value
+
+    with pytest.raises(ValueError, match=message):
+        _validate_value(field, value)
