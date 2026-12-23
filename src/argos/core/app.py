@@ -34,7 +34,10 @@ from argos.core.backchannel_player import BackchannelPlayer
 from argos.core.notice_speaker import (
     BUSY_STATUS_CODES,
     CONVERSATION_STATUS_CODES,
+    NoticeGate,
+    NoticePolicy,
     NoticeSpeaker,
+    NoticeVoice,
 )
 from argos.core.periodic_monitor import PeriodicMonitor
 from argos.core.slot_announcer import SlotAnnouncer
@@ -497,18 +500,24 @@ class ArgosApp:
         # 通知を声でも知らせる。運転中など、画面を見られないときに、気づけるようにする。
         self._notice_speaker = NoticeSpeaker(
             enabled=settings.notice.speak_enabled and not settings.dry_run,
-            synthesize=self._speech.synthesize_for_notice,
-            play=self._play_notice,
-            store=PhraseStore(Path(settings.notice.phrase_dir).expanduser()),
-            speakers=self._speech.known_speaker_ids,
-            current_speaker=self._speech.current_speaker_id,
-            is_muted=self._speech.is_muted,
-            is_busy=self._is_speech_busy,
-            is_conversation_active=self._is_conversation_active,
-            is_completion_pending=self._is_completion_pending,
-            is_locked=self._is_auth_locked,
-            max_chars=settings.notice.speak_max_chars,
-            min_interval=settings.notice.speak_interval_seconds,
+            voice=NoticeVoice(
+                synthesize=self._speech.synthesize_for_notice,
+                play=self._play_notice,
+                store=PhraseStore(Path(settings.notice.phrase_dir).expanduser()),
+                speakers=self._speech.known_speaker_ids,
+                current_speaker=self._speech.current_speaker_id,
+            ),
+            gate=NoticeGate(
+                is_muted=self._speech.is_muted,
+                is_busy=self._is_speech_busy,
+                is_locked=self._is_auth_locked,
+                is_conversation_active=self._is_conversation_active,
+                is_completion_pending=self._is_completion_pending,
+            ),
+            policy=NoticePolicy(
+                max_chars=settings.notice.speak_max_chars,
+                min_interval=settings.notice.speak_interval_seconds,
+            ),
         )
         self._dashboard_state.add_notification_listener(self._notice_speaker.submit)
         self._android_notice = _build_android_notice_watcher(settings, self._post_android_notice)

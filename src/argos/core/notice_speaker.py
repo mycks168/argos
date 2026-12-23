@@ -8,6 +8,7 @@ import queue
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
 
 from argos.services.notice_speech import (
     ERROR_PHRASES,
@@ -26,6 +27,49 @@ log = logging.getLogger(__name__)
 BUSY_STATUS_CODES = frozenset({"speaking", "listening", "auth_listening", "authenticating", "transcribing", "followup"})
 # 完了通知は、会話が終わるまで待つ。エージェントが作業中（考え中）の無音の時間も、会話の途中として扱う。
 CONVERSATION_STATUS_CODES = BUSY_STATUS_CODES | {"thinking"}
+
+
+@dataclass(frozen=True)
+class NoticeVoice:
+    """通知の音声の作り方と鳴らし方。決まった言葉の保存先と、話者の選び方も含む。"""
+
+    synthesize: Callable[[str, int], bytes]
+    play: Callable[[bytes, str], bool | None]
+    store: PhraseStore
+    speakers: Callable[[], Iterable[int]]
+    current_speaker: Callable[[], int]
+
+
+@dataclass(frozen=True)
+class NoticeGate:
+    """いま読み上げてよいかを決める判定（ミュート・発話や録音の最中・ロック・会話の途中・未読）。"""
+
+    is_muted: Callable[[], bool]
+    is_busy: Callable[[], bool]
+    is_locked: Callable[[], bool] = lambda: False
+    is_conversation_active: Callable[[], bool] | None = None
+    is_completion_pending: Callable[[str], bool] | None = None
+
+
+@dataclass(frozen=True)
+class NoticePolicy:
+    """読み上げの長さ・間隔・待ち時間・やり直しと順番待ちの上限。"""
+
+    max_chars: int = 60
+    min_interval: float = 60.0
+    warm_retry_seconds: float = 300.0
+    busy_wait_seconds: float = 30.0
+    idle_wait_seconds: float = 600.0
+    max_retries: int = 2
+    max_queue: int = 5
+
+
+@dataclass(frozen=True)
+class NoticeTimer:
+    """時刻の取り方と待ち方。テストでは時計を進める偽物に差し替える。"""
+
+    clock: Callable[[], float] = time.monotonic
+    sleep: Callable[[float], None] = time.sleep
 
 
 class NoticeSpeaker:
@@ -47,49 +91,37 @@ class NoticeSpeaker:
         self,
         *,
         enabled: bool,
-        synthesize: Callable[[str, int], bytes],
-        play: Callable[[bytes, str], bool | None],
-        store: PhraseStore,
-        speakers: Callable[[], Iterable[int]],
-        current_speaker: Callable[[], int],
-        is_muted: Callable[[], bool],
-        is_busy: Callable[[], bool],
-        is_locked: Callable[[], bool] = lambda: False,
-        is_conversation_active: Callable[[], bool] | None = None,
-        is_completion_pending: Callable[[str], bool] | None = None,
-        max_chars: int = 60,
-        min_interval: float = 60.0,
-        warm_retry_seconds: float = 300.0,
-        busy_wait_seconds: float = 30.0,
-        idle_wait_seconds: float = 600.0,
-        max_retries: int = 2,
-        max_queue: int = 5,
-        clock: Callable[[], float] = time.monotonic,
-        sleep: Callable[[float], None] = time.sleep,
+        voice: NoticeVoice,
+        gate: NoticeGate,
+        policy: NoticePolicy | None = None,
+        timer: NoticeTimer | None = None,
     ) -> None:
         """読み上げに使う処理と、待ち時間などの設定を保持する。"""
+        policy = policy or NoticePolicy()
+        timer = timer or NoticeTimer()
         self._enabled = enabled
-        self._synthesize = synthesize
-        self._play = play
-        self._store = store
-        self._speakers = speakers
-        self._current_speaker = current_speaker
-        self._is_muted = is_muted
-        self._is_busy = is_busy
-        self._is_locked = is_locked
+        self._synthesize = voice.synthesize
+        self._play = voice.play
+        self._store = voice.store
+        self._speakers = voice.speakers
+        self._current_speaker = voice.current_speaker
+        self._is_muted = gate.is_muted
+        self._is_busy = gate.is_busy
+        self._is_locked = gate.is_locked
         # 会話が続いているか。指定がなければ、発話・録音中かどうかと同じ判断にする。
-        self._is_conversation_active = is_conversation_active or is_busy
+        self._is_conversation_active = gate.is_conversation_active or gate.is_busy
         # 完了通知のスロットの応答が、まだ読まれていないか。指定がなければ、常に未読として扱う。
-        self._is_completion_pending = is_completion_pending or (lambda _slot: True)
-        self._max_chars = max_chars
-        self._min_interval = min_interval
-        self._warm_retry_seconds = warm_retry_seconds
-        self._busy_wait_seconds = busy_wait_seconds
-        self._idle_wait_seconds = idle_wait_seconds
-        self._max_retries = max(0, max_retries)
+        self._is_completion_pending = gate.is_completion_pending or (lambda _slot: True)
+        self._max_chars = policy.max_chars
+        self._min_interval = policy.min_interval
+        self._warm_retry_seconds = policy.warm_retry_seconds
+        self._busy_wait_seconds = policy.busy_wait_seconds
+        self._idle_wait_seconds = policy.idle_wait_seconds
+        self._max_retries = max(0, policy.max_retries)
         self._retries: dict[str, int] = {}
-        self._clock = clock
-        self._sleep = sleep
+        self._clock = timer.clock
+        self._sleep = timer.sleep
+        max_queue = policy.max_queue
         self._queue: queue.Queue[SpeechPlan] = queue.Queue(maxsize=max(1, max_queue))
         self._last_spoken: dict[str, float] = {}
         self._next_warm_at = 0.0
