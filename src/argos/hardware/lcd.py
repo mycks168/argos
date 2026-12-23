@@ -27,6 +27,9 @@ class Display(Protocol):
     def image(self, image: Image.Image, rotation: int = 0) -> None:
         """画像をLCDへ転送する。"""
 
+    def write(self, command: int, data: bytes | None) -> None:
+        """LCDへコマンドを1つ送る。"""
+
 
 class St7789TextDisplay:
     """ST7789 LCD に横向き日本語テキストを表示する。"""
@@ -83,7 +86,7 @@ def create_st7789_display(settings: LcdSettings) -> Display:
     cs = digitalio.DigitalInOut(_board_pin(board, settings.cs_pin))
     dc = digitalio.DigitalInOut(_board_pin(board, settings.dc_pin))
     reset = digitalio.DigitalInOut(_board_pin(board, settings.reset_pin))
-    display = st7789.ST7789(
+    display: Display = st7789.ST7789(
         spi,
         cs=cs,
         dc=dc,
@@ -98,7 +101,7 @@ def create_st7789_display(settings: LcdSettings) -> Display:
     return display
 
 
-def disable_color_inversion(display: object) -> None:
+def disable_color_inversion(display: Display) -> None:
     """ST7789 の色反転を無効にして黒背景を黒く表示する。"""
     display.write(ST7789_INVERSION_OFF, None)
 
@@ -124,7 +127,7 @@ def render_lines_image(lines: list[str], settings: LcdSettings, font: ImageFont.
 
 def max_display_lines(logical_size: tuple[int, int], font: ImageFont.FreeTypeFont) -> int:
     """LCDに表示できる最大行数を返す。"""
-    return max(1, (logical_size[1] - 10) // (font.size + 3))
+    return max(1, int((logical_size[1] - 10) // (font.size + 3)))
 
 
 def wrap_text(text: str, font: ImageFont.FreeTypeFont, max_width: int) -> list[str]:

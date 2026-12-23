@@ -83,7 +83,7 @@ class AudioInputStream:
         self._lock = threading.Lock()
         self._subscribers: dict[int, queue.Queue[bytes]] = {}
         self._next_subscriber_id = 1
-        self._proc: subprocess.Popen | None = None
+        self._proc: subprocess.Popen[bytes] | None = None
         self._thread: threading.Thread | None = None
         self._stop_when_idle = stop_when_idle
         # 開始と停止を同時に進めないためのロック。購読の追加・解除（_lock）とは分ける。
@@ -184,7 +184,7 @@ class AudioInputStream:
         finally:
             self._stop_process()
 
-    def _open_arecord(self) -> subprocess.Popen:
+    def _open_arecord(self) -> subprocess.Popen[bytes]:
         """候補デバイスからarecord raw入力を開始する。"""
         self._device = select_available_input_device((self._device, *self._devices))
         cmd = [
@@ -372,7 +372,7 @@ class Recorder:
             raise ValueError("録音デバイス候補が空です")
         self._device = self._devices[0]
         self._sample_rate = sample_rate
-        self._proc: subprocess.Popen | None = None
+        self._proc: subprocess.Popen[bytes] | None = None
         self._wav_path = WAV_PATH
 
     @property
@@ -518,7 +518,7 @@ class AudioPlayer:
         self._volume = max(0, min(100, int(volume)))
         self._volume_lock = threading.Lock()
         self._volume_set = False
-        self._proc: subprocess.Popen | None = None
+        self._proc: subprocess.Popen[bytes] | None = None
         # 他アプリの音声(ナビ案内など)を優先するための保留。Eventがセット中は再生してよい。
         self._playable = threading.Event()
         self._playable.set()
@@ -917,7 +917,8 @@ def _resample_pcm16(data: bytes, from_rate: int, to_rate: int) -> bytes:
         if usable <= 0:
             return b""
         downsampled = samples[:usable].reshape(-1, ratio).mean(axis=1)
-        return np.clip(downsampled, -32768, 32767).astype("<i2").tobytes()
+        downsampled_bytes: bytes = np.clip(downsampled, -32768, 32767).astype("<i2").tobytes()
+        return downsampled_bytes
     duration = samples.size / float(from_rate)
     target_size = max(1, int(round(duration * to_rate)))
     source_index = np.linspace(0, samples.size - 1, num=samples.size, dtype=np.float32)

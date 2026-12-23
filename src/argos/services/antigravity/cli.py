@@ -9,7 +9,6 @@ import subprocess
 from collections.abc import Generator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 from argos.config import (
     AgentSlot,
@@ -18,6 +17,7 @@ from argos.config import (
     resolve_agent_slot_extra_args,
     resolve_agent_slot_model,
 )
+from argos.json_types import JsonObject
 from argos.services.agent.session_store import SlotSessionStore, slot_key
 
 log = logging.getLogger(__name__)
@@ -270,9 +270,9 @@ def _extract_latest_done_planner_response(path: Path, start_line: int) -> str:
     return ""
 
 
-def _read_jsonl_entries(path: Path) -> list[dict[str, Any]]:
+def _read_jsonl_entries(path: Path) -> list[JsonObject]:
     """JSONLファイルを辞書のリストとして読み込む。"""
-    entries: list[dict[str, Any]] = []
+    entries: list[JsonObject] = []
     try:
         with path.open("r", encoding="utf-8", errors="replace") as file:
             for line in file:
@@ -289,7 +289,7 @@ def _read_jsonl_entries(path: Path) -> list[dict[str, Any]]:
     return entries
 
 
-def _is_done_planner_response(entry: dict[str, Any]) -> bool:
+def _is_done_planner_response(entry: JsonObject) -> bool:
     """回答本文として扱える完了済みPLANNER_RESPONSEか判定する。"""
     return (
         entry.get("source") == "MODEL"

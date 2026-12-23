@@ -17,9 +17,9 @@ import re
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Generator
+from collections.abc import Generator
 from pathlib import Path
-from typing import IO, Any
+from typing import IO, Protocol
 
 from argos.config import (
     AgentSlot,
@@ -38,7 +38,23 @@ INIT_TIMEOUT_SECONDS = 60.0
 # 標準出力が閉じたことを表す番兵
 _EOF = object()
 
-PopenFactory = Callable[..., "subprocess.Popen[str]"]
+class PopenFactory(Protocol):
+    """agy を起動する関数の形。subprocess.Popen と同じ呼び方をする。"""
+
+    def __call__(
+        self,
+        args: list[str],
+        *,
+        stdin: int,
+        stdout: int,
+        stderr: int,
+        text: bool,
+        encoding: str,
+        cwd: str,
+        env: dict[str, str],
+        bufsize: int,
+    ) -> subprocess.Popen[str]:
+        """プロセスを起動して返す。"""
 
 
 def parse_go_duration(value: str) -> float:
@@ -333,7 +349,7 @@ def _strip_io_args(args: tuple[str, ...]) -> list[str]:
     return result
 
 
-def _agent_delta(update: Any) -> str:
+def _agent_delta(update: object) -> str:
     """step_update から利用者向け本文の差分だけを取り出す。"""
     if not isinstance(update, dict) or update.get("step_type") != "agent_response":
         return ""
@@ -341,7 +357,7 @@ def _agent_delta(update: Any) -> str:
     return delta if isinstance(delta, str) else ""
 
 
-def _result_error(result: Any) -> str:
+def _result_error(result: object) -> str:
     """result が失敗を表していればエラー文を、成功なら空文字を返す。"""
     if not isinstance(result, dict):
         return "agy stream の結果を解釈できませんでした"
