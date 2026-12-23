@@ -113,6 +113,8 @@ from argos.services.startup import build_alarm_sound, build_startup_chime
 from argos.services.stt.debug_recording import save_debug_recording
 from argos.services.stt.gateway import SttGatewayClient
 from argos.services.stt.stream import (
+    StreamEndpoint,
+    StreamOptions,
     SttStreamClient,
     SttStreamUtterance,
     build_start_options,
@@ -121,7 +123,7 @@ from argos.services.stt.whisper import FasterWhisperClient
 from argos.services.tts.cache import TTSCacheManager
 from argos.services.tts.filter import TtsFilterClient
 from argos.services.tts.kokoro import KokoroClient
-from argos.services.tts.voicevox import VoicevoxClient
+from argos.services.tts.voicevox import VoicevoxClient, VoicevoxVoice
 from argos.services.wakeword import (
     WakeWordListener,
     save_false_positive_candidate,
@@ -331,18 +333,18 @@ class ArgosApp:
         # stt-gateway の /stream。録音しながら送り、相槌と最初の返事を受け取る。
         self._stt_stream = (
             SttStreamClient(
-                settings.stt.gateway_url,
-                settings.stt.language,
-                settings.stt.gateway_token,
+                StreamEndpoint(settings.stt.gateway_url, settings.stt.gateway_token, settings.stt.language),
                 settings.stt.gateway_opus_bitrate,
-                start_options=build_start_options(
-                    # 最初の返事は進捗音声の開始メッセージとして読み上げる。読み上げないなら作らせない。
-                    ack_enabled=settings.agent_progress.voice,
-                    backchannel_phrases=settings.stt.gateway_backchannel_phrases,
-                    backchannel_min_interval_ms=settings.stt.gateway_backchannel_min_interval_ms,
-                    backchannel_silence_ms=settings.stt.gateway_backchannel_silence_ms,
+                StreamOptions(
+                    start_options=build_start_options(
+                        # 最初の返事は進捗音声の開始メッセージとして読み上げる。読み上げないなら作らせない。
+                        ack_enabled=settings.agent_progress.voice,
+                        backchannel_phrases=settings.stt.gateway_backchannel_phrases,
+                        backchannel_min_interval_ms=settings.stt.gateway_backchannel_min_interval_ms,
+                        backchannel_silence_ms=settings.stt.gateway_backchannel_silence_ms,
+                    ),
+                    backchannel_start_delay_ms=settings.stt.gateway_backchannel_start_delay_ms,
                 ),
-                backchannel_start_delay_ms=settings.stt.gateway_backchannel_start_delay_ms,
             )
             if _uses_stt_stream(settings)
             else None
@@ -384,10 +386,12 @@ class ArgosApp:
         self._acknowledgement = AcknowledgementSelector()
         self._voicevox = VoicevoxClient(
             settings.voicevox.url,
-            settings.voicevox.speaker,
-            settings.voicevox.sample_rate,
-            settings.voicevox.speed_scale,
-            settings.voicevox.volume_scale,
+            VoicevoxVoice(
+                settings.voicevox.speaker,
+                settings.voicevox.sample_rate,
+                settings.voicevox.speed_scale,
+                settings.voicevox.volume_scale,
+            ),
             settings.voicevox.bearer_token,
             settings.voicevox.accept_opus,
         )

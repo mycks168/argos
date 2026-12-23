@@ -8,7 +8,7 @@ from argos.services.stt.gateway import SttGatewayClient
 from argos.services.stt.whisper import FasterWhisperClient
 from argos.services.tts.filter import TtsFilterClient
 from argos.services.tts.kokoro import KokoroClient
-from argos.services.tts.voicevox import VoicevoxClient
+from argos.services.tts.voicevox import VoicevoxClient, VoicevoxVoice
 
 
 class Response:
@@ -91,7 +91,7 @@ def test_voicevox_synthesize_opus(monkeypatch):
         "argos.services.tts.voicevox.decode_opus_to_wav",
         lambda data: b"decoded-wav:" + data,
     )
-    client = VoicevoxClient("http://voicevox", 2, 48000, 1.1, accept_opus=True)
+    client = VoicevoxClient("http://voicevox", VoicevoxVoice(2, 48000, 1.1), accept_opus=True)
 
     assert client.synthesize("こんにちは") == b"decoded-wav:OggSopus-bytes"
     assert calls[1][1]["headers"]["Accept"] == "audio/opus"
@@ -108,7 +108,7 @@ def test_voicevox_synthesize_without_opus_keeps_wav(monkeypatch):
         return Response(content=b"wave-bytes", headers={"Content-Type": "audio/wav"})
 
     monkeypatch.setattr("argos.services.tts.voicevox.requests.post", fake_post)
-    client = VoicevoxClient("http://voicevox", 2, 48000, 1.1)
+    client = VoicevoxClient("http://voicevox", VoicevoxVoice(2, 48000, 1.1))
 
     assert client.synthesize("こんにちは") == b"wave-bytes"
     assert "Accept" not in calls[1][1]["headers"]
@@ -168,7 +168,7 @@ def test_voicevox_synthesize(monkeypatch):
         return Response(content=b"wave-bytes")
 
     monkeypatch.setattr("argos.services.tts.voicevox.requests.post", fake_post)
-    client = VoicevoxClient("http://voicevox", 2, 48000, 1.1)
+    client = VoicevoxClient("http://voicevox", VoicevoxVoice(2, 48000, 1.1))
 
     assert client.synthesize("こんにちは") == b"wave-bytes"
     assert calls[0][0] == "http://voicevox/audio_query"
@@ -189,7 +189,7 @@ def test_voicevox_synthesize_accepts_speaker_override(monkeypatch):
         return Response(content=b"wave-bytes")
 
     monkeypatch.setattr("argos.services.tts.voicevox.requests.post", fake_post)
-    client = VoicevoxClient("http://voicevox", 2, 48000, 1.1)
+    client = VoicevoxClient("http://voicevox", VoicevoxVoice(2, 48000, 1.1))
 
     assert client.synthesize("こんにちは", speaker=8) == b"wave-bytes"
     assert calls[0][1]["params"]["speaker"] == 8
@@ -207,7 +207,7 @@ def test_voicevox_synthesize_uses_bearer_token(monkeypatch):
         return Response(content=b"wave-bytes")
 
     monkeypatch.setattr("argos.services.tts.voicevox.requests.post", fake_post)
-    client = VoicevoxClient("http://voicevox", 2, 48000, 1.1, bearer_token="voice-token")
+    client = VoicevoxClient("http://voicevox", VoicevoxVoice(2, 48000, 1.1), bearer_token="voice-token")
 
     assert client.synthesize("こんにちは") == b"wave-bytes"
     assert calls[0][1]["headers"]["Authorization"] == "Bearer voice-token"

@@ -523,10 +523,10 @@ def test_stream_client_sends_argos_options(monkeypatch, progress_voice):
     class CapturingClient:
         """作られたときの引数を記録する。"""
 
-        def __init__(self, *args, start_options=None, backchannel_start_delay_ms=0):
+        def __init__(self, endpoint, opus_bitrate, options):
             """送信指定と、話し始めに相槌を鳴らさない時間を記録する。"""
-            captured["options"] = start_options
-            captured["delay"] = backchannel_start_delay_ms
+            captured["options"] = options.start_options
+            captured["delay"] = options.backchannel_start_delay_ms
 
     monkeypatch.setattr("argos.core.app.SttStreamClient", CapturingClient)
     settings = Settings(

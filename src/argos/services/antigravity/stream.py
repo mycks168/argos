@@ -42,23 +42,26 @@ class AgyTurnFailedError(RuntimeError):
     """agy が result でターンの失敗を返したときに送出する例外。"""
 
 
-class PopenFactory(Protocol):
-    """agy を起動する関数の形。subprocess.Popen と同じ呼び方をする。"""
+class StartAgy(Protocol):
+    """agy を作業フォルダで起動し、標準入出力をつないだプロセスを返す関数の形。"""
 
-    def __call__(
-        self,
-        args: list[str],
-        *,
-        stdin: int,
-        stdout: int,
-        stderr: int,
-        text: bool,
-        encoding: str,
-        cwd: str,
-        env: dict[str, str],
-        bufsize: int,
-    ) -> subprocess.Popen[str]:
+    def __call__(self, command: list[str], cwd: str) -> subprocess.Popen[str]:
         """プロセスを起動して返す。"""
+
+
+def start_agy(command: list[str], cwd: str) -> subprocess.Popen[str]:
+    """agy を stream-json で1行ずつやり取りできるように起動する。"""
+    return subprocess.Popen(
+        command,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        cwd=cwd,
+        env=os.environ.copy(),
+        bufsize=1,
+    )
 
 
 def parse_go_duration(value: str) -> float:
@@ -76,23 +79,13 @@ def parse_go_duration(value: str) -> float:
 class AgyStreamProcess:
     """stream-json モードで常駐する agy プロセス1つを管理する。"""
 
-    def __init__(self, command: list[str], cwd: str, popen: PopenFactory = subprocess.Popen) -> None:
+    def __init__(self, command: list[str], cwd: str, start: StartAgy = start_agy) -> None:
         """プロセスを起動し、標準出力・標準エラーの読み取りスレッドを開始する。"""
         self.command = command
         self.conversation_id = ""
         self.turn_lock = threading.Lock()
         self._events: queue.Queue[object] = queue.Queue()
-        self._proc = popen(
-            command,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            cwd=cwd,
-            env=os.environ.copy(),
-            bufsize=1,
-        )
+        self._proc = start(command, cwd)
         threading.Thread(target=self._read_stdout, daemon=True, name="agy-stream-stdout").start()
         threading.Thread(target=self._drain_stderr, daemon=True, name="agy-stream-stderr").start()
 
@@ -213,7 +206,7 @@ class AntigravityStreamClient:
         settings: Settings,
         slot: AgentSlot,
         registry: _ProcessRegistry = REGISTRY,
-        popen: PopenFactory = subprocess.Popen,
+        start: StartAgy = start_agy,
     ) -> None:
         """スロット設定と保存済み会話IDを読み込む。"""
         if slot.provider.strip().lower() != "antigravity":
@@ -221,7 +214,7 @@ class AntigravityStreamClient:
         self._settings = settings
         self._slot = slot
         self._registry = registry
-        self._popen = popen
+        self._start = start
         self._key = _slot_key(slot)
         self._store = AntigravitySessionStore(Path(settings.agent.state_path).expanduser())
         self._turn_timeout = parse_go_duration(settings.antigravity.print_timeout)
@@ -280,7 +273,7 @@ class AntigravityStreamClient:
         conversation_id = self._store.load(self._key)
         command = self.build_command(conversation_id)
         log.info("agy stream 起動: slot=%s cwd=%s command=%s", self._slot.name, self._slot.cwd, command)
-        process = AgyStreamProcess(command, self._slot.cwd, self._popen)
+        process = AgyStreamProcess(command, self._slot.cwd, self._start)
         try:
             new_id = process.wait_init()
         except Exception:

@@ -14,6 +14,7 @@ import random
 import re
 import threading
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
@@ -251,6 +252,37 @@ def _packets_for(item: object, encoder: OpusPacketEncoder) -> list[bytes]:
     return []
 
 
+@dataclass(frozen=True)
+class StreamEndpoint:
+    """stt-gateway の /stream への接続（URL・Bearer トークン・言語と、接続に使う関数）。"""
+
+    url: str
+    token: str
+    language: str
+    connect: StreamConnector | None = None
+
+
+@dataclass(frozen=True)
+class StreamAudio:
+    """送る音声の形式（PCM のサンプリング周波数・Opus のビットレートと符号化の方法）。"""
+
+    sample_rate: int
+    bitrate: int
+    encoder_factory: Callable[[int, int], OpusPacketEncoder] = OpusPacketEncoder
+
+
+@dataclass(frozen=True)
+class StreamOptions:
+    """start に付ける指定と、話し始めてから相槌を鳴らさない時間。
+
+    予測モデルは話し始めの1秒ほどでも相槌を打つべきと判断することがあり、
+    話し始めた直後の「うん」は割り込みに聞こえるため、backchannel_start_delay_ms の間は鳴らさない。
+    """
+
+    start_options: JsonObject | None = None
+    backchannel_start_delay_ms: float = 0.0
+
+
 class SttStreamUtterance:
     """1 つの発話について、音声の送信とイベントの受信を進める。
 
@@ -261,32 +293,23 @@ class SttStreamUtterance:
     def __init__(
         self,
         *,
-        url: str,
-        token: str,
-        language: str,
-        sample_rate: int,
-        bitrate: int,
+        endpoint: StreamEndpoint,
+        audio: StreamAudio,
+        options: StreamOptions | None = None,
         on_backchannel: Callable[[str, int], object] | None = None,
-        connect: StreamConnector | None = None,
-        encoder_factory: Callable[[int, int], OpusPacketEncoder] = OpusPacketEncoder,
-        start_options: JsonObject | None = None,
-        backchannel_start_delay_ms: float = 0.0,
     ) -> None:
-        """接続先と音声の形式、相槌を受け取ったときの呼び出し先、start に付ける指定を保持する。
-
-        backchannel_start_delay_ms は、話し始めてから相槌を鳴らさない時間。予測モデルは話し始めの
-        1 秒ほどでも相槌を打つべきと判断することがあり、話し始めた直後の「うん」は割り込みに聞こえるため。
-        """
-        self._url = url
-        self._token = token
-        self._language = language
-        self._sample_rate = int(sample_rate)
-        self._bitrate = int(bitrate)
+        """接続先と音声の形式、相槌を受け取ったときの呼び出し先、start に付ける指定を保持する。"""
+        options = options or StreamOptions()
+        self._url = endpoint.url
+        self._token = endpoint.token
+        self._language = endpoint.language
+        self._connect = endpoint.connect
+        self._sample_rate = int(audio.sample_rate)
+        self._bitrate = int(audio.bitrate)
+        self._encoder_factory = audio.encoder_factory
         self._on_backchannel = on_backchannel
-        self._connect = connect
-        self._encoder_factory = encoder_factory
-        self._start_options = dict(start_options or {})
-        self._backchannel_start_delay_ms = max(0.0, float(backchannel_start_delay_ms))
+        self._start_options = dict(options.start_options or {})
+        self._backchannel_start_delay_ms = max(0.0, float(options.backchannel_start_delay_ms))
         self._started = False
         self._queue: queue.Queue[object] = queue.Queue()
         self._lock = threading.Lock()
@@ -571,38 +594,19 @@ class SttStreamUtterance:
 class SttStreamClient:
     """発話ごとに SttStreamUtterance を作る。"""
 
-    def __init__(
-        self,
-        base_url: str,
-        language: str,
-        bearer_token: str = "",
-        opus_bitrate: str = "24k",
-        connect: StreamConnector | None = None,
-        start_options: JsonObject | None = None,
-        backchannel_start_delay_ms: float = 0.0,
-    ) -> None:
-        """stt-gateway のベース URL、言語、Bearer トークン、Opus のビットレート、start に付ける指定、
-        話し始めてから相槌を鳴らさない時間を保持する。"""
-        self._url = stream_url(base_url)
-        self._language = language
-        self._token = bearer_token
+    def __init__(self, endpoint: StreamEndpoint, opus_bitrate: str = "24k", options: StreamOptions | None = None) -> None:
+        """stt-gateway の接続先（url はベース URL）、Opus のビットレート、start に付ける指定を保持する。"""
+        self._endpoint = replace(endpoint, url=stream_url(endpoint.url))
         self._bitrate = parse_bitrate(opus_bitrate)
-        self._connect = connect
-        self._start_options = start_options
-        self._backchannel_start_delay_ms = backchannel_start_delay_ms
+        self._options = options
 
     def open(self, sample_rate: int, on_backchannel: Callable[[str, int], object] | None = None) -> SttStreamUtterance:
         """新しい発話の送受信を始める。"""
         utterance = SttStreamUtterance(
-            url=self._url,
-            token=self._token,
-            language=self._language,
-            sample_rate=sample_rate,
-            bitrate=self._bitrate,
+            endpoint=self._endpoint,
+            audio=StreamAudio(sample_rate, self._bitrate),
+            options=self._options,
             on_backchannel=on_backchannel,
-            connect=self._connect,
-            start_options=self._start_options,
-            backchannel_start_delay_ms=self._backchannel_start_delay_ms,
         )
         utterance.start()
         return utterance

@@ -13,6 +13,9 @@ import argos.services.stt.stream as stream_module
 from argos.services.stt.stream import (
     ARGOS_ACK_OPTIONS,
     OpusPacketEncoder,
+    StreamAudio,
+    StreamEndpoint,
+    StreamOptions,
     SttStreamClient,
     SttStreamError,
     SttStreamUtterance,
@@ -102,13 +105,11 @@ def _utterance(ws, **kwargs):
         calls["options"] = options
         return ws
 
+    options = StreamOptions(kwargs.pop("start_options", None), kwargs.pop("backchannel_start_delay_ms", 0.0))
     utterance = SttStreamUtterance(
-        url="ws://stt/stream",
-        token=kwargs.pop("token", "secret"),
-        language="ja",
-        sample_rate=16000,
-        bitrate=24000,
-        connect=connect,
+        endpoint=StreamEndpoint("ws://stt/stream", kwargs.pop("token", "secret"), "ja", connect),
+        audio=StreamAudio(16000, 24000),
+        options=options,
         **kwargs,
     )
     utterance.start()
@@ -211,7 +212,7 @@ def test_connect_failure_raises_on_finish():
         raise OSError("refused")
 
     utterance = SttStreamUtterance(
-        url="ws://stt/stream", token="", language="ja", sample_rate=16000, bitrate=24000, connect=connect
+        endpoint=StreamEndpoint("ws://stt/stream", "", "ja", connect), audio=StreamAudio(16000, 24000)
     )
     utterance.start()
     utterance.feed(_pcm(0.1))
@@ -355,7 +356,7 @@ def test_close_before_connect_closes_new_connection():
         return ws
 
     utterance = SttStreamUtterance(
-        url="ws://stt/stream", token="", language="ja", sample_rate=16000, bitrate=24000, connect=connect
+        endpoint=StreamEndpoint("ws://stt/stream", "", "ja", connect), audio=StreamAudio(16000, 24000)
     )
     utterance.start()
     utterance.close()
@@ -375,7 +376,7 @@ def test_client_open_builds_utterance():
         seen["url"] = url
         return ws
 
-    client = SttStreamClient("http://stt:23000", "ja", "token", "16k", connect=connect)
+    client = SttStreamClient(StreamEndpoint("http://stt:23000", "token", "ja", connect), "16k")
     utterance = client.open(16000)
     utterance.feed(_pcm(0.1))
     assert utterance.finish(timeout=5) == "今日の天気は"
@@ -504,7 +505,7 @@ def test_backchannel_too_early_is_not_delivered():
 def test_client_passes_start_delay():
     """クライアントは、話し始めてから相槌を鳴らさない時間を発話へ渡す。"""
     ws = FakeWebSocket(on_end=_reply())
-    client = SttStreamClient("http://stt", "ja", connect=lambda url, **options: ws, backchannel_start_delay_ms=1500)
+    client = SttStreamClient(StreamEndpoint("http://stt", "", "ja", lambda url, **options: ws), options=StreamOptions(backchannel_start_delay_ms=1500))
     utterance = client.open(16000)
     assert utterance._backchannel_start_delay_ms == 1500
     utterance.feed(_pcm(0.1))
@@ -514,7 +515,7 @@ def test_client_passes_start_delay():
 
 def test_backchannel_log_and_summary(caplog):
     """届いた相槌を調査用JSONとログの両方へ残す。"""
-    utterance = SttStreamUtterance(url="ws://stt", token="", language="ja", sample_rate=16000, bitrate=24000)
+    utterance = SttStreamUtterance(endpoint=StreamEndpoint("ws://stt", "", "ja"), audio=StreamAudio(16000, 24000))
     utterance.feed(_pcm(3))
     with caplog.at_level("INFO"):
         utterance._handle_event({"type": "backchannel", "text": "うん", "offset_ms": 2500})
