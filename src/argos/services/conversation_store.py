@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -33,14 +34,14 @@ class ConversationStore:
             if isinstance(value, list)
         }
 
-    def save_histories(self, histories: dict[str, list[dict[str, Any]]]) -> None:
+    def save_histories(self, histories: Mapping[str, Sequence[Mapping[str, object]]]) -> None:
         """全スロット履歴を上限付きで保存する。"""
         if not self._enabled:
             return
         with self._lock:
             data = self._read()
             data["histories"] = {
-                key: messages[-self._max_messages :]
+                key: [dict(message) for message in messages[-self._max_messages :]]
                 for key, messages in histories.items()
             }
             self._write(data)

@@ -6,8 +6,7 @@ import logging
 import queue
 import threading
 import time
-from collections.abc import Callable, Iterable
-from typing import Any
+from collections.abc import Callable, Iterable, Mapping
 
 from argos.services.notice_speech import ERROR_PHRASES, PhraseStore, SpeechPlan, build_error_tone, build_plan, is_valid_wav
 
@@ -110,7 +109,7 @@ class NoticeSpeaker:
         if self._thread is not None:
             self._thread.join(timeout=3)
 
-    def submit(self, notice: dict[str, Any]) -> bool:
+    def submit(self, notice: Mapping[str, object]) -> bool:
         """通知を読み上げの順番待ちに入れる。受け付けたらTrueを返す。
 
         対象外の通知、直近に同じ内容を読み上げた通知は受け付けない。順番待ちがいっぱいなら、
