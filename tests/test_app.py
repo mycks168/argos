@@ -1658,8 +1658,8 @@ def test_wakeword_listener_starts_when_enabled(monkeypatch):
     started = []
 
     class FakeWakeWordListener:
-        def __init__(self, **kwargs):
-            self.kwargs = kwargs
+        def __init__(self, audio, detection, callbacks, recording, endpoint):
+            self.kwargs = {"audio": audio, "detection": detection, "recording": recording, "endpoint": endpoint}
 
         def start(self):
             started.append(self.kwargs)
@@ -1690,19 +1690,19 @@ def test_wakeword_listener_starts_when_enabled(monkeypatch):
     app._start_wakeword_listener()
 
     assert started
-    assert started[0]["listen_mode"] == "vad"
-    assert started[0]["model_dir"] == "/tmp/wakeword"
-    assert started[0]["threshold"] == 0.6
-    assert started[0]["capture_sample_rate"] == 48000
-    assert started[0]["pre_roll_seconds"] == 2.5
-    assert started[0]["min_actual_seconds"] == 0.3
-    assert started[0]["endpoint_mode"] == "vad"
-    assert started[0]["vad_model_path"] == "/tmp/silero.onnx"
-    assert started[0]["vad_threshold"] == 0.4
-    assert started[0]["vad_start_seconds"] == 0.24
-    assert started[0]["vad_min_silence_seconds"] == 1.2
-    assert started[0]["vad_check_seconds"] == 0.2
-    assert started[0]["score_log_path"] == "/tmp/argos/wakeword-score.log"
+    audio, detection = started[0]["audio"], started[0]["detection"]
+    recording, endpoint = started[0]["recording"], started[0]["endpoint"]
+    assert (detection.listen_mode, detection.model_dir, detection.threshold) == ("vad", "/tmp/wakeword", 0.6)
+    assert audio.capture_sample_rate == 48000
+    assert recording.pre_roll_seconds == 2.5
+    assert detection.min_actual_seconds == 0.3
+    assert endpoint.mode == "vad"
+    assert endpoint.vad_model_path == "/tmp/silero.onnx"
+    assert endpoint.vad_threshold == 0.4
+    assert endpoint.vad_start_seconds == 0.24
+    assert endpoint.vad_min_silence_seconds == 1.2
+    assert endpoint.vad_check_seconds == 0.2
+    assert detection.score_log_path == "/tmp/argos/wakeword-score.log"
 
 
 def test_wakeword_recording_reuses_existing_processing(monkeypatch, tmp_path):

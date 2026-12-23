@@ -14,40 +14,27 @@ import time
 import uuid
 import wave
 from collections import deque
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
-from argos.hardware.audio import AudioInputStream, AudioInputSubscription, stop_arecord
+from argos.hardware.audio import AudioInputSubscription, stop_arecord
 from argos.hardware.pcm16_resample import resample_pcm16
+from argos.services.wakeword.listener_settings import (
+    SAMPLE_RATE,
+    SpeechEndpoint,
+    UtteranceRecording,
+    WakeWordCallbacks,
+    WakeWordDetection,
+    WakeWordInput,
+)
 from argos.services.wakeword.onnx_session import create_cpu_session
 from argos.services.wakeword.streaming_scorer import StreamingWakeWordScorer
 
 if TYPE_CHECKING:
     from argos.array_types import FloatArray
     from argos.services.wakeword.vad import SileroVadModel
-
-
-class RecordingReadyCallback(Protocol):
-    """録音を終えたWAVを受け取る呼び出し先の形。"""
-
-    def __call__(self, wav_path: str, followup: bool = False) -> None:
-        """録音したWAVのパスを受け取る。"""
-
-
-class DetectedCallback(Protocol):
-    """検知を受けて、録音を始めてよいかを返す呼び出し先の形。"""
-
-    def __call__(self, followup: bool = False) -> bool | None:
-        """False を返すと録音を始めない。"""
-
-
-class RecordingAudioCallback(Protocol):
-    """録音中の音声を受け取る呼び出し先の形。"""
-
-    def __call__(self, data: bytes, pre_roll: bool = False) -> None:
-        """録音中の音声のかたまりを受け取る。"""
 
 
 class SpeechEmbedder(Protocol):
@@ -57,7 +44,6 @@ class SpeechEmbedder(Protocol):
         """96次元の音声埋め込みを返す。"""
 
 
-SAMPLE_RATE = 16000
 # 追いかけ受付窓を開いてから、発話として数え始めるまでの秒数。読み上げの残響を自分の発話と取り違えないため
 FOLLOWUP_SETTLE_SECONDS = 0.3
 log = logging.getLogger(__name__)
@@ -250,85 +236,81 @@ class WakeWordListener:
 
     def __init__(
         self,
-        devices: Iterable[str],
-        model_dir: str | Path,
-        threshold: float,
-        on_recording_ready: RecordingReadyCallback,
-        *,
-        listen_mode: str = "wakeword",
-        on_detected: DetectedCallback | None = None,
-        on_followup_expired: Callable[[], None] | None = None,
-        followup_seconds: float = 0.0,
-        audio_source: AudioInputStream | None = None,
-        should_continue_recording: Callable[[], bool] | None = None,
-        capture_sample_rate: int = SAMPLE_RATE,
-        interval_seconds: float = 0.25,
-        chunk_ms: int = 80,
-        record_min_seconds: float = 1.0,
-        record_max_seconds: float = 60.0,
-        record_silence_seconds: float = 1.0,
-        pre_roll_seconds: float = 3.0,
-        min_actual_seconds: float = 0.4,
-        silence_rms_threshold: float = 200.0,
-        endpoint_mode: str = "vad",
-        vad_model_path: str = "",
-        vad_threshold: float = 0.35,
-        vad_start_seconds: float = 0.16,
-        vad_min_silence_seconds: float = 1.5,
-        vad_check_seconds: float = 0.32,
-        score_log_path: str = "",
-        embedding_hef_path: str = "",
-        on_recording_audio: RecordingAudioCallback | None = None,
+        audio: WakeWordInput,
+        detection: WakeWordDetection,
+        callbacks: WakeWordCallbacks,
+        recording: UtteranceRecording | None = None,
+        endpoint: SpeechEndpoint | None = None,
     ) -> None:
         """監視対象デバイスと検知後録音の条件を保持する。
 
-        on_recording_audio を渡すと、検知後に録音する音声を、録りながら順に渡す
+        callbacks.on_recording_audio を渡すと、検知後に録音する音声を、録りながら順に渡す
         （stt-gateway へストリーミングで送るため）。検知より前の先読み分は
         pre_roll=True を付けて渡す。
         """
-        self._devices = tuple(device for device in devices if device)
+        recording = recording or UtteranceRecording()
+        endpoint = endpoint or SpeechEndpoint()
+        self._devices = tuple(device for device in audio.devices if device)
         if not self._devices:
             raise ValueError("ウェイクワード入力デバイス候補が空です")
-        self._model_dir = Path(model_dir).expanduser()
-        if listen_mode not in {"wakeword", "vad"}:
-            raise ValueError(f"未対応の音声受付モードです: {listen_mode}")
-        self._listen_mode = listen_mode
-        self._threshold = threshold
-        self._capture_sample_rate = max(1, int(capture_sample_rate))
-        self._on_recording_ready = on_recording_ready
-        self._on_detected = on_detected
+        if detection.listen_mode not in {"wakeword", "vad"}:
+            raise ValueError(f"未対応の音声受付モードです: {detection.listen_mode}")
+        self._capture_sample_rate = max(1, int(audio.capture_sample_rate))
+        self._audio_source = audio.audio_source
+        self._apply_detection(detection)
+        self._apply_callbacks(callbacks)
+        self._apply_recording(recording)
+        self._apply_endpoint(endpoint)
         # 最後に検知したときのスコア。正例の候補に、どれだけ確かな検知だったかを残すため。
         self.last_detected_score: float | None = None
-        self._on_followup_expired = on_followup_expired
-        self._on_recording_audio = on_recording_audio
-        self._followup_seconds = max(0.0, followup_seconds)
         # 追いかけ受付窓の締め切り時刻（monotonic）。0.0 は窓が閉じている状態。
         self._followup_deadline = 0.0
         # 発話として数え始める時刻と、窓を開く前に溜まった音声を捨てる必要があるか
         self._followup_listen_from = 0.0
         self._followup_reset_pending = False
-        self._audio_source = audio_source
-        self._should_continue_recording = should_continue_recording
-        self._interval_seconds = interval_seconds
-        self._chunk_ms = chunk_ms
-        self._record_min_seconds = record_min_seconds
-        self._record_max_seconds = record_max_seconds
-        self._record_silence_seconds = record_silence_seconds
-        self._pre_roll_seconds = pre_roll_seconds
-        self._min_actual_seconds = min_actual_seconds
-        self._silence_rms_threshold = silence_rms_threshold
-        self._endpoint_mode = endpoint_mode
-        self._vad_model_path = vad_model_path
-        self._vad_threshold = vad_threshold
-        self._vad_start_seconds = max(0.0, vad_start_seconds)
-        self._vad_min_silence_seconds = vad_min_silence_seconds
-        self._vad_check_seconds = vad_check_seconds
-        self._score_log_path = Path(score_log_path).expanduser() if score_log_path.strip() else None
-        self._embedding_hef_path = Path(embedding_hef_path).expanduser() if embedding_hef_path.strip() else ""
         self._vad_model: SileroVadModel | None = None
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._proc: subprocess.Popen[bytes] | None = None
+
+    def _apply_detection(self, detection: WakeWordDetection) -> None:
+        """ウェイクワードの見つけ方を取り込む。"""
+        self._model_dir = Path(detection.model_dir).expanduser()
+        self._listen_mode = detection.listen_mode
+        self._threshold = detection.threshold
+        self._interval_seconds = detection.interval_seconds
+        self._chunk_ms = detection.chunk_ms
+        self._min_actual_seconds = detection.min_actual_seconds
+        score_log_path = detection.score_log_path
+        self._score_log_path = Path(score_log_path).expanduser() if score_log_path.strip() else None
+        hef_path = detection.embedding_hef_path
+        self._embedding_hef_path = Path(hef_path).expanduser() if hef_path.strip() else ""
+
+    def _apply_callbacks(self, callbacks: WakeWordCallbacks) -> None:
+        """アプリへ知らせる先を取り込む。"""
+        self._on_recording_ready = callbacks.on_recording_ready
+        self._on_detected = callbacks.on_detected
+        self._on_followup_expired = callbacks.on_followup_expired
+        self._should_continue_recording = callbacks.should_continue_recording
+        self._on_recording_audio = callbacks.on_recording_audio
+
+    def _apply_recording(self, recording: UtteranceRecording) -> None:
+        """検知したあとの発話の録り方を取り込む。"""
+        self._record_min_seconds = recording.min_seconds
+        self._record_max_seconds = recording.max_seconds
+        self._record_silence_seconds = recording.silence_seconds
+        self._pre_roll_seconds = recording.pre_roll_seconds
+        self._silence_rms_threshold = recording.silence_rms_threshold
+        self._followup_seconds = max(0.0, recording.followup_seconds)
+
+    def _apply_endpoint(self, endpoint: SpeechEndpoint) -> None:
+        """発話の終わりの決め方を取り込む。"""
+        self._endpoint_mode = endpoint.mode
+        self._vad_model_path = endpoint.vad_model_path
+        self._vad_threshold = endpoint.vad_threshold
+        self._vad_start_seconds = max(0.0, endpoint.vad_start_seconds)
+        self._vad_min_silence_seconds = endpoint.vad_min_silence_seconds
+        self._vad_check_seconds = endpoint.vad_check_seconds
 
     def start(self) -> None:
         """バックグラウンドで監視を開始する。"""

@@ -120,7 +120,16 @@ from argos.services.wakeword.addressing import (
     OllamaAddressingJudge,
     last_conversation_turn,
 )
-from argos.services.wakeword.livekit import SAMPLE_RATE as WAKEWORD_SAMPLE_RATE
+from argos.services.wakeword.listener_settings import (
+    SAMPLE_RATE as WAKEWORD_SAMPLE_RATE,
+)
+from argos.services.wakeword.listener_settings import (
+    SpeechEndpoint,
+    UtteranceRecording,
+    WakeWordCallbacks,
+    WakeWordDetection,
+    WakeWordInput,
+)
 from argos.services.wakeword.verification import (
     RejectedUtterance,
     check_wakeword_utterance,
@@ -1190,35 +1199,46 @@ class ArgosApp:
         if not self._settings.wakeword.enabled or self._settings.dry_run:
             return
         try:
+            wakeword = self._settings.wakeword
             self._wakeword_listener = WakeWordListener(
-                devices=self._settings.audio.input_devices or (self._settings.audio.input_device,),
-                model_dir=self._settings.wakeword.model_dir,
-                listen_mode=self._settings.listen_mode,
-                embedding_hef_path=self._settings.wakeword.embedding_hef,
-                threshold=self._settings.wakeword.threshold,
-                audio_source=self._audio_input_stream,
-                should_continue_recording=self._should_continue_wakeword_recording,
-                capture_sample_rate=self._settings.wakeword.capture_sample_rate,
-                interval_seconds=self._settings.wakeword.interval_seconds,
-                chunk_ms=self._settings.wakeword.chunk_ms,
-                record_min_seconds=self._settings.wakeword.record_min_seconds,
-                record_max_seconds=self._settings.wakeword.record_max_seconds,
-                record_silence_seconds=self._settings.wakeword.record_silence_seconds,
-                pre_roll_seconds=self._settings.wakeword.pre_roll_seconds,
-                min_actual_seconds=self._settings.wakeword.min_actual_seconds,
-                silence_rms_threshold=self._settings.silence_rms_threshold,
-                endpoint_mode=self._settings.wakeword.endpoint_mode,
-                vad_model_path=self._settings.wakeword.vad_model_path,
-                vad_threshold=self._settings.wakeword.vad_threshold,
-                vad_start_seconds=self._settings.wakeword.vad_start_seconds,
-                vad_min_silence_seconds=self._settings.wakeword.vad_min_silence_seconds,
-                vad_check_seconds=self._settings.wakeword.vad_check_seconds,
-                score_log_path=self._settings.wakeword.score_log_path,
-                on_detected=self._on_wakeword_detected,
-                on_recording_ready=self._on_wakeword_recording_ready,
-                on_followup_expired=self._on_wakeword_followup_expired,
-                followup_seconds=self._settings.wakeword.followup_seconds,
-                on_recording_audio=self._on_wakeword_recording_audio if self._stt_stream is not None else None,
+                WakeWordInput(
+                    devices=self._settings.audio.input_devices or (self._settings.audio.input_device,),
+                    capture_sample_rate=wakeword.capture_sample_rate,
+                    audio_source=self._audio_input_stream,
+                ),
+                WakeWordDetection(
+                    model_dir=wakeword.model_dir,
+                    threshold=wakeword.threshold,
+                    listen_mode=self._settings.listen_mode,
+                    interval_seconds=wakeword.interval_seconds,
+                    chunk_ms=wakeword.chunk_ms,
+                    min_actual_seconds=wakeword.min_actual_seconds,
+                    score_log_path=wakeword.score_log_path,
+                    embedding_hef_path=wakeword.embedding_hef,
+                ),
+                WakeWordCallbacks(
+                    on_recording_ready=self._on_wakeword_recording_ready,
+                    on_detected=self._on_wakeword_detected,
+                    on_followup_expired=self._on_wakeword_followup_expired,
+                    should_continue_recording=self._should_continue_wakeword_recording,
+                    on_recording_audio=self._on_wakeword_recording_audio if self._stt_stream is not None else None,
+                ),
+                UtteranceRecording(
+                    min_seconds=wakeword.record_min_seconds,
+                    max_seconds=wakeword.record_max_seconds,
+                    silence_seconds=wakeword.record_silence_seconds,
+                    pre_roll_seconds=wakeword.pre_roll_seconds,
+                    silence_rms_threshold=self._settings.silence_rms_threshold,
+                    followup_seconds=wakeword.followup_seconds,
+                ),
+                SpeechEndpoint(
+                    mode=wakeword.endpoint_mode,
+                    vad_model_path=wakeword.vad_model_path,
+                    vad_threshold=wakeword.vad_threshold,
+                    vad_start_seconds=wakeword.vad_start_seconds,
+                    vad_min_silence_seconds=wakeword.vad_min_silence_seconds,
+                    vad_check_seconds=wakeword.vad_check_seconds,
+                ),
             )
             self._wakeword_listener.start()
             label = "VAD常時受付" if self._settings.listen_mode == "vad" else "ウェイクワード監視"

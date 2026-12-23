@@ -8,6 +8,13 @@ import pytest
 
 import argos.services.wakeword.livekit as livekit_module
 from argos.hardware.pcm16_resample import resample_pcm16
+from argos.services.wakeword.listener_settings import (
+    SpeechEndpoint,
+    UtteranceRecording,
+    WakeWordCallbacks,
+    WakeWordDetection,
+    WakeWordInput,
+)
 from argos.services.wakeword.livekit import (
     LiveKitWakeWordModel,
     WakeWordListener,
@@ -17,6 +24,44 @@ from argos.services.wakeword.livekit import (
     load_default_threshold,
 )
 from argos.services.wakeword.vad import detect_vad_segments, estimate_endpoint_from_vad
+
+_DETECTION_OPTIONS = {"listen_mode", "interval_seconds", "chunk_ms", "min_actual_seconds", "score_log_path", "embedding_hef_path"}
+_INPUT_OPTIONS = {"capture_sample_rate", "audio_source"}
+_CALLBACK_OPTIONS = {"on_detected", "on_followup_expired", "should_continue_recording", "on_recording_audio"}
+_RECORDING_OPTIONS = {
+    "record_min_seconds": "min_seconds",
+    "record_max_seconds": "max_seconds",
+    "record_silence_seconds": "silence_seconds",
+    "pre_roll_seconds": "pre_roll_seconds",
+    "silence_rms_threshold": "silence_rms_threshold",
+    "followup_seconds": "followup_seconds",
+}
+_ENDPOINT_OPTIONS = {
+    "endpoint_mode": "mode",
+    "vad_model_path": "vad_model_path",
+    "vad_threshold": "vad_threshold",
+    "vad_start_seconds": "vad_start_seconds",
+    "vad_min_silence_seconds": "vad_min_silence_seconds",
+    "vad_check_seconds": "vad_check_seconds",
+}
+
+
+def _listener(devices, model_dir, threshold, on_recording_ready, **options):
+    """設定項目の名前から、待ち受けの設定のまとまりを組み立てて作る。"""
+    def pick(names):
+        return {name: options[name] for name in names if name in options}
+
+    def rename(mapping):
+        return {field: options[name] for name, field in mapping.items() if name in options}
+
+    return WakeWordListener(
+        WakeWordInput(tuple(devices), **pick(_INPUT_OPTIONS)),
+        WakeWordDetection(model_dir, threshold, **pick(_DETECTION_OPTIONS)),
+        WakeWordCallbacks(on_recording_ready, **pick(_CALLBACK_OPTIONS)),
+        UtteranceRecording(**rename(_RECORDING_OPTIONS)),
+        SpeechEndpoint(**rename(_ENDPOINT_OPTIONS)),
+    )
+
 
 
 class _FixedScorer:
@@ -83,7 +128,7 @@ def test_load_default_threshold_falls_back(tmp_path):
 def test_wakeword_listener_writes_score_log(tmp_path):
     """指定されたファイルへ調査用スコアログを書き込む。"""
     log_path = tmp_path / "wakeword-score.log"
-    listener = WakeWordListener(
+    listener = _listener(
         devices=("mic",),
         model_dir="/tmp/model",
         threshold=0.5,
@@ -181,7 +226,7 @@ def test_wakeword_listener_records_after_detection(monkeypatch):
         def create_scorer(self):
             return _FixedScorer(0.9)
 
-    listener = WakeWordListener(
+    listener = _listener(
         devices=("mic",),
         model_dir="/tmp/model",
         threshold=0.5,
@@ -229,7 +274,7 @@ def test_vad_listen_mode_records_without_wakeword(monkeypatch):
         ready.append((path, followup))
         listener.stop()
 
-    listener = WakeWordListener(
+    listener = _listener(
         devices=("mic",),
         model_dir="/tmp/model",
         threshold=0.5,
@@ -256,7 +301,7 @@ def test_vad_listen_mode_records_without_wakeword(monkeypatch):
 def test_vad_listen_mode_rejects_unknown_mode():
     """音声受付モードのタイプミスは起動時に明示する。"""
     with np.testing.assert_raises_regex(ValueError, "未対応の音声受付モード"):
-        WakeWordListener(
+        _listener(
             devices=("mic",),
             model_dir="/tmp/model",
             threshold=0.5,
@@ -302,7 +347,7 @@ def test_wakeword_listener_clears_buffer_when_detection_ignored(monkeypatch):
             return False
         return True
 
-    listener = WakeWordListener(
+    listener = _listener(
         devices=("mic",),
         model_dir="/tmp/model",
         threshold=0.5,
@@ -361,7 +406,7 @@ def test_wakeword_listener_records_with_vad(monkeypatch):
             probabilities[:5] = 0.8
             return probabilities
 
-    listener = WakeWordListener(
+    listener = _listener(
         devices=("mic",),
         model_dir="/tmp/model",
         threshold=0.5,
@@ -423,7 +468,7 @@ def test_wakeword_listener_records_on_followup(monkeypatch):
         detected.append(followup)
         return True
 
-    listener = WakeWordListener(
+    listener = _listener(
         devices=("mic",),
         model_dir="/tmp/model",
         threshold=0.5,
@@ -450,7 +495,7 @@ def test_wakeword_listener_records_on_followup(monkeypatch):
 def test_wakeword_followup_expires_calls_callback():
     """締め切りを過ぎた追いかけ受付窓は on_followup_expired を呼んで閉じる。"""
     expired = []
-    listener = WakeWordListener(
+    listener = _listener(
         devices=("mic",),
         model_dir="/tmp/model",
         threshold=0.5,
@@ -469,7 +514,7 @@ def test_wakeword_followup_expires_calls_callback():
 
 def _followup_listener(detected):
     """追いかけ受付窓の判定だけを確かめるための待ち受けを作る。"""
-    return WakeWordListener(
+    return _listener(
         devices=("mic",),
         model_dir="/tmp/model",
         threshold=0.5,
@@ -510,7 +555,7 @@ def test_followup_ignores_loud_audio_until_reverb_settles():
 
 def test_arm_followup_noop_when_disabled():
     """followup_seconds が0なら arm_followup は窓を開かない。"""
-    listener = WakeWordListener(
+    listener = _listener(
         devices=("mic",),
         model_dir="/tmp/model",
         threshold=0.5,
@@ -532,7 +577,7 @@ def test_wakeword_listener_reports_open_failure(monkeypatch):
             return 1
 
     monkeypatch.setattr("argos.services.wakeword.livekit.subprocess.Popen", lambda *args, **kwargs: FakeFailedProc())
-    listener = WakeWordListener(("missing",), "/tmp/model", 0.5, lambda _path: None)
+    listener = _listener(("missing",), "/tmp/model", 0.5, lambda _path: None)
 
     try:
         listener._open_arecord()
@@ -585,7 +630,7 @@ def test_wakeword_listener_streams_recording_audio(monkeypatch, endpoint_mode):
             probabilities[:5] = 0.8
             return probabilities
 
-    listener = WakeWordListener(
+    listener = _listener(
         devices=("mic",),
         model_dir="/tmp/model",
         threshold=0.5,
@@ -619,7 +664,7 @@ def test_wakeword_listener_keeps_recording_when_audio_callback_fails(monkeypatch
     def broken(data, pre_roll=False):
         raise RuntimeError("送信先の失敗")
 
-    listener = WakeWordListener(
+    listener = _listener(
         devices=("mic",),
         model_dir="/tmp/model",
         threshold=0.5,
@@ -658,7 +703,7 @@ def test_next_score_waits_for_enough_audio_and_logs_best_score(monkeypatch):
 
 def test_handle_wake_word_ignored_by_app_resets_without_recording():
     """アプリ側が検知を無視したら、録音せずに採点器と前置きの音声を捨てる。"""
-    listener = WakeWordListener(
+    listener = _listener(
         devices=("mic",),
         model_dir="/tmp/model",
         threshold=0.5,
@@ -677,7 +722,7 @@ def test_handle_wake_word_ignored_by_app_resets_without_recording():
 
 def test_record_followup_skips_recording_when_app_declines():
     """追いかけ受付の発話でも、アプリ側が受け付けなければ録音しない。"""
-    listener = WakeWordListener(
+    listener = _listener(
         devices=("mic",),
         model_dir="/tmp/model",
         threshold=0.5,
