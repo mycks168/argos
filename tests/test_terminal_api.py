@@ -65,6 +65,12 @@ class FakeTerminalHandler:
         yield {"event": "slot", "text": f"{name}に切り替えました", "current": {"name": name}}
         yield {"event": "done", "text": ""}
 
+    def select_slot_events(self, name, provider, want_audio):
+        """選んだスロットと未読応答をイベントで返し、受け取った引数を残す。"""
+        self.select_request = (name, provider, want_audio)
+        yield {"event": "slot", "text": "", "current": {"name": name, "provider": provider}}
+        yield {"event": "done", "text": "未読です。"}
+
     def use_terminal_speech(self):
         """通知を受け取れる端末からの操作を数える。"""
         self.terminal_speech_uses = getattr(self, "terminal_speech_uses", 0) + 1
@@ -925,6 +931,92 @@ def test_app_terminal_slot_switch_without_audio_returns_text_only(monkeypatch):
     previous = list(app._terminal_switch_slot_events(False, True))
     assert [event["event"] for event in previous] == ["slot", "audio", "done"]
     assert previous[-1] == {"event": "done", "text": ""}
+
+
+def test_terminal_slot_select_streams_unread_response_to_the_selecting_screen():
+    """未読を受け取ると言って選んだ画面には、切替結果と未読応答をSSEで返す。言わなければJSONを返す。"""
+    handler = FakeTerminalHandler([])
+    server, base_url = _start_server(handler)
+    try:
+        body = json.dumps({"name": "作業", "provider": "codex", "receive_unread": True}).encode()
+        with _request(base_url + "/api/terminal/slots/select", method="POST", body=body, accept="text/event-stream, audio/wav") as response:
+            events = _read_sse_events(response)
+        assert [name for name, _ in events] == ["slot", "done"]
+        assert handler.select_request == ("作業", "codex", True)
+        plain = json.dumps({"name": "作業", "provider": "codex"}).encode()
+        with _request(base_url + "/api/terminal/slots/select", method="POST", body=plain) as response:
+            assert json.loads(response.read())["current"]["name"] == "作業"
+        with pytest.raises(HTTPError) as missing:
+            _request(base_url + "/api/terminal/slots/select", method="POST", body=json.dumps({"name": "作業"}).encode())
+        assert missing.value.code == 400
+    finally:
+        server.stop()
+
+
+def test_app_slot_select_plays_unread_response_only_on_the_selecting_screen(monkeypatch):
+    """画面で選んだときは、未読応答を選んだ画面向けに返して未読を消し、母艦や通知の受け口では鳴らさない。"""
+    _patch_app(monkeypatch)
+    app = ArgosApp(Settings(**{**_settings().__dict__, "dry_run": False}))
+    app._pending_slot_speech["antigravity\0次"] = "一文目。"
+    app._dashboard_state.set_slot_unread("次", "antigravity", True)
+    gateway = _TerminalGateway(app)
+    gateway.use_terminal_speech()
+    listener = gateway.subscribe_notices()
+
+    events = list(gateway.select_slot_events("次", "antigravity", True))
+
+    assert [event["event"] for event in events] == ["slot", "text", "audio", "done"]
+    assert events[0]["current"]["name"] == "次"
+    assert base64.b64decode(str(events[2]["data"])) == "正規化:一文目。".encode()
+    assert app._audio.played == []
+    assert listener.empty()
+    assert not app._dashboard_state.has_unread_slot("次")
+
+
+def test_app_slot_select_without_receiver_stays_silent(monkeypatch):
+    """結果を音で受け取らない選択（ほかの ARGOS など）では、どこでも鳴らさず、未読の印は消す。"""
+    _patch_app(monkeypatch)
+    app = ArgosApp(Settings(**{**_settings().__dict__, "dry_run": False}))
+    app._pending_slot_speech["antigravity\0次"] = "一文目。"
+    app._dashboard_state.set_slot_unread("次", "antigravity", True)
+    gateway = _TerminalGateway(app)
+    gateway.use_terminal_speech()
+    listener = gateway.subscribe_notices()
+
+    assert gateway.select_slot("次", "antigravity")["current"]["name"] == "次"
+
+    assert app._audio.played == []
+    assert listener.empty()
+    assert not app._dashboard_state.has_unread_slot("次")
+    assert app._pending_slot_speech == {}
+
+
+def test_app_muted_slot_switch_returns_text_without_audio(monkeypatch):
+    """ミュート中は、切替の案内も未読応答も音声にせず、本文だけを返す。未読は消す。"""
+    _patch_app(monkeypatch)
+    app = ArgosApp(Settings(**{**_settings().__dict__, "dry_run": False}))
+    app._speech.set_muted(True)
+    app._pending_slot_speech["antigravity\0次"] = "未読です。"
+    app._dashboard_state.set_slot_unread("次", "antigravity", True)
+
+    events = list(app._terminal_switch_slot_events(True, True))
+
+    assert [event["event"] for event in events] == ["slot", "text", "done"]
+    assert not app._dashboard_state.has_unread_slot("次")
+    previous = list(app._terminal_switch_slot_events(False, True))
+    assert [event["event"] for event in previous] == ["slot", "done"]
+
+
+def test_app_muted_does_not_send_unread_response_to_notice_listener(monkeypatch):
+    """ミュート中は、未読応答を通知の受け口へ送らない。"""
+    _patch_app(monkeypatch)
+    app = ArgosApp(Settings(**{**_settings().__dict__, "dry_run": False}))
+    listener = _TerminalGateway(app).subscribe_notices()
+    app._speech.set_muted(True)
+
+    app._publish_response_to_terminal("一文目。", "antigravity\0次")
+
+    assert listener.empty()
 
 
 def test_app_plays_notice_where_speech_was_last_used(monkeypatch):

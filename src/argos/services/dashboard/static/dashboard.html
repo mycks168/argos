@@ -1955,15 +1955,19 @@
         sessionResetButton.disabled = false;
       }
     }
+    // 選んだ画面で未読応答を聞けるよう、切替の結果を音声付きで受け取る（母艦や他の端末では鳴らさない）。
     async function selectAgentSlot(name, provider) {
-      const headers = {"Content-Type": "application/json"};
+      const headers = {"Content-Type": "application/json", Accept: "text/event-stream, audio/wav"};
       if (dashboardToken) headers.Authorization = `Bearer ${dashboardToken}`;
       const response = await fetch("/api/terminal/slots/select", {
         method: "POST",
         headers,
-        body: JSON.stringify({name, provider}),
+        body: JSON.stringify({name, provider, receive_unread: true}),
       });
       if (!response.ok) throw new Error(await response.text());
+      const slotKey = `${provider}\u0000${name}`;
+      slotAudio.select(slotKey);
+      if (response.body) await consumeVoiceTurnEvents(response.body, slotAudio.generation, slotKey);
       await refresh();
     }
     function setSlotMenuOpen(open) {
