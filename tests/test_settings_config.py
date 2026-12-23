@@ -4,8 +4,8 @@ import pytest
 import yaml
 
 from argos.services.dashboard.settings_config import (
-    load_settings_form,
     changed_setting_keys,
+    load_settings_form,
     needs_runner_restart,
     save_settings_form,
 )

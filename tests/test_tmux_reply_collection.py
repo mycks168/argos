@@ -11,6 +11,7 @@ from unittest.mock import Mock
 
 import pytest
 import requests
+from test_agent_runner import _settings
 
 from argos.config import AgentSlot, Settings
 from argos.services.agent.background_answers import BackgroundAnswer, BackgroundAnswers
@@ -21,7 +22,6 @@ from argos.services.agent.parent_replies import ParentReplies
 from argos.services.agent.runner import AgentJobStore, AgentRunner, AgentRunnerServer
 from argos.services.agent.tmux_reply_collector import TmuxReplyCollector
 from argos.services.agent.tmux_transport import TmuxSlotIdentity
-from test_agent_runner import _settings
 
 CollectionSetup = tuple[Settings, ClaudeTmuxClient, ClaudeTmuxState, ParentReplies, AgentJobStore]
 

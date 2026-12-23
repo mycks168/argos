@@ -13,8 +13,17 @@ import requests
 
 from argos.config import AgentSlot, load_settings
 from argos.services.agent.console_protocol import (
-    CloseConsole, ConnectionId, ConsoleAck, ConsoleCommand, ConsoleOpened, ConsoleRead, ConsoleResponse,
-    OpenConsole, ReadConsole, ResizeConsole, WriteConsole,
+    CloseConsole,
+    ConnectionId,
+    ConsoleAck,
+    ConsoleCommand,
+    ConsoleOpened,
+    ConsoleRead,
+    ConsoleResponse,
+    OpenConsole,
+    ReadConsole,
+    ResizeConsole,
+    WriteConsole,
 )
 from argos.services.agent.console_registry import ConsoleRegistry
 from argos.services.agent.remote_console import RemoteConsole, remote_execution_mode

@@ -8,7 +8,11 @@ import time
 import pytest
 
 from argos.hardware import audio_priority
-from argos.hardware.audio_priority import PriorityStreamWatcher, StreamActivityTracker, iter_json_elements
+from argos.hardware.audio_priority import (
+    PriorityStreamWatcher,
+    StreamActivityTracker,
+    iter_json_elements,
+)
 
 
 def node(node_id, app="Waydroid", media_class="Stream/Output/Audio", state=None, with_props=True):

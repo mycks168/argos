@@ -3,6 +3,7 @@
 import threading
 
 from argos.hardware import bluetooth_media
+from argos.hardware.evdev_keys import EVENT
 
 
 def _input():
@@ -62,7 +63,7 @@ def test_read_device_decodes_events_and_does_not_handle_volume(monkeypatch, tmp_
     """Linux入力イベントを読み、音量キーはOSへ任せる。"""
     device, events = _input()
     data = b"".join(
-        bluetooth_media._EVENT.pack(0, 0, 1, code, value)
+        EVENT.pack(0, 0, 1, code, value)
         for code, value in ((164, 1), (115, 1), (164, 0))
     )
     path = tmp_path / "events"
@@ -78,7 +79,7 @@ def test_read_device_cancels_recording_on_disconnect(tmp_path):
     """押下中に接続が切れたら録音を破棄する。"""
     device, events = _input()
     path = tmp_path / "events"
-    path.write_bytes(bluetooth_media._EVENT.pack(0, 0, 1, 164, 1))
+    path.write_bytes(EVENT.pack(0, 0, 1, 164, 1))
 
     device._read_device(path)
 

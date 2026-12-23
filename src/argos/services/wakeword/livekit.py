@@ -18,7 +18,8 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
-from argos.hardware.audio import AudioInputStream, AudioInputSubscription
+from argos.hardware.audio import AudioInputStream, AudioInputSubscription, stop_arecord
+from argos.hardware.pcm16_resample import resample_pcm16
 from argos.services.wakeword.onnx_session import create_cpu_session
 from argos.services.wakeword.streaming_scorer import StreamingWakeWordScorer
 
@@ -683,14 +684,7 @@ class WakeWordListener:
         """arecordプロセスを停止する。"""
         proc = self._proc
         self._proc = None
-        if proc is None or proc.poll() is not None:
-            return
-        try:
-            proc.send_signal(signal.SIGINT)
-            proc.wait(timeout=1)
-        except (OSError, subprocess.TimeoutExpired):
-            proc.kill()
-            proc.wait(timeout=1)
+        stop_arecord(proc)
 
 
 class _WakeWordInputStream:
@@ -735,7 +729,7 @@ class _ArecordWakeWordInputStream(_WakeWordInputStream):
         data = self._proc.stdout.read(self._bytes_per_chunk) if self._proc.stdout else b""
         if not data:
             raise RuntimeError("arecordの音声ストリームが終了しました")
-        return _resample_pcm16(data, self._capture_sample_rate, SAMPLE_RATE)
+        return resample_pcm16(data, self._capture_sample_rate, SAMPLE_RATE)
 
     def close(self) -> None:
         """専用arecordプロセスを停止する。"""
@@ -770,32 +764,6 @@ def _pcm16_samples(data: bytes) -> tuple[int, ...]:
     if sample_count <= 0:
         return ()
     return struct.unpack(f"<{sample_count}h", data[: sample_count * 2])
-
-
-def _resample_pcm16(data: bytes, from_rate: int, to_rate: int) -> bytes:
-    """PCM16音声をモデル入力用のサンプルレートへ変換する。"""
-    if from_rate == to_rate:
-        return data
-    import numpy as np
-
-    samples = np.frombuffer(data[: len(data) - (len(data) % 2)], dtype="<i2")
-    if samples.size == 0:
-        return b""
-    if from_rate > to_rate and from_rate % to_rate == 0:
-        ratio = from_rate // to_rate
-        usable = (samples.size // ratio) * ratio
-        if usable <= 0:
-            return b""
-        downsampled = samples[:usable].reshape(-1, ratio).mean(axis=1)
-        downsampled_bytes: bytes = np.clip(downsampled, -32768, 32767).astype("<i2").tobytes()
-        return downsampled_bytes
-    duration = samples.size / float(from_rate)
-    target_size = max(1, int(round(duration * to_rate)))
-    source_index = np.linspace(0, samples.size - 1, num=samples.size, dtype=np.float32)
-    target_index = np.linspace(0, samples.size - 1, num=target_size, dtype=np.float32)
-    converted = np.interp(target_index, source_index, samples.astype(np.float32))
-    converted_bytes: bytes = np.clip(converted, -32768, 32767).astype("<i2").tobytes()
-    return converted_bytes
 
 
 def _pcm16_frames_to_float(frames: list[bytes]) -> FloatArray:

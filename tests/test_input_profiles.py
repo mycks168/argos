@@ -1,7 +1,6 @@
 """製品ID別の共通入力設定とLinux入力監視を検証する。"""
 
 import json
-import os
 import threading
 from pathlib import Path
 

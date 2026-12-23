@@ -4,7 +4,6 @@ import os
 from unittest.mock import Mock
 
 import pytest
-
 from test_terminal_api import FakeTerminalHandler, _start_server
 
 

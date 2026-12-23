@@ -3,20 +3,20 @@ import time
 import wave
 from collections import deque
 
-import pytest
 import numpy as np
+import pytest
 
+import argos.services.wakeword.livekit as livekit_module
+from argos.hardware.pcm16_resample import resample_pcm16
 from argos.services.wakeword.livekit import (
     LiveKitWakeWordModel,
     WakeWordListener,
     _pcm16_frames_to_float,
     _pcm16_rms,
     _pcm16_samples,
-    _resample_pcm16,
     load_default_threshold,
 )
 from argos.services.wakeword.vad import detect_vad_segments, estimate_endpoint_from_vad
-import argos.services.wakeword.livekit as livekit_module
 
 
 class _FixedScorer:
@@ -117,7 +117,7 @@ def test_resample_pcm16_downsamples_48k_to_16k():
     """48kHzのPCM16を16kHzへ落とす。"""
     data = b"".join(int(value).to_bytes(2, "little", signed=True) for value in (0, 3, 6, 9, 12, 15))
 
-    converted = _resample_pcm16(data, 48000, 16000)
+    converted = resample_pcm16(data, 48000, 16000)
 
     assert _pcm16_samples(converted) == (3, 12)
 

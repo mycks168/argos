@@ -15,6 +15,8 @@ from collections.abc import Generator
 from dataclasses import dataclass
 from pathlib import Path
 
+from typing_extensions import override
+
 from argos.config import (
     AgentSlot,
     Settings,
@@ -23,6 +25,7 @@ from argos.config import (
     resolve_agent_slot_model,
 )
 from argos.services.agent.session_store import SlotSessionStore, slot_key
+from argos.services.agent.slot_conversations import SlotConversationClient
 
 log = logging.getLogger(__name__)
 
@@ -69,7 +72,7 @@ def _slot_key(slot: AgentSlot) -> str:
     return slot_key(slot)
 
 
-class ClaudeCliClient:
+class ClaudeCliClient(SlotConversationClient[ClaudeConversation]):
     """claude コマンドの非対話実行（-p）を用いて対話を行うクライアントクラス。"""
 
     def __init__(self, settings: Settings) -> None:
@@ -78,9 +81,8 @@ class ClaudeCliClient:
         Args:
             settings: ARGOS設定
         """
-        self._settings = settings
+        super().__init__(settings, [])
         self._store = ClaudeSessionStore(_session_store_path(settings))
-        self._conversations: list[ClaudeConversation] = []
         for slot in settings.agent.slots:
             if slot.provider.lower() not in {"claude", "claudecode"}:
                 raise ValueError(f"Claudeクライアントでは扱えないスロットです: {slot.name} provider={slot.provider}")
@@ -94,42 +96,8 @@ class ClaudeCliClient:
                 bool(session_id),
             )
             self._conversations.append(ClaudeConversation(slot=slot, session_id=session_id))
-        self._index = 0
 
-    @property
-    def current_name(self) -> str:
-        """現在の会話スロット名を返す。"""
-        return self._conversations[self._index].slot.name
-
-    @property
-    def current_provider(self) -> str:
-        """現在の会話スロットのprovider名を返す。"""
-        return self._conversations[self._index].slot.provider
-
-    @property
-    def current_model(self) -> str:
-        """現在スロットで指定するモデルを返す。"""
-        return resolve_agent_slot_model(self._settings, self._conversations[self._index].slot)
-
-    def next_slot(self) -> str:
-        """次の会話スロットへ切り替え、名前を返す。
-
-        Returns:
-            切り替え後のスロット名
-        """
-        self._index = (self._index + 1) % len(self._conversations)
-        return self.current_name
-
-    def ask(self, prompt: str) -> str:
-        """現在の会話スロットへプロンプトを送り、最終応答を返す。
-
-        Args:
-            prompt: 送信するプロンプト
-        Returns:
-            エージェントからの最終応答テキスト
-        """
-        return "".join(self.ask_stream(prompt))
-
+    @override
     def ask_stream(self, prompt: str) -> Generator[str, None, None]:
         """現在の会話スロットへプロンプトを送り、応答の差分を順次生成して返す。
 

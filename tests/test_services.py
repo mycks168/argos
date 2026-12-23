@@ -2,7 +2,6 @@ import json
 import sys
 import types
 import wave
-from pathlib import Path
 
 from argos.hardware.audio import check_audio_level
 from argos.services.stt.gateway import SttGatewayClient

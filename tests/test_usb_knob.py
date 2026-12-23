@@ -4,6 +4,7 @@ import struct
 import threading
 
 from argos.hardware import usb_knob
+from argos.hardware.evdev_keys import EVENT
 
 
 class Clock:
@@ -130,7 +131,7 @@ def test_read_device_decodes_events_and_reports_disconnect(tmp_path):
     """Linux入力イベントを読み、キー以外は無視し、読み終えたら切断を知らせる。"""
     knob, events = _input()
     data = b"".join(
-        usb_knob._EVENT.pack(0, 0, kind, code, value)
+        EVENT.pack(0, 0, kind, code, value)
         for kind, code, value in ((2, 8, 1), (1, usb_knob.KEY_VOLUMEUP, 1), (0, 0, 0), (1, usb_knob.KEY_MUTE, 1))
     )
     path = tmp_path / "events"

@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import io
 import math
 import struct
-import wave
+
+from argos.hardware.pcm16_wav import clamp_pcm16, encode_mono_pcm16_wav
 
 
 def build_startup_chime(sample_rate: int = 48000) -> bytes:
@@ -30,14 +30,8 @@ def build_startup_chime(sample_rate: int = 48000) -> bytes:
         tone += 0.13 * math.sin(2 * math.pi * 130.81 * t) * pad_envelope
         tone += 0.1 * math.sin(2 * math.pi * 196.0 * t) * pad_envelope
         sample = int(9000 * global_fade * tone)
-        frames.extend(struct.pack("<h", max(-32768, min(32767, sample))))
-    with io.BytesIO() as buffer:
-        with wave.open(buffer, "wb") as wav_file:
-            wav_file.setnchannels(1)
-            wav_file.setsampwidth(2)
-            wav_file.setframerate(sample_rate)
-            wav_file.writeframes(bytes(frames))
-        return buffer.getvalue()
+        frames.extend(struct.pack("<h", clamp_pcm16(sample)))
+    return encode_mono_pcm16_wav(bytes(frames), sample_rate)
 
 
 def build_alarm_sound(sample_rate: int = 48000, repeats: int = 3) -> bytes:
@@ -66,14 +60,8 @@ def build_alarm_sound(sample_rate: int = 48000, repeats: int = 3) -> bytes:
                     + 0.45 * math.sin(2 * math.pi * frequency * 2 * t)
                     + 0.25 * math.sin(2 * math.pi * frequency * 3 * t))
             sample = int(22500 * edge * tone)
-        frames.extend(struct.pack("<h", max(-32768, min(32767, sample))))
-    with io.BytesIO() as buffer:
-        with wave.open(buffer, "wb") as wav_file:
-            wav_file.setnchannels(1)
-            wav_file.setsampwidth(2)
-            wav_file.setframerate(sample_rate)
-            wav_file.writeframes(bytes(frames))
-        return buffer.getvalue()
+        frames.extend(struct.pack("<h", clamp_pcm16(sample)))
+    return encode_mono_pcm16_wav(bytes(frames), sample_rate)
 
 
 def build_auth_warning_tone(sample_rate: int = 48000) -> bytes:
@@ -87,14 +75,8 @@ def build_auth_warning_tone(sample_rate: int = 48000) -> bytes:
         fade = min(t / 0.04, 1.0) * min((duration_seconds - t) / 0.12, 1.0)
         tone = math.sin(2 * math.pi * 740.0 * t) + 0.35 * math.sin(2 * math.pi * 988.0 * t)
         sample = int(7000 * fade * pulse * tone)
-        frames.extend(struct.pack("<h", max(-32768, min(32767, sample))))
-    with io.BytesIO() as buffer:
-        with wave.open(buffer, "wb") as wav_file:
-            wav_file.setnchannels(1)
-            wav_file.setsampwidth(2)
-            wav_file.setframerate(sample_rate)
-            wav_file.writeframes(bytes(frames))
-        return buffer.getvalue()
+        frames.extend(struct.pack("<h", clamp_pcm16(sample)))
+    return encode_mono_pcm16_wav(bytes(frames), sample_rate)
 
 
 def _voice_envelope(t: float, start: float, duration: float, attack: float, release: float) -> float:

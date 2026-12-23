@@ -9,10 +9,13 @@ from pathlib import Path
 import pytest
 
 from argos.services.agent.claude_tmux_events import (
-    MAX_EVENT_BYTES, MAX_JOURNAL_BYTES, read_events, record_event,
+    MAX_EVENT_BYTES,
+    MAX_JOURNAL_BYTES,
+    read_events,
+    record_event,
 )
-from argos.tools.claude_tmux_hook import main
 from argos.tools import claude_tmux_hook
+from argos.tools.claude_tmux_hook import main
 
 
 def test_roundtrip(tmp_path: Path) -> None:

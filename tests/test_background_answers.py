@@ -1,7 +1,7 @@
 """子の回答が通常入力を塞がず、重複・別世代・切断に耐えることを確認する。"""
 
-import json
 import io
+import json
 import sys
 from pathlib import Path
 

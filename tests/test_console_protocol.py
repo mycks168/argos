@@ -5,8 +5,14 @@ import base64
 import pytest
 
 from argos.services.agent.console_protocol import (
-    CloseConsole, OpenConsole, ReadConsole, ResizeConsole, WriteConsole,
-    ObservedTerminalInput, parse_console_command, split_terminal_input,
+    CloseConsole,
+    ObservedTerminalInput,
+    OpenConsole,
+    ReadConsole,
+    ResizeConsole,
+    WriteConsole,
+    parse_console_command,
+    split_terminal_input,
 )
 
 

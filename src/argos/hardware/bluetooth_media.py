@@ -3,16 +3,13 @@
 from __future__ import annotations
 
 import logging
-import os
-import select
-import struct
 import threading
 from collections.abc import Callable
 from pathlib import Path
 
+from argos.hardware.evdev_keys import read_key_events
+
 log = logging.getLogger(__name__)
-_EVENT = struct.Struct("@llHHi")
-_EV_KEY = 1
 _PLAY_PAUSE = 164
 _NEXT = 163
 _PREVIOUS = 165
@@ -75,29 +72,20 @@ class BluetoothMediaInput:
 
     def _read_device(self, path: Path) -> None:
         """機器が切断されるか終了するまで入力イベントを読む。"""
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
-        try:
-            self._on_connection_change(True)
-            pending = b""
-            while not self._shutdown.is_set():
-                readable, _, _ = select.select([fd], [], [], 1)
-                if not readable:
-                    continue
-                chunk = os.read(fd, _EVENT.size * 32)
-                if not chunk:
-                    break
-                pending += chunk
-                while len(pending) >= _EVENT.size:
-                    _, _, kind, code, value = _EVENT.unpack_from(pending)
-                    pending = pending[_EVENT.size :]
-                    if kind == _EV_KEY:
-                        self._handle_key(code, value)
-        finally:
-            os.close(fd)
-            self._on_connection_change(False)
-            if self._pressed:
-                self._pressed = False
-                self._on_cancel()
+        read_key_events(
+            path,
+            self._shutdown,
+            self._handle_key,
+            on_open=lambda: self._on_connection_change(True),
+            on_close=self._handle_disconnected,
+        )
+
+    def _handle_disconnected(self) -> None:
+        """切断を伝え、押したまま切れたボタンは取り消しにする。"""
+        self._on_connection_change(False)
+        if self._pressed:
+            self._pressed = False
+            self._on_cancel()
 
     def _run(self) -> None:
         """Bluetooth再接続時にイベントデバイスを探し直す。"""

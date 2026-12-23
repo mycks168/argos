@@ -9,6 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from test_antigravity_cli import _settings
 
 from argos.config import AgentSlot
 from argos.services.agent.client import create_provider_client
@@ -20,7 +21,6 @@ from argos.services.antigravity.stream import (
     _strip_io_args,
     parse_go_duration,
 )
-from test_antigravity_cli import _settings
 
 # 偽 agy: 引数を記録し、init と各ターンのイベントを stream-json で返す
 FAKE_AGY = textwrap.dedent(

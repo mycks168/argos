@@ -1,6 +1,11 @@
 from argos.config import AgentSlot, Settings
 from argos.services.agent import create_agent_client
-from argos.services.agent.client import RoutedAgentClient, SystemPromptAgentClient, SystemPromptStateStore, build_agent_prompt
+from argos.services.agent.client import (
+    RoutedAgentClient,
+    SystemPromptAgentClient,
+    SystemPromptStateStore,
+    build_agent_prompt,
+)
 
 
 def _settings() -> Settings:

@@ -4,7 +4,10 @@ from datetime import datetime, timezone
 
 import pytest
 
-from argos.services.wakeword.candidates import save_false_positive_candidate, save_positive_candidate
+from argos.services.wakeword.candidates import (
+    save_false_positive_candidate,
+    save_positive_candidate,
+)
 
 SAMPLE_RATE_HZ = 16000
 

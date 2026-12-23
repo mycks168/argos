@@ -10,15 +10,14 @@ import numpy as np
 import pytest
 
 import argos.services.stt.stream as stream_module
-
 from argos.services.stt.stream import (
     ARGOS_ACK_OPTIONS,
-    build_start_options,
     OpusPacketEncoder,
     SttStreamClient,
     SttStreamError,
     SttStreamUtterance,
     _resample_pcm16,
+    build_start_options,
     parse_bitrate,
     stream_url,
 )

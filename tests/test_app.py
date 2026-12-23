@@ -1,7 +1,7 @@
-import time
 import json
 import logging
 import tempfile
+import time
 import wave
 from contextlib import contextmanager
 from dataclasses import replace as dataclasses_replace
@@ -11,7 +11,11 @@ import pytest
 from argos.config import AgentSlot, Settings
 from argos.core.app import ArgosApp, CodexProgressAnnouncer
 from argos.services.auth import hash_keyword
-from argos.services.wakeword.addressing import AddressingDecision, ConversationTurn, OllamaAddressingJudge
+from argos.services.wakeword.addressing import (
+    AddressingDecision,
+    ConversationTurn,
+    OllamaAddressingJudge,
+)
 
 
 class FakeTimer:

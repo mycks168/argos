@@ -6,8 +6,17 @@ import pytest
 import requests
 
 from argos.core import android_notice_watcher as watcher_module
-from argos.core.android_notice_watcher import AndroidNoticeWatcher, clean_text, fetch_dumpsys
-from argos.services.android_notice.parser import AndroidMessage, AndroidNotification, parse_messages, parse_notifications
+from argos.core.android_notice_watcher import (
+    AndroidNoticeWatcher,
+    clean_text,
+    fetch_dumpsys,
+)
+from argos.services.android_notice.parser import (
+    AndroidMessage,
+    AndroidNotification,
+    parse_messages,
+    parse_notifications,
+)
 from argos.services.android_notice.rules import (
     DEFAULT_APPS,
     AndroidApp,

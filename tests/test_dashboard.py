@@ -1,7 +1,7 @@
 import json
 import os
-from pathlib import Path
 from http.client import HTTPConnection
+from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 

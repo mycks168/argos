@@ -10,6 +10,8 @@ from collections.abc import Generator
 from dataclasses import dataclass
 from pathlib import Path
 
+from typing_extensions import override
+
 from argos.config import (
     AgentSlot,
     Settings,
@@ -18,6 +20,7 @@ from argos.config import (
     resolve_agent_slot_model,
 )
 from argos.services.agent.session_store import SlotSessionStore, slot_key
+from argos.services.agent.slot_conversations import SlotConversationClient
 
 log = logging.getLogger(__name__)
 SESSION_ID_PATTERN = re.compile(r"session[ _-]?id\s*[:=]\s*([A-Za-z0-9_.:-]+)", re.IGNORECASE)
@@ -46,14 +49,13 @@ def _slot_key(slot: AgentSlot) -> str:
     return slot_key(slot)
 
 
-class HermesCliClient:
+class HermesCliClient(SlotConversationClient[HermesConversation]):
     """Hermes Agent CLI を使って対話する。"""
 
     def __init__(self, settings: Settings) -> None:
         """設定から会話スロットを初期化する。"""
-        self._settings = settings
+        super().__init__(settings, [])
         self._store = HermesSessionStore(Path(settings.agent.state_path).expanduser())
-        self._conversations: list[HermesConversation] = []
         for slot in settings.agent.slots:
             if slot.provider.lower() != "hermes":
                 raise ValueError(f"Hermesクライアントでは扱えないスロットです: {slot.name} provider={slot.provider}")
@@ -63,32 +65,8 @@ class HermesCliClient:
                 log.warning("Hermes resume用ではないsession IDを無視します: slot=%s value=%s", slot.name, stored_session_id)
                 self._store.clear(_slot_key(slot))
             self._conversations.append(HermesConversation(slot=slot, session_id=session_id))
-        self._index = 0
 
-    @property
-    def current_name(self) -> str:
-        """現在の会話スロット名を返す。"""
-        return self._conversations[self._index].slot.name
-
-    @property
-    def current_provider(self) -> str:
-        """現在の会話スロットのprovider名を返す。"""
-        return self._conversations[self._index].slot.provider
-
-    @property
-    def current_model(self) -> str:
-        """現在スロットで指定するモデルを返す。"""
-        return resolve_agent_slot_model(self._settings, self._conversations[self._index].slot)
-
-    def next_slot(self) -> str:
-        """次の会話スロットへ切り替え、名前を返す。"""
-        self._index = (self._index + 1) % len(self._conversations)
-        return self.current_name
-
-    def ask(self, prompt: str) -> str:
-        """現在の会話スロットへプロンプトを送り、最終応答を返す。"""
-        return "".join(self.ask_stream(prompt))
-
+    @override
     def ask_stream(self, prompt: str) -> Generator[str, None, None]:
         """現在の会話スロットへプロンプトを送り、応答を返す。"""
         conversation = self._conversations[self._index]

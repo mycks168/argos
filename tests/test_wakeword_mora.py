@@ -1,4 +1,10 @@
-from argos.services.wakeword.mora import GEMINATE_MARK, MORAIC_NASAL_MARK, Mora, is_all_hiragana, split_moras
+from argos.services.wakeword.mora import (
+    GEMINATE_MARK,
+    MORAIC_NASAL_MARK,
+    Mora,
+    is_all_hiragana,
+    split_moras,
+)
 
 
 def test_split_moras_reads_vowels_from_character_names():

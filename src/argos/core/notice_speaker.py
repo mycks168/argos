@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import queue
 import threading
@@ -16,7 +17,6 @@ from argos.services.notice_speech import (
     build_plan,
     is_valid_wav,
 )
-import contextlib
 
 log = logging.getLogger(__name__)
 

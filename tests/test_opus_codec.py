@@ -6,7 +6,12 @@ import wave
 
 import pytest
 
-from argos.services.opus_codec import OpusCodecError, decode_audio_to_wav, decode_opus_to_wav, encode_wav_to_opus
+from argos.services.opus_codec import (
+    OpusCodecError,
+    decode_audio_to_wav,
+    decode_opus_to_wav,
+    encode_wav_to_opus,
+)
 
 pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg が必要")
 

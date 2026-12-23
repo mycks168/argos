@@ -17,6 +17,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from argos.hardware.pcm16_wav import clamp_pcm16, encode_mono_pcm16_wav
+
 # エラー通知の発信元ごとの、読み上げる決まった言葉。
 # ここにない発信元のエラーは読み上げない。代替手段で動き続けたVOICEVOXやstt-gatewayの失敗や、
 # エージェントの失敗（別に読み上げる）を、二重に知らせないため。
@@ -187,11 +189,5 @@ def build_error_tone(sample_rate: int = 48000) -> bytes:
             t = index / sample_rate
             envelope = min(t / 0.01, 1.0) * min((length - t) / 0.05, 1.0)
             sample = int(9000 * envelope * math.sin(2 * math.pi * frequency * t))
-            frames.extend(struct.pack("<h", max(-32768, min(32767, sample))))
-    with io.BytesIO() as buffer:
-        with wave.open(buffer, "wb") as wav_file:
-            wav_file.setnchannels(1)
-            wav_file.setsampwidth(2)
-            wav_file.setframerate(sample_rate)
-            wav_file.writeframes(bytes(frames))
-        return buffer.getvalue()
+            frames.extend(struct.pack("<h", clamp_pcm16(sample)))
+    return encode_mono_pcm16_wav(bytes(frames), sample_rate)

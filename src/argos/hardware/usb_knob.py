@@ -7,17 +7,15 @@
 from __future__ import annotations
 
 import logging
-import os
-import select
 import struct
 import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
 
+from argos.hardware.evdev_keys import read_key_events
+
 log = logging.getLogger(__name__)
-_EVENT = struct.Struct("@llHHi")
-_EV_KEY = 1
 KEY_MUTE = 113
 KEY_VOLUMEDOWN = 114
 KEY_VOLUMEUP = 115
@@ -126,25 +124,7 @@ class UsbKnobInput:
 
     def _read_device(self, path: Path) -> None:
         """機器が抜かれるか終了するまで入力イベントを読む。"""
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
-        try:
-            pending = b""
-            while not self._shutdown.is_set():
-                readable, _, _ = select.select([fd], [], [], 1)
-                if not readable:
-                    continue
-                chunk = os.read(fd, _EVENT.size * 32)
-                if not chunk:
-                    break
-                pending += chunk
-                while len(pending) >= _EVENT.size:
-                    _, _, kind, code, value = _EVENT.unpack_from(pending)
-                    pending = pending[_EVENT.size :]
-                    if kind == _EV_KEY:
-                        self._handle_key(code, value)
-        finally:
-            os.close(fd)
-            self._on_disconnect()
+        read_key_events(path, self._shutdown, self._handle_key, on_close=self._on_disconnect)
 
     def _run(self) -> None:
         """抜き差しのたびにイベントデバイスを探し直す。"""

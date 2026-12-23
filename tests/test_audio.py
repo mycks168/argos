@@ -1,5 +1,5 @@
-import threading
 import os
+import threading
 import wave
 from io import BytesIO
 from pathlib import Path
@@ -11,10 +11,10 @@ from argos.hardware.audio import (
     StreamRecorder,
     _pad_wav_silence,
     _repair_wav_header,
-    _resample_pcm16,
     cleanup_stale_recordings,
     select_available_input_device,
 )
+from argos.hardware.pcm16_resample import resample_pcm16
 
 
 class FakeProc:
@@ -176,7 +176,7 @@ def test_audio_input_stream_resamples_before_publish(monkeypatch):
     subscription = stream.subscribe()
     data = b"".join(int(value).to_bytes(2, "little", signed=True) for value in (0, 3, 6, 9, 12, 15))
 
-    stream._publish(_resample_pcm16(data, 48000, 16000))
+    stream._publish(resample_pcm16(data, 48000, 16000))
 
     assert subscription.read(timeout=0.01) == b"\x03\x00\x0c\x00"
     subscription.close()

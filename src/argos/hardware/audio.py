@@ -21,6 +21,7 @@ from typing import Protocol
 
 from typing_extensions import override
 
+from argos.hardware.pcm16_resample import resample_pcm16
 from argos.hardware.pcm16_wav import read_pcm16_wav
 
 WAV_PATH = "/tmp/argos/utterance.wav"
@@ -30,6 +31,7 @@ STT_LEADING_SILENCE_SECONDS = 0.2
 STT_TRAILING_SILENCE_SECONDS = 0.5
 # 再生中の音量変更を反映する単位。小さいほど反映が早く、大きいほど書き込みの回数が減る。
 STREAMING_CHUNK_FRAMES = 2048
+ARECORD_STOP_TIMEOUT_SECONDS = 1
 log = logging.getLogger(__name__)
 
 
@@ -187,7 +189,7 @@ class AudioInputStream:
                 data = proc.stdout.read(bytes_per_chunk) if proc.stdout else b""
                 if not data:
                     raise RuntimeError("共有マイク入力の音声ストリームが終了しました")
-                model_data = _resample_pcm16(data, self._capture_sample_rate, self._output_sample_rate)
+                model_data = resample_pcm16(data, self._capture_sample_rate, self._output_sample_rate)
                 self._publish(model_data)
         finally:
             self._stop_process()
@@ -232,14 +234,19 @@ class AudioInputStream:
         """arecordプロセスを停止する。"""
         proc = self._proc
         self._proc = None
-        if proc is None or proc.poll() is not None:
-            return
-        try:
-            proc.send_signal(signal.SIGINT)
-            proc.wait(timeout=1)
-        except (OSError, subprocess.TimeoutExpired):
-            proc.kill()
-            proc.wait(timeout=1)
+        stop_arecord(proc)
+
+
+def stop_arecord(proc: subprocess.Popen[bytes] | None) -> None:
+    """arecord を SIGINT で止める。WAV の後始末をさせるため、まず SIGINT を送り、待っても終わらなければ kill する。"""
+    if proc is None or proc.poll() is not None:
+        return
+    try:
+        proc.send_signal(signal.SIGINT)
+        proc.wait(timeout=ARECORD_STOP_TIMEOUT_SECONDS)
+    except (OSError, subprocess.TimeoutExpired):
+        proc.kill()
+        proc.wait(timeout=ARECORD_STOP_TIMEOUT_SECONDS)
 
 
 class PttRecorder(Protocol):
@@ -912,31 +919,6 @@ def _repair_wav_header(wav_path: str) -> None:
         repaired.writeframes(raw[: actual_frames * bytes_per_frame])
     os.replace(tmp_path, wav_path)
     log.info("WAVヘッダを修復しました: declared=%s actual=%s", declared_frames, actual_frames)
-
-
-def _resample_pcm16(data: bytes, from_rate: int, to_rate: int) -> bytes:
-    """PCM16音声を指定サンプルレートへ変換する。"""
-    if from_rate == to_rate:
-        return data
-    import numpy as np
-
-    samples = np.frombuffer(data[: len(data) - (len(data) % 2)], dtype="<i2")
-    if samples.size == 0:
-        return b""
-    if from_rate > to_rate and from_rate % to_rate == 0:
-        ratio = from_rate // to_rate
-        usable = (samples.size // ratio) * ratio
-        if usable <= 0:
-            return b""
-        downsampled = samples[:usable].reshape(-1, ratio).mean(axis=1)
-        downsampled_bytes: bytes = np.clip(downsampled, -32768, 32767).astype("<i2").tobytes()
-        return downsampled_bytes
-    duration = samples.size / float(from_rate)
-    target_size = max(1, int(round(duration * to_rate)))
-    source_index = np.linspace(0, samples.size - 1, num=samples.size, dtype=np.float32)
-    target_index = np.linspace(0, samples.size - 1, num=target_size, dtype=np.float32)
-    converted = np.interp(target_index, source_index, samples.astype(np.float32))
-    return np.clip(converted, -32768, 32767).astype("<i2").tobytes()
 
 
 def _write_pcm16_wav(path: Path, frames: list[bytes], sample_rate: int) -> None:

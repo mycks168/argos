@@ -6,6 +6,7 @@ PipeWireのイベント(`pw-dump -m`)から、指定したアプリ名の再生�
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -18,7 +19,6 @@ from collections.abc import Callable, Iterable, Iterator
 from typing import IO, Protocol
 
 from argos.json_types import JsonObject, JsonValue
-import contextlib
 
 log = logging.getLogger(__name__)
 

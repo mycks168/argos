@@ -6,13 +6,13 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from test_tmux_wakeup_live import PROMPT
 
 from argos.config import AgentSlot, load_settings
 from argos.services.agent.claude_tmux_client import ClaudeTmuxClient
 from argos.services.agent.claude_tmux_session import run_tmux
 from argos.services.agent.runner import AgentJobStore
 from argos.services.agent.tmux_reply_collector import TmuxReplyCollector
-from test_tmux_wakeup_live import PROMPT
 
 COLLECTION_TIMEOUT_SECONDS = 90
 POLL_INTERVAL_SECONDS = 0.5

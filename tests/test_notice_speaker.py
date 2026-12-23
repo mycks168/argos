@@ -1,14 +1,13 @@
 """通知の読み上げ（順番待ち・重ならない待機・失敗時の警告音・保存音声）のテスト。"""
 
+import io
 import threading
 import time
+import wave
 
 import pytest
 
 from argos.core.notice_speaker import NoticeSpeaker
-import io
-import wave
-
 from argos.services.notice_speech import ERROR_PHRASES, PhraseStore
 
 

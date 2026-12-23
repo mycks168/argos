@@ -1843,6 +1843,32 @@
         }
       }
     }
+    // 使用率がこの値以上なら黄色・赤で目立たせる
+    const AGENT_USAGE_WARN_PERCENT = 50;
+    const AGENT_USAGE_ALERT_PERCENT = 80;
+
+    function agentUsageColor(usePct) {
+      if (usePct >= AGENT_USAGE_ALERT_PERCENT) return "#ff4d4d"; // 赤
+      if (usePct >= AGENT_USAGE_WARN_PERCENT) return "#f4d35e"; // 黄
+      return "#00b140"; // 緑
+    }
+
+    function agentUsageWindowHtml(label, usageWindow) {
+      const usePct = usageWindow.use_percentage;
+      const color = agentUsageColor(usePct);
+      return `
+          <div class="agent-usage-row-wrapper">
+            <div class="agent-usage-row">
+              <span class="agent-usage-label">${label}</span>
+              <span class="agent-usage-value">${usePct}% <span class="agent-usage-reset">(更新: ${escapeHtml(usageWindow.reset_at || "")})</span></span>
+            </div>
+            <div class="agent-usage-progress-container">
+              <div class="agent-usage-progress-bar" style="width: ${usePct}%; background-color: ${color};"></div>
+            </div>
+          </div>
+        `;
+    }
+
     function renderAgentUsage(usage) {
       if (!usage || !usage.provider) {
         agentUsage.classList.remove("is-visible");
@@ -1852,46 +1878,10 @@
       
       let rowsHtml = "";
       
-      // 5時間枠
-      if (usage.five_hour) {
-        const usePct = usage.five_hour.use_percentage;
-        let color = "#00b140"; // 緑
-        if (usePct >= 80) color = "#ff4d4d"; // 赤
-        else if (usePct >= 50) color = "#f4d35e"; // 黄
-        
-        rowsHtml += `
-          <div class="agent-usage-row-wrapper">
-            <div class="agent-usage-row">
-              <span class="agent-usage-label">5時間</span>
-              <span class="agent-usage-value">${usePct}% <span class="agent-usage-reset">(更新: ${escapeHtml(usage.five_hour.reset_at || "")})</span></span>
-            </div>
-            <div class="agent-usage-progress-container">
-              <div class="agent-usage-progress-bar" style="width: ${usePct}%; background-color: ${color};"></div>
-            </div>
-          </div>
-        `;
-      }
-      
-      // 週の枠
-      if (usage.weekly) {
-        const usePct = usage.weekly.use_percentage;
-        let color = "#00b140"; // 緑
-        if (usePct >= 80) color = "#ff4d4d"; // 赤
-        else if (usePct >= 50) color = "#f4d35e"; // 黄
-        
-        rowsHtml += `
-          <div class="agent-usage-row-wrapper">
-            <div class="agent-usage-row">
-              <span class="agent-usage-label">週間</span>
-              <span class="agent-usage-value">${usePct}% <span class="agent-usage-reset">(更新: ${escapeHtml(usage.weekly.reset_at || "")})</span></span>
-            </div>
-            <div class="agent-usage-progress-container">
-              <div class="agent-usage-progress-bar" style="width: ${usePct}%; background-color: ${color};"></div>
-            </div>
-          </div>
-        `;
-      }
-      
+      // 5時間枠と週の枠
+      if (usage.five_hour) rowsHtml += agentUsageWindowHtml("5時間", usage.five_hour);
+      if (usage.weekly) rowsHtml += agentUsageWindowHtml("週間", usage.weekly);
+
       // 追加情報
       const otherText = usage.other_text || "--";
       rowsHtml += `

@@ -13,7 +13,10 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Protocol
 
-from argos.services.dashboard.websocket_channel import ServerWebSocket, WebSocketClosedError
+from argos.services.dashboard.websocket_channel import (
+    ServerWebSocket,
+    WebSocketClosedError,
+)
 
 log = logging.getLogger(__name__)
 

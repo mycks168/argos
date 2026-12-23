@@ -12,6 +12,7 @@ from argos.agent_slot_options import is_tmux_provider
 from argos.config import AgentSlot, Settings, resolve_agent_slot_model
 from argos.extensions import personal_skills_dir
 from argos.services.agent.prompt_state import SystemPromptStateStore
+from argos.services.agent.slot_selection import find_slot_index, next_cycle_index
 from argos.services.antigravity import AntigravityCliClient
 from argos.services.claude.cli import ClaudeCliClient
 from argos.services.codex.cli import CodexCliClient
@@ -126,20 +127,20 @@ class SystemPromptAgentClient:
     def next_slot(self) -> str:
         """次の会話スロットへ切り替え、名前を返す。"""
         name = self._client.next_slot()
-        for index, slot in enumerate(self._slots):
-            if slot.name == self.current_name and slot.provider == self.current_provider:
-                self._index = index
-                break
+        self._follow_slot(self.current_name, self.current_provider)
         return name
 
     def select_slot(self, name: str, provider: str) -> str:
         """名前とproviderが一致する会話スロットへ切り替える。"""
         selected = self._client.select_slot(name, provider)
-        for index, slot in enumerate(self._slots):
-            if slot.name == name and slot.provider == provider:
-                self._index = index
-                break
+        self._follow_slot(name, provider)
         return selected
+
+    def _follow_slot(self, name: str, provider: str) -> None:
+        """切り替え先のスロットが一覧にあれば、その位置を覚える。"""
+        index = find_slot_index(self._slots, name, provider)
+        if index is not None:
+            self._index = index
 
     def reset_current(self) -> None:
         """現在のスロットを新規会話として扱う。"""
@@ -275,22 +276,16 @@ class RoutedAgentClient:
 
     def next_slot(self) -> str:
         """次の会話スロットへ切り替え、名前を返す。"""
-        candidates = [index for index, route in enumerate(self._routes) if route.slot.ptt_cycle]
-        if not candidates:
-            candidates = list(range(len(self._routes)))
-        self._index = next(
-            (index for index in candidates if index > self._index),
-            candidates[0],
-        )
+        self._index = next_cycle_index([route.slot for route in self._routes], self._index)
         return self.current_name
 
     def select_slot(self, name: str, provider: str) -> str:
         """名前とproviderが一致する会話スロットへ切り替える。"""
-        for index, route in enumerate(self._routes):
-            if route.slot.name == name and route.slot.provider == provider:
-                self._index = index
-                return self.current_name
-        raise ValueError(f"エージェントスロットが見つかりません: {name} ({provider})")
+        index = find_slot_index([route.slot for route in self._routes], name, provider)
+        if index is None:
+            raise ValueError(f"エージェントスロットが見つかりません: {name} ({provider})")
+        self._index = index
+        return self.current_name
 
     def reset_current(self) -> None:
         """現在のスロットを新規会話として扱う。"""

@@ -10,13 +10,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+from test_app import _patch_app, _settings
 
 from argos.config import AgentSlot
 from argos.core.app import ArgosApp, _TerminalGateway
 from argos.services.agent.claude_tmux_client import ClaudeTmuxClient
 from argos.services.agent.claude_tmux_session import run_tmux
 from argos.services.dashboard.server import DashboardServer
-from test_app import _patch_app, _settings
 
 if TYPE_CHECKING:
     from playwright.sync_api import Page, Route

@@ -8,7 +8,12 @@ import pytest
 from test_app import _patch_app, _settings
 
 from argos.config import Settings
-from argos.core.app import FIRST_REPLY_AGENT_HINT, AgentProgressAnnouncer, ArgosApp, _uses_stt_stream
+from argos.core.app import (
+    FIRST_REPLY_AGENT_HINT,
+    AgentProgressAnnouncer,
+    ArgosApp,
+    _uses_stt_stream,
+)
 from argos.hardware.audio import AudioInputStream
 from argos.services.stt.stream import SttStreamError
 

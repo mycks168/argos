@@ -1,6 +1,5 @@
 """config.yaml読込と旧.env移行のテスト。"""
 
-import json
 import re
 
 import pytest
