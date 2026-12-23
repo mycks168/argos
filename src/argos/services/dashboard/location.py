@@ -9,6 +9,7 @@ import socket
 import time
 from datetime import datetime
 from pathlib import Path
+from collections.abc import Callable, Iterable
 from typing import TypedDict
 from urllib.error import URLError
 from urllib.request import Request, urlopen
@@ -18,6 +19,9 @@ from argos.json_types import JsonObject, JsonValue
 DEFAULT_GPS_DEVICE_PATH = Path("/dev/ttyACM0")
 GPSD_HOST = "127.0.0.1"
 GPSD_PORT = 2947
+# 1回に読む上限のバイト数と、読めるようになるのを待つ秒数
+READ_CHUNK_BYTES = 4096
+POLL_INTERVAL_SECONDS = 0.2
 
 
 class _LocationBase(TypedDict):
@@ -70,20 +74,11 @@ def read_gpsd_location(timeout_seconds: float = 1.2) -> Location:
     deadline = time.monotonic() + timeout_seconds
     try:
         with socket.create_connection((GPSD_HOST, GPSD_PORT), timeout=timeout_seconds) as gpsd_socket:
-            gpsd_socket.settimeout(0.2)
+            gpsd_socket.settimeout(POLL_INTERVAL_SECONDS)
             gpsd_socket.sendall(b'?WATCH={"enable":true,"json":true};\n')
-            buffer = b""
-            while time.monotonic() < deadline:
-                try:
-                    buffer += gpsd_socket.recv(4096)
-                except TimeoutError:
-                    continue
-                except socket.timeout:
-                    continue
-                for line in buffer.decode("utf-8", errors="ignore").splitlines():
-                    location = parse_gpsd_tpv(line)
-                    if location:
-                        return location
+            location = _watch_gpsd(gpsd_socket, deadline)
+            if location:
+                return location
     except OSError as exc:
         return _unavailable(f"gpsdに接続できません: {exc}")
     return _unavailable("gpsdから有効な現在地を取得できません")
@@ -99,21 +94,12 @@ def read_nmea_device_location(device_path: Path = DEFAULT_GPS_DEVICE_PATH, timeo
         return _unavailable(f"GPSデバイスを開けません: {exc}")
     try:
         while time.monotonic() - started_at < timeout_seconds:
-            readable, _, _ = select.select([fd], [], [], 0.2)
-            if not readable:
-                continue
-            try:
-                chunk = os.read(fd, 4096)
-            except BlockingIOError:
-                continue
-            if not chunk:
-                continue
-            buffer += chunk
+            buffer += _read_available(fd)
+            # 新しい行ほど今の位置に近いので、後ろから探す。
             lines = buffer.decode("ascii", errors="ignore").splitlines()
-            for line in reversed(lines):
-                location = parse_nmea_location(line)
-                if location:
-                    return location
+            location = _first_location(reversed(lines), parse_nmea_location)
+            if location:
+                return location
     except OSError as exc:
         return _unavailable(f"GPS読み取りに失敗しました: {exc}")
     finally:
@@ -207,6 +193,36 @@ def parse_nmea_location(line: str) -> Location | None:
         "course": course,
         "updated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
     }
+
+
+def _watch_gpsd(gpsd_socket: socket.socket, deadline: float) -> Location | None:
+    """期限まで gpsd の出力を読み、最初に読み取れた現在地を返す。"""
+    buffer = b""
+    while time.monotonic() < deadline:
+        try:
+            buffer += gpsd_socket.recv(READ_CHUNK_BYTES)
+        except TimeoutError:
+            continue
+        location = _first_location(buffer.decode("utf-8", errors="ignore").splitlines(), parse_gpsd_tpv)
+        if location:
+            return location
+    return None
+
+
+def _first_location(lines: Iterable[str], parse: Callable[[str], Location | None]) -> Location | None:
+    """行を順に読み、最初に読み取れた現在地を返す。"""
+    return next((location for location in map(parse, lines) if location), None)
+
+
+def _read_available(fd: int) -> bytes:
+    """少し待って、読める分だけ読む。まだ何も来ていなければ空のバイト列を返す。"""
+    readable, _, _ = select.select([fd], [], [], POLL_INTERVAL_SECONDS)
+    if not readable:
+        return b""
+    try:
+        return os.read(fd, READ_CHUNK_BYTES)
+    except BlockingIOError:
+        return b""
 
 
 def _parse_nmea_coordinate(value: str, hemisphere: str) -> float | None:

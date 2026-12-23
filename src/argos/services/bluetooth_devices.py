@@ -11,15 +11,11 @@ _ICON_LINE = re.compile(r"^\s*Icon:\s*(\S+)", re.MULTILINE)
 
 def classify_bluetooth_icon(icon: str) -> str:
     """BlueZ の Icon 値を画面表示用の機器種別に変換する。"""
-    if icon.startswith("input-keyboard"):
-        return "keyboard"
-    if icon.startswith("input-mouse") or icon.startswith("input-tablet"):
-        return "mouse"
     if icon in {"audio-headset", "audio-headphones"}:
         return "headphones"
-    if icon.startswith("audio-"):
-        return "speaker"
-    return "bluetooth"
+    # 前から順に、Icon 値の先頭が一致した種別にする。
+    prefixes = (("input-keyboard", "keyboard"), ("input-mouse", "mouse"), ("input-tablet", "mouse"), ("audio-", "speaker"))
+    return next((kind for prefix, kind in prefixes if icon.startswith(prefix)), "bluetooth")
 
 
 def read_connected_bluetooth_types() -> list[str]:

@@ -600,16 +600,14 @@ def resolve_agent_slot_model(settings: Settings, slot: AgentSlot) -> str:
     """スロット固有値を優先し、provider全体設定を後方互換の既定値として返す。"""
     if slot.model.strip():
         return slot.model.strip()
-    provider = slot.provider.strip().lower()
-    if provider == "codex":
-        return settings.codex_model.strip()
-    if provider in {"claude", "claudecode"}:
-        return settings.claude_model.strip()
-    if provider == "antigravity":
-        return settings.antigravity_model.strip()
-    if provider == "hermes":
-        return settings.hermes_model.strip()
-    return ""
+    provider_models = {
+        "codex": settings.codex_model,
+        "claude": settings.claude_model,
+        "claudecode": settings.claude_model,
+        "antigravity": settings.antigravity_model,
+        "hermes": settings.hermes_model,
+    }
+    return provider_models.get(slot.provider.strip().lower(), "").strip()
 
 
 def resolve_agent_slot_command(settings: Settings, slot: AgentSlot) -> str:

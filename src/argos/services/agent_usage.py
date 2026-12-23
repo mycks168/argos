@@ -11,6 +11,9 @@ from argos.config import AgentUsageCommand
 from argos.json_types import JsonObject
 from argos.json_values import to_float
 
+# 失敗したときに残すエラー出力の長さの上限
+MAX_ERROR_CHARS = 300
+
 
 def _now_iso() -> str:
     """現在時刻をISO 8601形式で返す。"""
@@ -86,6 +89,13 @@ class AgentUsageProvider:
         command = self._commands.get(normalized, "")
         if not command:
             return AgentUsageSnapshot(normalized, False, "取得コマンド未設定", updated_at=_now_iso())
+        result = self._run_command(normalized, command)
+        if isinstance(result, AgentUsageSnapshot):
+            return result
+        return parse_agent_usage_json(normalized, result)
+
+    def _run_command(self, provider: str, command: str) -> str | AgentUsageSnapshot:
+        """取得コマンドを実行して標準出力を返す。失敗したら、失敗を表す利用枠を返す。"""
         try:
             result = subprocess.run(
                 command,
@@ -96,13 +106,13 @@ class AgentUsageProvider:
                 timeout=self._timeout_seconds,
             )
         except subprocess.TimeoutExpired:
-            return AgentUsageSnapshot(normalized, False, "取得タイムアウト", error="timeout", updated_at=_now_iso())
+            return AgentUsageSnapshot(provider, False, "取得タイムアウト", error="timeout", updated_at=_now_iso())
         except OSError as exc:
-            return AgentUsageSnapshot(normalized, False, "取得失敗", error=str(exc), updated_at=_now_iso())
+            return AgentUsageSnapshot(provider, False, "取得失敗", error=str(exc), updated_at=_now_iso())
         if result.returncode != 0:
             error = (result.stderr or result.stdout).strip()
-            return AgentUsageSnapshot(normalized, False, "取得失敗", error=error[:300], updated_at=_now_iso())
-        return parse_agent_usage_json(normalized, result.stdout)
+            return AgentUsageSnapshot(provider, False, "取得失敗", error=error[:MAX_ERROR_CHARS], updated_at=_now_iso())
+        return result.stdout
 
 
 def parse_agent_usage_json(provider: str, output: str) -> AgentUsageSnapshot:

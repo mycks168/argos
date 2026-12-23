@@ -401,13 +401,11 @@ def _extract_text(event: JsonObject) -> str:
     if kind == "item.completed":
         return _completed_item_text(event.get("item"))
     payload = event.get("payload")
-    if not isinstance(payload, dict):
+    payload_readers = {"event_msg": _event_message_text, "response_item": _response_item_text}
+    reader = payload_readers.get(str(kind))
+    if reader is None or not isinstance(payload, dict):
         return ""
-    if kind == "event_msg":
-        return _event_message_text(payload)
-    if kind == "response_item":
-        return _response_item_text(payload)
-    return ""
+    return reader(payload)
 
 
 def _completed_item_text(item: JsonValue) -> str:
