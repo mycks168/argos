@@ -250,21 +250,22 @@ def _extract_latest_done_planner_response(path: Path, start_line: int) -> str:
 
 def _read_jsonl_entries(path: Path) -> list[JsonObject]:
     """JSONLファイルを辞書のリストとして読み込む。"""
-    entries: list[JsonObject] = []
     try:
         with path.open("r", encoding="utf-8", errors="replace") as file:
-            for line in file:
-                if not line.strip():
-                    continue
-                try:
-                    value = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if isinstance(value, dict):
-                    entries.append(value)
+            return [entry for entry in map(_parse_json_object, file) if entry is not None]
     except (OSError, UnicodeError):
         return []
-    return entries
+
+
+def _parse_json_object(line: str) -> JsonObject | None:
+    """1行を JSON のオブジェクトとして読む。空行・壊れた行・オブジェクト以外は None を返す。"""
+    if not line.strip():
+        return None
+    try:
+        value = json.loads(line)
+    except json.JSONDecodeError:
+        return None
+    return value if isinstance(value, dict) else None
 
 
 def _is_done_planner_response(entry: JsonObject) -> bool:

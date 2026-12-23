@@ -113,39 +113,10 @@ def parse_messages(raw: str) -> tuple[AndroidMessage, ...]:
 
 def _parse_record(package: str, lines: list[str]) -> AndroidNotification:
     """通知1件分の行から、必要な項目を取り出す。"""
-    key = ""
-    flags = 0
-    when = 0
-    extras: dict[str, str] = {}
-    current: str | None = None
-    in_notification = False
-    in_extras = False
-    for line in lines:
-        stripped = line.strip()
-        if in_extras:
-            if re.match(r"^ {12}\}$", line):
-                # 最初のextras（本来の通知）だけを読む。公開用の通知(publicNotification)は読まない。
-                break
-            entry = _EXTRA_ENTRY.match(line)
-            if entry:
-                current = entry.group(1)
-                extras[current] = entry.group(2)
-            elif current is not None:
-                # 改行を含む値は、次の行へ続く。
-                extras[current] += "\n" + line.strip()
-            continue
-        if stripped == "notification=":
-            in_notification = True
-            continue
-        if in_notification and stripped == "extras={":
-            in_extras = True
-            continue
-        if not key and (match := _RECORD_KEY.match(line)):
-            key = match.group(1)
-        elif not flags and (match := _RECORD_FLAGS.match(line)):
-            flags = int(match.group(1), 16)
-        elif in_notification and not when and (match := _WHEN.match(line)):
-            when = int(match.group(1))
+    extras_start = _extras_start(lines)
+    header = lines if extras_start is None else lines[:extras_start]
+    key, flags, when = _read_header(header)
+    extras = {} if extras_start is None else _read_extras(lines[extras_start + 1 :])
     return AndroidNotification(
         package=package,
         key=key,
@@ -159,6 +130,54 @@ def _parse_record(package: str, lines: list[str]) -> AndroidNotification:
         self_name=_unwrap(extras.get("android.selfDisplayName", "")),
         messages=parse_messages(extras.get("android.messages", "")),
     )
+
+
+def _extras_start(lines: list[str]) -> int | None:
+    """通知本体（notification=）のあとにある、最初の extras={ の行の位置を返す。"""
+    in_notification = False
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped == "notification=":
+            in_notification = True
+        elif in_notification and stripped == "extras={":
+            return index
+    return None
+
+
+def _read_header(lines: list[str]) -> tuple[str, int, int]:
+    """extras より前の行から、通知のキー・フラグ・時刻を取り出す。時刻は通知本体の中だけを見る。"""
+    key = ""
+    flags = 0
+    when = 0
+    in_notification = False
+    for line in lines:
+        if line.strip() == "notification=":
+            in_notification = True
+        elif not key and (match := _RECORD_KEY.match(line)):
+            key = match.group(1)
+        elif not flags and (match := _RECORD_FLAGS.match(line)):
+            flags = int(match.group(1), 16)
+        elif in_notification and not when and (match := _WHEN.match(line)):
+            when = int(match.group(1))
+    return key, flags, when
+
+
+def _read_extras(lines: list[str]) -> dict[str, str]:
+    """extras={ の次の行から、閉じる } までの項目を読む。"""
+    extras: dict[str, str] = {}
+    current: str | None = None
+    for line in lines:
+        if re.match(r"^ {12}\}$", line):
+            # 最初のextras（本来の通知）だけを読む。公開用の通知(publicNotification)は読まない。
+            break
+        entry = _EXTRA_ENTRY.match(line)
+        if entry:
+            current = entry.group(1)
+            extras[current] = entry.group(2)
+        elif current is not None:
+            # 改行を含む値は、次の行へ続く。
+            extras[current] += "\n" + line.strip()
+    return extras
 
 
 def parse_notifications(text: str) -> list[AndroidNotification]:
