@@ -11,9 +11,12 @@ import logging
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Literal
 
 import requests
+
+from argos.http_types import PostJson
+from argos.json_types import JsonObject, JsonValue
 
 log = logging.getLogger(__name__)
 
@@ -31,7 +34,7 @@ ADDRESSING_SYSTEM_PROMPT = (
 LISTENER_ARGOS = "argos"
 LISTENER_PERSON = "person"
 LISTENER_MEDIA = "media"
-ADDRESSING_RESPONSE_SCHEMA: dict[str, Any] = {
+ADDRESSING_RESPONSE_SCHEMA: JsonObject = {
     "type": "object",
     "properties": {"listener": {"type": "string", "enum": [LISTENER_ARGOS, LISTENER_PERSON, LISTENER_MEDIA]}},
     "required": ["listener"],
@@ -45,7 +48,7 @@ FOLLOWUP_SYSTEM_PROMPT = (
     "その発話が、アルゴスとの会話の続き（追加の質問、言い直し、お礼、取り消しなど）なら continues を true、"
     "家族どうしの会話やテレビの音声のように、アルゴスとの会話と関係のない発話なら false にしてください。"
 )
-FOLLOWUP_RESPONSE_SCHEMA: dict[str, Any] = {
+FOLLOWUP_RESPONSE_SCHEMA: JsonObject = {
     "type": "object",
     "properties": {"continues": {"type": "boolean"}},
     "required": ["continues"],
@@ -84,7 +87,7 @@ class OllamaAddressingJudge:
         model: str,
         timeout_seconds: float,
         keep_alive: str = "30m",
-        post: Callable[..., Any] = requests.post,
+        post: PostJson = requests.post,
     ) -> None:
         """接続先、モデル、待つ上限を保持する。"""
         self._url = url.rstrip("/") + "/api/chat"
@@ -95,7 +98,7 @@ class OllamaAddressingJudge:
 
     def judge(self, transcript: str) -> AddressingDecision:
         """呼びかけを含む発話がARGOSへの話しかけかを判定する。失敗しても例外は投げない。"""
-        messages = [
+        messages: list[JsonValue] = [
             {"role": "system", "content": ADDRESSING_SYSTEM_PROMPT},
             {"role": "user", "content": transcript.strip()},
         ]
@@ -103,7 +106,7 @@ class OllamaAddressingJudge:
 
     def judge_followup(self, previous: ConversationTurn, transcript: str) -> AddressingDecision:
         """応答直後の発話が、直前のやりとりの続きかを判定する。失敗しても例外は投げない。"""
-        messages = [
+        messages: list[JsonValue] = [
             {"role": "system", "content": FOLLOWUP_SYSTEM_PROMPT},
             {"role": "user", "content": previous.request.strip()},
             {"role": "assistant", "content": previous.reply.strip()[:MAX_PREVIOUS_REPLY_CHARS]},
@@ -113,9 +116,9 @@ class OllamaAddressingJudge:
 
     def _ask(
         self,
-        messages: list[dict[str, str]],
-        schema: dict[str, Any],
-        parse: Callable[[dict[str, Any]], bool | None],
+        messages: list[JsonValue],
+        schema: JsonObject,
+        parse: Callable[[JsonObject], bool | None],
     ) -> AddressingDecision:
         """チャットAPIに問い合わせ、答えのJSONを parse で真偽に読む。"""
         started = time.monotonic()
@@ -126,7 +129,7 @@ class OllamaAddressingJudge:
             """経過時間を付けて結果を作る。"""
             return AddressingDecision(is_addressed, (time.monotonic() - started) * 1000, reason)
 
-        request = {
+        request: JsonObject = {
             "model": self._model,
             "messages": messages,
             "format": schema,
@@ -165,7 +168,7 @@ def last_conversation_turn(messages: Sequence[Mapping[str, object]]) -> Conversa
     return None
 
 
-def _parse_answer(data: object) -> dict[str, Any] | None:
+def _parse_answer(data: object) -> JsonObject | None:
     """Ollamaの応答から、答えのJSON（オブジェクト）を取り出す。形が違えばNoneを返す。"""
     if not isinstance(data, dict):
         return None
@@ -179,7 +182,7 @@ def _parse_answer(data: object) -> dict[str, Any] | None:
     return answer if isinstance(answer, dict) else None
 
 
-def _parse_listener(answer: dict[str, Any]) -> bool | None:
+def _parse_listener(answer: JsonObject) -> bool | None:
     """話し手がアルゴスに向かって話しているかを読む。"""
     listener = answer.get("listener")
     if listener not in (LISTENER_ARGOS, LISTENER_PERSON, LISTENER_MEDIA):
@@ -187,7 +190,7 @@ def _parse_listener(answer: dict[str, Any]) -> bool | None:
     return bool(listener == LISTENER_ARGOS)
 
 
-def _parse_continues(answer: dict[str, Any]) -> bool | None:
+def _parse_continues(answer: JsonObject) -> bool | None:
     """会話の続きかを読む。"""
     continues = answer.get("continues")
     return continues if isinstance(continues, bool) else None

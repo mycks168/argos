@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
+from argos.array_types import FloatArray
 from argos.services.wakeword.onnx_session import create_cpu_session
 
 SAMPLE_RATE = 16000
@@ -32,7 +33,7 @@ class SileroVadModel:  # pragma: no cover
             raise FileNotFoundError(f"Silero VADモデルが見つかりません: {model_path}")
         self._session = create_cpu_session(model_path)
 
-    def predict(self, samples: np.ndarray) -> np.ndarray:
+    def predict(self, samples: FloatArray) -> FloatArray:
         """16kHz mono float32音声からチャンクごとの発話確率を返す。"""
         audio = np.asarray(samples, dtype=np.float32).flatten()
         if audio.size == 0:
@@ -47,7 +48,7 @@ class SileroVadModel:  # pragma: no cover
         model_input = np.concatenate([context, chunks], axis=1).astype(np.float32)
         h = np.zeros((1, 1, 128), dtype=np.float32)
         c = np.zeros((1, 1, 128), dtype=np.float32)
-        outputs: list[np.ndarray] = []
+        outputs: list[FloatArray] = []
         for start in range(0, model_input.shape[0], 10000):
             output, h, c = self._session.run(
                 None,
@@ -74,7 +75,7 @@ def find_default_vad_model(model_dir: str | Path = "models/wakeword") -> Path:
 
 
 def detect_vad_segments(
-    probabilities: np.ndarray,
+    probabilities: FloatArray,
     *,
     threshold: float,
     min_speech_seconds: float,
@@ -114,7 +115,7 @@ def detect_vad_segments(
 
 
 def estimate_endpoint_from_vad(
-    probabilities: np.ndarray,
+    probabilities: FloatArray,
     *,
     threshold: float,
     min_seconds: float,

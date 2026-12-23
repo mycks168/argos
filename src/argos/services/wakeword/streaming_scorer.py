@@ -9,7 +9,12 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING
+
+from argos.array_types import FloatArray
+
+if TYPE_CHECKING:
+    import numpy.typing as npt
 
 CHUNK_SAMPLES = 1280
 # メル特徴量モデルは窓の長さぶん先頭を消費するため、直前の音声を足して渡すと
@@ -21,11 +26,11 @@ CLASSIFIER_EMBEDDINGS = 16
 PCM16_FULL_SCALE = 32768.0
 
 # 波形（1次元 float32）→ 正規化済みメル特徴量（…×32）
-MelFunction = Callable[[Any], Any]
+MelFunction = Callable[[FloatArray], FloatArray]
 # メル特徴量の窓（件数×76×32）→ 音声埋め込み（件数×96）
-EmbeddingFunction = Callable[[Any], Any]
+EmbeddingFunction = Callable[[FloatArray], FloatArray]
 # 音声埋め込みの並び（1×16×96）→ スコア
-ClassifierFunction = Callable[[Any], float]
+ClassifierFunction = Callable[[FloatArray], float]
 
 
 class StreamingWakeWordScorer:
@@ -44,11 +49,11 @@ class StreamingWakeWordScorer:
 
         self._pending = np.zeros(0, dtype=np.float32)
         self._previous_tail = np.zeros(MEL_CONTEXT_SAMPLES, dtype=np.float32)
-        self._mel_frames: deque[Any] = deque(maxlen=EMBEDDING_WINDOW_FRAMES)
+        self._mel_frames: deque[FloatArray] = deque(maxlen=EMBEDDING_WINDOW_FRAMES)
         self._frames_since_embedding = 0
-        self._embeddings: deque[Any] = deque(maxlen=CLASSIFIER_EMBEDDINGS)
+        self._embeddings: deque[FloatArray] = deque(maxlen=CLASSIFIER_EMBEDDINGS)
 
-    def push(self, samples_pcm16: Any) -> None:
+    def push(self, samples_pcm16: npt.ArrayLike) -> None:
         """PCM16 の音声を足す。1280 サンプルたまるごとに特徴量を計算する。"""
         import numpy as np
 
@@ -68,7 +73,7 @@ class StreamingWakeWordScorer:
         sequence = np.stack(list(self._embeddings))[np.newaxis, :, :].astype(np.float32)
         return float(self._classifier(sequence))
 
-    def _append_mel_frames(self, chunk: Any) -> None:
+    def _append_mel_frames(self, chunk: FloatArray) -> None:
         """直前の音声を足してメル特徴量を計算し、履歴へ足す。"""
         import numpy as np
 
