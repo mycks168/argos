@@ -430,7 +430,7 @@ ARGOS は、`--include-partial-messages` を付けた NDJSON ストリームの 
 
 `ARGOS_DASHBOARD_ENABLED=true` の場合、ARGOS はHTTPまたはHTTPSサーバーを起動する。ダッシュボード画面は1920x440の横長HDMI画面を基本とし、ARGOS状態、会話履歴、外部通知を3列で表示する。800x600程度の画面では左側操作を圧縮した3列表示を維持し、さらに狭い場合だけ通知欄を下へ回り込ませる。また、画面の高さが極端に低い場合（高さ500px以下）は、会話履歴の文字サイズを維持したまま左側操作パネルの余白（マージンやパディング）を自動で縮小し、スロットボタンや操作パネルが画面下に見切れるのを防ぐ仕様とする。
 
-表示状態は `DashboardState`（`argos.services.dashboard.state`）がスレッドセーフに保持し、`GET /api/state` と `/api/stream` でそのまま JSON として画面へ送る。状態の形（会話・通知・スロット・重ね表示など）は `dashboard_models.py` に TypedDict で定義する。画面が読むキーの名前と有無を、型の定義がそのまま表すようにするため。保存済みの履歴や Wi-Fi の読み取り結果など、外から届いた値は `dashboard_conversions.py` の変換関数を通して、この形に直してから持つ。エージェントの利用枠と重ね表示の `options` は、送り手ごとに中身が違うため、JSON として正しい値（`JsonObject`）とだけ定める。
+表示状態は `DashboardState`（`argos.services.dashboard.state`）がスレッドセーフに保持し、`GET /api/state` と `/api/stream` でそのまま JSON として画面へ送る。中身は部品ごとのクラス（会話の履歴 `ConversationLog`・スロットの並び `SlotRoster`・通知 `NotificationBoard`・重ね表示 `OverlayStacks`・購読者への知らせ `ChangeFeed`）が持つ。部品は自分ではロックを持たず、`DashboardState` のロックの中だけで使う。1つのロックで全体の写し（`snapshot`）の食い違いを防ぐため。状態の形（会話・通知・スロット・重ね表示など）は `dashboard_models.py` に TypedDict で定義する。画面が読むキーの名前と有無を、型の定義がそのまま表すようにするため。保存済みの履歴や Wi-Fi の読み取り結果など、外から届いた値は `dashboard_conversions.py` の変換関数を通して、この形に直してから持つ。エージェントの利用枠と重ね表示の `options` は、送り手ごとに中身が違うため、JSON として正しい値（`JsonObject`）とだけ定める。
 
 `dashboard.ssl: true` の場合はHTTPSサーバーとして起動する。証明書と秘密鍵は `dashboard.ssl_cert_path` と `dashboard.ssl_key_path` で指定し、既定は `~/.config/argos/tls/dashboard.crt` と `dashboard.key` とする。両方が未作成ならopensslで自己署名証明書を生成して再利用し、保存ディレクトリは700、秘密鍵は600、証明書は644とする。片方だけ存在する場合は不整合として起動を中止し、既存ファイルを上書きしない。自己署名証明書のため、リモートブラウザでは初回に利用者が証明書を信頼する必要がある。ローカルキオスクはHTTPS設定を読み、localhostに限って自己署名警告を通過する。
 
