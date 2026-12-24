@@ -14,7 +14,7 @@ from argos.core.app import (
     _uses_stt_stream,
 )
 from argos.hardware.audio_input_stream import AudioInputStream
-from argos.services.stt.stream import SttStreamError
+from argos.services.stt.stream_settings import SttStreamError
 from argos.settings_model import Settings
 
 

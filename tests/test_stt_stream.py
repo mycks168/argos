@@ -9,19 +9,20 @@ import threading
 import numpy as np
 import pytest
 
+import argos.services.stt.ack_options as ack_options_module
 import argos.services.stt.stream as stream_module
-from argos.services.stt.stream import (
-    ARGOS_ACK_OPTIONS,
+from argos.services.stt.ack_options import ARGOS_ACK_OPTIONS, build_start_options
+from argos.services.stt.opus_encoding import (
     OpusPacketEncoder,
+    parse_bitrate,
+    resample_pcm16_linear,
+)
+from argos.services.stt.stream import SttStreamClient, SttStreamUtterance
+from argos.services.stt.stream_settings import (
     StreamAudio,
     StreamEndpoint,
     StreamOptions,
-    SttStreamClient,
     SttStreamError,
-    SttStreamUtterance,
-    _resample_pcm16,
-    build_start_options,
-    parse_bitrate,
     stream_url,
 )
 
@@ -135,10 +136,10 @@ def test_stream_url_converts_scheme():
 def test_resample_changes_length():
     """サンプリングレートの変換で、長さが比率どおりになる。"""
     data = _pcm(0.1, 44100)
-    converted = _resample_pcm16(data, 44100, 16000)
+    converted = resample_pcm16_linear(data, 44100, 16000)
     assert len(converted) // 2 == 1600
-    assert _resample_pcm16(data, 16000, 16000) == data
-    assert _resample_pcm16(b"", 44100, 16000) == b""
+    assert resample_pcm16_linear(data, 16000, 16000) == data
+    assert resample_pcm16_linear(b"", 44100, 16000) == b""
 
 
 def test_opus_encoder_produces_decodable_packets():
@@ -414,23 +415,23 @@ def test_argos_ack_prompt_varies_by_kind_without_promising_work():
     assert len(replies) == 5
     assert all(len(reply) <= 10 for reply in replies)
     assert sum("やってみる" in reply for reply in replies) == 1
-    assert not any(reply.startswith(stream_module.ACK_OPENERS[:-1]) for reply in replies)
+    assert not any(reply.startswith(ack_options_module.ACK_OPENERS[:-1]) for reply in replies)
 
 
 def test_add_ack_opener_varies_and_skips_non_action(monkeypatch):
     """取りかかる言い方の返事だけに、直前と違う書き出しを付ける。"""
-    monkeypatch.setattr(stream_module, "_last_opener", None)
-    first = stream_module.add_ack_opener("調べるね。", choice=lambda options: options[0])
+    monkeypatch.setattr(ack_options_module, "_last_opener", None)
+    first = ack_options_module.add_ack_opener("調べるね。", choice=lambda options: options[0])
     assert first == "えっと、調べるね。"
     # 直前の「えっと、」は候補から外れる。
-    second = stream_module.add_ack_opener("見てみるね。", choice=lambda options: options[0])
+    second = ack_options_module.add_ack_opener("見てみるね。", choice=lambda options: options[0])
     assert second == "じゃあ、見てみるね。"
     # 空の書き出し（付けない）も選べる。
-    assert stream_module.add_ack_opener("考えるね。", choice=lambda options: "") == "考えるね。"
+    assert ack_options_module.add_ack_opener("考えるね。", choice=lambda options: "") == "考えるね。"
     # あいさつ・固定の文言・すでに書き出しがある返事には付けない。
     for text in ("お疲れさま！", "えっと、ちょっと待ってね。", "うん、やってみるね。", "電源切るね。"):
-        assert stream_module.add_ack_opener(text, choice=lambda options: "よし、") == text
-    assert stream_module.add_ack_opener("ちょっと確認してみるね。", choice=lambda options: "よし、") == "よし、ちょっと確認してみるね。"
+        assert ack_options_module.add_ack_opener(text, choice=lambda options: "よし、") == text
+    assert ack_options_module.add_ack_opener("ちょっと確認してみるね。", choice=lambda options: "よし、") == "よし、ちょっと確認してみるね。"
 
 
 def test_wait_ack_adds_opener(monkeypatch):
@@ -561,11 +562,11 @@ def test_terminal_packets_are_sent_as_is_and_backchannel_has_offset():
 
 def test_packets_for_passes_through_terminal_packets_and_ignores_unknown_items():
     """端末の Opus パケットは作り直さずに送り、音声でないものは送らない。"""
-    from argos.services.stt.stream import _OpusPacket, _packets_for
+    from argos.services.stt.opus_encoding import OpusPacket, packets_for
 
     class NeverEncode:
         def encode(self, pcm):
             raise AssertionError("作り直してはいけない")
 
-    assert _packets_for(_OpusPacket(b"opus"), NeverEncode()) == [b"opus"]
-    assert _packets_for("not audio", NeverEncode()) == []
+    assert packets_for(OpusPacket(b"opus"), NeverEncode()) == [b"opus"]
+    assert packets_for("not audio", NeverEncode()) == []

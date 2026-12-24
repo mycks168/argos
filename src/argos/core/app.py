@@ -108,13 +108,9 @@ from argos.services.security_alert import SecurityAlertDispatcher
 from argos.services.startup import build_alarm_sound, build_startup_chime
 from argos.services.stt.debug_recording import save_debug_recording
 from argos.services.stt.gateway import SttGatewayClient
-from argos.services.stt.stream import (
-    StreamEndpoint,
-    StreamOptions,
-    SttStreamClient,
-    SttStreamUtterance,
-    build_start_options,
-)
+from argos.services.stt.stream import SttStreamClient, SttStreamUtterance
+from argos.services.stt.stream_settings import StreamEndpoint, StreamOptions
+from argos.services.stt.ack_options import build_start_options
 from argos.services.stt.whisper import FasterWhisperClient
 from argos.services.tts.cache import TTSCacheManager
 from argos.services.tts.filter import TtsFilterClient
