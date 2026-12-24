@@ -79,10 +79,6 @@ class AgentUsageProvider:
         """取得コマンドが設定されたプロバイダ名を返す。"""
         return set(self._commands)
 
-    def has_provider(self, provider: str) -> bool:
-        """指定プロバイダの取得コマンドがあるか返す。"""
-        return provider.strip().lower() in self._commands
-
     def fetch(self, provider: str) -> AgentUsageSnapshot:
         """指定プロバイダの利用枠を取得する。"""
         normalized = provider.strip().lower()

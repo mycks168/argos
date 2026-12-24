@@ -50,3 +50,4 @@ def test_periodic_monitor_stops_promptly_on_shutdown():
     # 起動直後の1回だけ実行され、長い間隔の待機は shutdown で解除される
     assert calls == [1]
     assert not monitor._thread.is_alive()
+    assert monitor._thread.name == "test"
