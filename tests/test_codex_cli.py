@@ -1,9 +1,9 @@
 import json
 from pathlib import Path
 
-from argos.settings_model import Settings
 from argos.agent_slot import AgentSlot
 from argos.services.codex.cli import CodexCliClient, _slot_key
+from argos.settings_model import Settings
 
 
 def _settings(tmp_path, stream_mode="stream"):

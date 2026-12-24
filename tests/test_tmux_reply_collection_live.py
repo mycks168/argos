@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 from test_tmux_wakeup_live import PROMPT
 
-from argos.config import load_settings
 from argos.agent_slot import AgentSlot
+from argos.config import load_settings
 from argos.services.agent.claude_tmux_client import ClaudeTmuxClient
 from argos.services.agent.claude_tmux_session import run_tmux
 from argos.services.agent.runner import AgentJobStore

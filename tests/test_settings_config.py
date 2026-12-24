@@ -3,12 +3,14 @@ from pathlib import Path
 import pytest
 import yaml
 
+from argos.services.dashboard import settings_config
 from argos.services.dashboard.settings_config import (
     changed_setting_keys,
     load_settings_form,
     needs_runner_restart,
     save_settings_form,
 )
+from argos.services.dashboard.settings_form_fields import make_field
 
 
 def test_input_devices_are_explained_and_validated(tmp_path):
@@ -195,9 +197,9 @@ def test_prune_backups_ignores_files_it_cannot_delete(tmp_path, monkeypatch):
 )
 def test_validate_dynamic_value_accepts_values_matching_current_type(current, value, expected):
     """既存値と同じ型の入力は、そのまま（小数は float にして）受け付ける。"""
-    from argos.services.dashboard.settings_config import _validate_dynamic_value
+    from argos.services.dashboard.settings_validation import validate_dynamic_value
 
-    result = _validate_dynamic_value("custom.value", current, value)
+    result = validate_dynamic_value("custom.value", current, value)
 
     assert result == expected
     assert type(result) is type(expected)
@@ -219,22 +221,22 @@ def test_validate_dynamic_value_accepts_values_matching_current_type(current, va
 )
 def test_validate_dynamic_value_rejects_values_of_other_types(current, value, message):
     """既存値と違う型の入力を、型の名前を含む文言で拒否する。"""
-    from argos.services.dashboard.settings_config import _validate_dynamic_value
+    from argos.services.dashboard.settings_validation import validate_dynamic_value
 
     with pytest.raises(ValueError, match=message):
-        _validate_dynamic_value("custom.value", current, value)
+        validate_dynamic_value("custom.value", current, value)
 
 
 def test_validate_dynamic_value_uses_field_definition_and_profile_parser():
     """定義のある項目は定義で、入力機器は起動時と同じ解析で確かめる。"""
-    from argos.services.dashboard.settings_config import _validate_dynamic_value
+    from argos.services.dashboard.settings_validation import validate_dynamic_value
 
-    assert _validate_dynamic_value("audio.output_volume", 70, 30) == 30
+    assert validate_dynamic_value("audio.output_volume", 70, 30) == 30
     with pytest.raises(ValueError, match="0から100"):
-        _validate_dynamic_value("audio.output_volume", 70, 101)
-    assert _validate_dynamic_value("ptt.devices", [], []) == []
+        validate_dynamic_value("audio.output_volume", 70, 101)
+    assert validate_dynamic_value("ptt.devices", [], []) == []
     with pytest.raises(ValueError):
-        _validate_dynamic_value("ptt.devices", [], [{"name": "x"}])
+        validate_dynamic_value("ptt.devices", [], [{"name": "x"}])
 
 
 @pytest.mark.parametrize(
@@ -249,7 +251,7 @@ def test_validate_dynamic_value_uses_field_definition_and_profile_parser():
 )
 def test_validate_value_accepts_each_field_type(field, value, expected):
     """項目の型ごとに、正しい入力を保存用の値にする。"""
-    from argos.services.dashboard.settings_config import _validate_value
+    from argos.services.dashboard.settings_validation import _validate_value
 
     assert _validate_value(field, value) == expected
 
@@ -268,7 +270,68 @@ def test_validate_value_accepts_each_field_type(field, value, expected):
 )
 def test_validate_value_rejects_invalid_input_for_each_field_type(field, value, message):
     """項目の型ごとに、正しくない入力を拒否する。"""
-    from argos.services.dashboard.settings_config import _validate_value
+    from argos.services.dashboard.settings_validation import _validate_value
 
     with pytest.raises(ValueError, match=message):
         _validate_value(field, value)
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [(None, "見つかりません"), (b"\xff\xfe", "読み込めません"), (b"- a\n- b\n", "形式が正しくありません")],
+)
+def test_load_settings_form_reports_unreadable_config(tmp_path, content, message):
+    """config.yaml がない・読めない・表でないときは、理由を添えて例外にする。"""
+    config_path = tmp_path / "config.yaml"
+    if content is not None:
+        config_path.write_bytes(content)
+    with pytest.raises(ValueError, match=message):
+        settings_config.load_settings_form(config_path)
+
+
+def test_changed_setting_keys_ignores_non_table_values(tmp_path):
+    """表でない値が届いたら、変わる項目はないものとして扱う。"""
+    assert settings_config.changed_setting_keys(tmp_path / "config.yaml", ["a"]) == []
+
+
+def test_save_settings_form_rejects_empty_values(tmp_path):
+    """空の保存は受け付けない。"""
+    with pytest.raises(ValueError, match="保存する設定がありません"):
+        settings_config.save_settings_form(tmp_path / "config.yaml", {})
+
+
+def test_nested_set_creates_missing_parent_table():
+    """途中の段が表でなくなっていても、表を作って値を入れる。"""
+    data = {"audio": "broken"}
+    settings_config._nested_set(data, "audio.device", "hw:1")
+    assert data == {"audio": {"device": "hw:1"}}
+
+
+def test_save_settings_form_removes_temp_file_when_replace_fails(tmp_path, monkeypatch):
+    """書き換えに失敗したら、一時ファイルを残さない。"""
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text("ptt:\n  enabled: true\n", encoding="utf-8")
+
+    def _fail_replace(_source, _target):
+        """書き換えを失敗させる。"""
+        raise OSError("disk full")
+
+    monkeypatch.setattr(settings_config.os, "replace", _fail_replace)
+    with pytest.raises(OSError, match="disk full"):
+        settings_config.save_settings_form(config_path, {"ptt.enabled": False})
+    assert not list(tmp_path.glob(".config.yaml.*"))
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "expected"),
+    [
+        ("audio.input_devices", ["hw:0"], "audio-input-list"),
+        ("audio.device", "hw:0", "audio-input"),
+        ("audio.output_device", "hw:0", "audio-output"),
+        ("extra.ratio", 0.5, "number"),
+        ("extra.items", ["a"], "json"),
+    ],
+)
+def test_make_field_picks_input_type(key, value, expected):
+    """入力機器・小数・一覧の項目は、それぞれの入力の形式で出す。"""
+    assert make_field(key, value)["type"] == expected

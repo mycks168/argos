@@ -13,7 +13,6 @@ import pytest
 import requests
 from test_agent_runner import _settings
 
-from argos.settings_model import Settings
 from argos.agent_slot import AgentSlot
 from argos.services.agent.background_answers import BackgroundAnswer, BackgroundAnswers
 from argos.services.agent.claude_tmux_client import ClaudeTmuxClient
@@ -23,6 +22,7 @@ from argos.services.agent.parent_replies import ParentReplies
 from argos.services.agent.runner import AgentJobStore, AgentRunner, AgentRunnerServer
 from argos.services.agent.tmux_reply_collector import TmuxReplyCollector
 from argos.services.agent.tmux_transport import TmuxSlotIdentity
+from argos.settings_model import Settings
 
 CollectionSetup = tuple[Settings, ClaudeTmuxClient, ClaudeTmuxState, ParentReplies, AgentJobStore]
 

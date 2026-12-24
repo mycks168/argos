@@ -5,9 +5,9 @@ from collections.abc import Iterable
 
 from test_agent_client import _settings
 
-from argos.settings_model import Settings
 from argos.agent_slot import AgentSlot
 from argos.services.agent.remote_argos import RemoteArgosClient
+from argos.settings_model import Settings
 
 
 class FakeResponse:

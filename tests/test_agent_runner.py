@@ -10,7 +10,6 @@ from threading import Event, Thread
 import pytest
 import requests
 
-from argos.settings_model import Settings
 from argos.agent_slot import AgentSlot
 from argos.services.agent.runner import (
     AgentJobStore,
@@ -19,6 +18,7 @@ from argos.services.agent.runner import (
     AgentSlotBusyError,
 )
 from argos.services.agent.runner_client import RunnerAgentClient, RunnerSlotBusyError
+from argos.settings_model import Settings
 
 
 def _settings(tmp_path: Path) -> Settings:

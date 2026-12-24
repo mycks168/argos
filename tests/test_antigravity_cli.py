@@ -1,7 +1,6 @@
 import json
 from pathlib import Path
 
-from argos.settings_model import Settings
 from argos.agent_slot import AgentSlot
 from argos.services.antigravity.cli import (
     AntigravityCliClient,
@@ -9,6 +8,7 @@ from argos.services.antigravity.cli import (
     _extract_latest_done_planner_response,
     _slot_key,
 )
+from argos.settings_model import Settings
 
 
 def _settings(tmp_path: Path) -> Settings:
