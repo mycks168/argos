@@ -19,7 +19,8 @@ import requests
 from argos.http_types import PostJson
 from argos.json_types import JsonObject
 from argos.ollama_endpoint import OllamaEndpoint
-from argos.router.registry import ToolError, ToolRegistry, ToolSpec
+from argos.router.registry import ToolRegistry
+from argos.router.tool_spec import ToolError, ToolSpec
 
 log = logging.getLogger(__name__)
 

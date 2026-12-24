@@ -21,8 +21,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, cast
 
-from argos.setting_defaults import DEFAULT_AGENT_PROGRESS_START_PHRASES, DEFAULT_AGENT_PROGRESS_WAIT_PHRASES
-from argos.settings_model import Settings, resolve_agent_slot_model
 from argos.agent_slot import AgentSlot
 from argos.core.android_notice_watcher import (
     AndroidNotice,
@@ -75,7 +73,8 @@ from argos.hardware.recording import (
 )
 from argos.ollama_endpoint import OllamaEndpoint
 from argos.router.fast_router import FastRouter
-from argos.router.registry import ToolError, ToolRegistry
+from argos.router.registry import ToolRegistry
+from argos.router.tool_spec import ToolError
 from argos.services.acknowledgement.selector import AcknowledgementSelector
 from argos.services.agent import create_agent_client
 from argos.services.agent.background_text import background_text
@@ -106,11 +105,11 @@ from argos.services.network import read_wifi_status
 from argos.services.notice_speech import PhraseStore
 from argos.services.security_alert import SecurityAlertDispatcher
 from argos.services.startup import build_alarm_sound, build_startup_chime
+from argos.services.stt.ack_options import build_start_options
 from argos.services.stt.debug_recording import save_debug_recording
 from argos.services.stt.gateway import SttGatewayClient
 from argos.services.stt.stream import SttStreamClient, SttStreamUtterance
 from argos.services.stt.stream_settings import StreamEndpoint, StreamOptions
-from argos.services.stt.ack_options import build_start_options
 from argos.services.stt.whisper import FasterWhisperClient
 from argos.services.tts.cache import TTSCacheManager
 from argos.services.tts.filter import TtsFilterClient
@@ -139,6 +138,11 @@ from argos.services.wakeword.verification import (
     RejectedUtterance,
     check_wakeword_utterance,
 )
+from argos.setting_defaults import (
+    DEFAULT_AGENT_PROGRESS_START_PHRASES,
+    DEFAULT_AGENT_PROGRESS_WAIT_PHRASES,
+)
+from argos.settings_model import Settings, resolve_agent_slot_model
 from argos.yaml_config import default_config_path
 
 log = logging.getLogger(__name__)
