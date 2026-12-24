@@ -13,7 +13,8 @@ import pytest
 import requests
 from test_agent_runner import _settings
 
-from argos.config import AgentSlot, Settings
+from argos.settings_model import Settings
+from argos.agent_slot import AgentSlot
 from argos.services.agent.background_answers import BackgroundAnswer, BackgroundAnswers
 from argos.services.agent.claude_tmux_client import ClaudeTmuxClient
 from argos.services.agent.claude_tmux_events import read_events, record_event

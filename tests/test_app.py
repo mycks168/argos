@@ -8,7 +8,8 @@ from dataclasses import replace as dataclasses_replace
 
 import pytest
 
-from argos.config import AgentSlot, Settings
+from argos.settings_model import Settings
+from argos.agent_slot import AgentSlot
 from argos.core.app import ArgosApp, CodexProgressAnnouncer
 from argos.services.auth import hash_keyword
 from argos.services.wakeword.addressing import (

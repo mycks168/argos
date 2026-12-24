@@ -17,7 +17,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from argos.config import Settings
+from argos.settings_model import Settings
 from argos.core.speech_synthesis import SpeechSynthesizer
 from argos.core.status_controller import StatusController
 from argos.services.dashboard.state import DashboardState

@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, TypeVar
 if TYPE_CHECKING:
     from _typeshed import DataclassInstance
 
-    from argos.config import AgentSlot, AgentUsageCommand
+    from argos.agent_slot import AgentSlot, AgentUsageCommand
     from argos.hardware.button import DoubleClickTiming
     from argos.hardware.input_profiles import InputProfile
     from argos.services.wakeword.verification import WakewordVerifyMode

@@ -9,7 +9,8 @@ from pathlib import Path
 from typing import Protocol
 
 from argos.agent_slot_options import is_tmux_provider
-from argos.config import AgentSlot, Settings, resolve_agent_slot_model
+from argos.settings_model import Settings, resolve_agent_slot_model
+from argos.agent_slot import AgentSlot
 from argos.extensions import personal_skills_dir
 from argos.services.agent.prompt_state import SystemPromptStateStore
 from argos.services.agent.slot_selection import find_slot_index, next_cycle_index

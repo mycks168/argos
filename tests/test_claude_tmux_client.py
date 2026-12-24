@@ -8,7 +8,9 @@ from unittest.mock import Mock
 
 import pytest
 
-from argos.config import AgentSlot, Settings, load_settings
+from argos.config import load_settings
+from argos.settings_model import Settings
+from argos.agent_slot import AgentSlot
 from argos.services.agent.background_answers import BackgroundAnswers
 from argos.services.agent.claude_tmux_client import ClaudeTmuxClient, claude_command
 from argos.services.agent.claude_tmux_events import record_event

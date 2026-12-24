@@ -11,7 +11,8 @@ from urllib.request import Request, urlopen
 import pytest
 import requests
 
-from argos.config import AgentSlot, load_settings
+from argos.config import load_settings
+from argos.agent_slot import AgentSlot
 from argos.services.agent.console_protocol import (
     CloseConsole,
     ConnectionId,

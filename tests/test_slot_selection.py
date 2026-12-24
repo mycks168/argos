@@ -1,6 +1,6 @@
 """会話スロットの位置を決める関数のテスト。"""
 
-from argos.config import AgentSlot
+from argos.agent_slot import AgentSlot
 from argos.services.agent.slot_selection import find_slot_index, next_cycle_index
 
 

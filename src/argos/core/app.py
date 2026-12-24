@@ -21,13 +21,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, cast
 
-from argos.config import (
-    DEFAULT_AGENT_PROGRESS_START_PHRASES,
-    DEFAULT_AGENT_PROGRESS_WAIT_PHRASES,
-    AgentSlot,
-    Settings,
-    resolve_agent_slot_model,
-)
+from argos.setting_defaults import DEFAULT_AGENT_PROGRESS_START_PHRASES, DEFAULT_AGENT_PROGRESS_WAIT_PHRASES
+from argos.settings_model import Settings, resolve_agent_slot_model
+from argos.agent_slot import AgentSlot
 from argos.core.android_notice_watcher import (
     AndroidNotice,
     AndroidNoticeWatcher,

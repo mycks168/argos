@@ -10,7 +10,8 @@ from threading import Event, Thread
 import pytest
 import requests
 
-from argos.config import AgentSlot, Settings
+from argos.settings_model import Settings
+from argos.agent_slot import AgentSlot
 from argos.services.agent.runner import (
     AgentJobStore,
     AgentRunner,

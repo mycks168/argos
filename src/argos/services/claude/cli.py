@@ -17,13 +17,8 @@ from pathlib import Path
 
 from typing_extensions import override
 
-from argos.config import (
-    AgentSlot,
-    Settings,
-    resolve_agent_slot_command,
-    resolve_agent_slot_extra_args,
-    resolve_agent_slot_model,
-)
+from argos.settings_model import Settings, resolve_agent_slot_command, resolve_agent_slot_extra_args, resolve_agent_slot_model
+from argos.agent_slot import AgentSlot
 from argos.services.agent.session_store import SlotSessionStore, slot_key
 from argos.services.agent.slot_conversations import SlotConversationClient
 

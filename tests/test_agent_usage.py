@@ -1,4 +1,4 @@
-from argos.config import AgentUsageCommand
+from argos.agent_slot import AgentUsageCommand
 from argos.services.agent_usage import AgentUsageProvider, parse_agent_usage_json
 
 

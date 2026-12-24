@@ -1,6 +1,7 @@
 from pathlib import Path
 
-from argos.config import AgentSlot, Settings
+from argos.settings_model import Settings
+from argos.agent_slot import AgentSlot
 from argos.config_groups import LcdSettings
 from argos.hardware.lcd import (
     St7789TextDisplay,

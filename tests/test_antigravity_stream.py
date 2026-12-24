@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from test_antigravity_cli import _settings
 
-from argos.config import AgentSlot
+from argos.agent_slot import AgentSlot
 from argos.services.agent.client import create_provider_client
 from argos.services.antigravity import stream
 from argos.services.antigravity.stream import (

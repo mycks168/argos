@@ -7,7 +7,7 @@ import subprocess
 from dataclasses import dataclass
 from datetime import datetime
 
-from argos.config import AgentUsageCommand
+from argos.agent_slot import AgentUsageCommand
 from argos.json_types import JsonObject
 from argos.json_values import to_float
 

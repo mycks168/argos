@@ -7,7 +7,7 @@ import threading
 import pytest
 from test_app import _patch_app, _settings
 
-from argos.config import Settings
+from argos.settings_model import Settings
 from argos.core.app import (
     FIRST_REPLY_AGENT_HINT,
     AgentProgressAnnouncer,

@@ -16,7 +16,8 @@ from urllib.request import Request, urlopen
 import pytest
 from test_app import _patch_app, _settings
 
-from argos.config import AgentSlot, Settings
+from argos.settings_model import Settings
+from argos.agent_slot import AgentSlot
 from argos.core.app import ArgosApp, _TerminalGateway
 from argos.services.dashboard.server import DashboardServer
 from argos.services.dashboard.state import DashboardState

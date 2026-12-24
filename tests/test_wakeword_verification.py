@@ -1,6 +1,6 @@
 import pytest
 
-from argos.config import DEFAULT_WAKEWORD_ALIASES
+from argos.setting_defaults import DEFAULT_WAKEWORD_ALIASES
 from argos.services.wakeword.verification import (
     AcceptedUtterance,
     RejectedUtterance,
