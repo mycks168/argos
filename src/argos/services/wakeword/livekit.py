@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
-from argos.hardware.audio import AudioInputSubscription, stop_arecord
+from argos.hardware.audio_input_stream import AudioInputSubscription, stop_arecord
 from argos.hardware.pcm16_resample import resample_pcm16
 from argos.services.wakeword.listener_settings import (
     SAMPLE_RATE,

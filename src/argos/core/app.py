@@ -57,15 +57,8 @@ from argos.core.terminal_stream_turn import (
     TurnEvent,
 )
 from argos.core.terminal_turn_ids import TerminalTurnIds
-from argos.hardware.audio import (
-    STT_LEADING_SILENCE_SECONDS,
-    AudioInputStream,
-    AudioPlayer,
-    Recorder,
-    StreamRecorder,
-    check_audio_level,
-    cleanup_stale_recordings,
-)
+from argos.hardware.audio import AudioPlayer
+from argos.hardware.audio_input_stream import AudioInputStream
 from argos.hardware.audio_priority import PriorityStreamWatcher, PriorityTiming
 from argos.hardware.bluetooth_media import BluetoothMediaInput, MediaButtonHandlers
 from argos.hardware.button import ButtonPtt, PttHandlers
@@ -77,6 +70,13 @@ from argos.hardware.input_profiles import (
     product_id,
 )
 from argos.hardware.lcd import St7789TextDisplay
+from argos.hardware.recording import (
+    STT_LEADING_SILENCE_SECONDS,
+    Recorder,
+    StreamRecorder,
+    check_audio_level,
+    cleanup_stale_recordings,
+)
 from argos.ollama_endpoint import OllamaEndpoint
 from argos.router.fast_router import FastRouter
 from argos.router.registry import ToolError, ToolRegistry

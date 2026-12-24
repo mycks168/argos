@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
-    from argos.hardware.audio import AudioInputStream
+    from argos.hardware.audio_input_stream import AudioInputStream
 
 SAMPLE_RATE = 16000
 

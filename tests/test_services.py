@@ -3,7 +3,7 @@ import sys
 import types
 import wave
 
-from argos.hardware.audio import check_audio_level
+from argos.hardware.recording import check_audio_level
 from argos.services.stt.gateway import SttGatewayClient
 from argos.services.stt.whisper import FasterWhisperClient
 from argos.services.tts.filter import TtsFilterClient
