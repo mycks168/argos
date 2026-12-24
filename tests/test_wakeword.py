@@ -15,13 +15,12 @@ from argos.services.wakeword.listener_settings import (
     WakeWordDetection,
     WakeWordInput,
 )
-from argos.services.wakeword.livekit import (
-    LiveKitWakeWordModel,
-    WakeWordListener,
-    _pcm16_frames_to_float,
-    _pcm16_rms,
-    _pcm16_samples,
-    load_default_threshold,
+from argos.services.wakeword.livekit import WakeWordListener
+from argos.services.wakeword.model import LiveKitWakeWordModel, load_default_threshold
+from argos.services.wakeword.pcm16_frames import (
+    pcm16_frames_to_float,
+    pcm16_rms,
+    pcm16_samples,
 )
 from argos.services.wakeword.vad import detect_vad_segments, estimate_endpoint_from_vad
 
@@ -146,13 +145,13 @@ def test_wakeword_listener_writes_score_log(tmp_path):
 
 def test_pcm16_rms_returns_audio_level():
     """PCM16のRMS音量を計算する。"""
-    assert _pcm16_rms(b"\x00\x00\x00\x00") == 0.0
-    assert _pcm16_rms(b"\x00\x40\x00\xc0") > 0.0
+    assert pcm16_rms(b"\x00\x00\x00\x00") == 0.0
+    assert pcm16_rms(b"\x00\x40\x00\xc0") > 0.0
 
 
 def test_pcm16_frames_to_float_converts_audio():
     """PCM16フレーム列をfloat32音声へ変換する。"""
-    samples = _pcm16_frames_to_float([b"\x00\x40\x00\xc0"])
+    samples = pcm16_frames_to_float([b"\x00\x40\x00\xc0"])
 
     assert samples.dtype == np.float32
     assert samples.tolist() == [0.5, -0.5]
@@ -164,7 +163,7 @@ def test_resample_pcm16_downsamples_48k_to_16k():
 
     converted = resample_pcm16(data, 48000, 16000)
 
-    assert _pcm16_samples(converted) == (3, 12)
+    assert pcm16_samples(converted) == (3, 12)
 
 
 def test_estimate_endpoint_from_vad_detects_silence():
@@ -576,7 +575,7 @@ def test_wakeword_listener_reports_open_failure(monkeypatch):
         def poll(self):
             return 1
 
-    monkeypatch.setattr("argos.services.wakeword.livekit.subprocess.Popen", lambda *args, **kwargs: FakeFailedProc())
+    monkeypatch.setattr("argos.services.wakeword.input_stream.subprocess.Popen", lambda *args, **kwargs: FakeFailedProc())
     listener = _listener(("missing",), "/tmp/model", 0.5, lambda _path: None)
 
     try:

@@ -12,7 +12,7 @@ from argos.services.wakeword.candidates import (
 SAMPLE_RATE_HZ = 16000
 
 
-def _write_wav(path, seconds: float) -> None:
+def write_pcm16_frames_wav(path, seconds: float) -> None:
     """フレームごとに値が変わる16bit monoのWAVを書く。"""
     frame_count = round(SAMPLE_RATE_HZ * seconds)
     with wave.open(str(path), "wb") as writer:
@@ -63,7 +63,7 @@ def test_save_false_positive_candidate_rejects_missing_audio(tmp_path):
 def test_save_positive_candidate_keeps_only_pre_roll(tmp_path):
     """正例の候補は録音の先頭（検知直前）だけを切り出し、後ろの依頼の本文は残さない。"""
     source = tmp_path / "recording.wav"
-    _write_wav(source, seconds=5.0)
+    write_pcm16_frames_wav(source, seconds=5.0)
     detected_at = datetime(2026, 12, 15, 1, 2, 3, tzinfo=timezone.utc)
 
     saved_dir = save_positive_candidate(
