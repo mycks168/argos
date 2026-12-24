@@ -8,11 +8,12 @@ from argos.services.face_auth import (
     FaceCapture,
     FaceDetectionRule,
     FaceMatchRule,
+)
+from argos.services.face_detection import detect_faces, rotate_saved_image
+from argos.services.face_features import (
     cosine_similarity,
-    detect_faces,
     hamming_distance,
     image_fingerprint,
-    rotate_saved_image,
 )
 
 
@@ -236,7 +237,7 @@ def _verifier(tmp_path, image_path, **detection):
 
 def test_verify_rejects_wrong_face_count_and_capture_failure(tmp_path, monkeypatch):
     """顔が足りない・多すぎる・撮影に失敗したときは、理由を付けて認証しない。"""
-    from argos.services.face_auth import FaceDetectionResult
+    from argos.services.face_detection import FaceDetectionResult
 
     image_path = tmp_path / "capture.jpg"
     _write_image(image_path, (20, 20, 20))
@@ -285,3 +286,30 @@ def test_from_settings_reads_auth_settings(tmp_path):
 
     assert FaceAuthVerifier.from_settings(auth).enabled is False
     assert FaceAuthVerifier.from_settings(auth, enabled=True).enabled is True
+
+
+@pytest.mark.parametrize("rotation", [90, 270])
+def test_fingerprint_follows_rotation_and_face_box(tmp_path, rotation):
+    """向きを直し、顔の矩形を余白付きで切り出してから指紋を取る。"""
+    image_path = tmp_path / "capture.png"
+    Image.new("RGB", (40, 20), (80, 120, 160)).save(image_path)
+    assert len(image_fingerprint(image_path, (5, 5, 10, 10), rotation)) == 16 * 16
+
+
+def test_similarity_handles_mismatched_and_empty_features():
+    """長さの違う指紋は最大の差、長さの違う・空・0 の特徴量は類似度0にする。"""
+    assert hamming_distance("1010", "10") == 4
+    assert cosine_similarity([1.0], [1.0, 0.0]) == 0.0
+    assert cosine_similarity([], []) == 0.0
+    assert cosine_similarity([0.0, 0.0], [1.0, 0.0]) == 0.0
+
+
+def test_rotate_saved_image_skips_zero_and_rejects_odd_angles(tmp_path):
+    """0度なら何もせず、90度単位でない角度は受け付けない。"""
+    image_path = tmp_path / "capture.png"
+    Image.new("RGB", (20, 10), (80, 120, 160)).save(image_path)
+    rotate_saved_image(image_path, 360)
+    with Image.open(image_path) as image:
+        assert image.size == (20, 10)
+    with pytest.raises(ValueError, match="0, 90, 180, 270"):
+        rotate_saved_image(image_path, 45)
