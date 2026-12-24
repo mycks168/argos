@@ -18,8 +18,10 @@ from argos.services.agent.background_answers import BackgroundAnswer, Background
 from argos.services.agent.claude_tmux_client import ClaudeTmuxClient
 from argos.services.agent.claude_tmux_events import read_events, record_event
 from argos.services.agent.claude_tmux_session import ClaudeTmuxState
+from argos.services.agent.job_store import AgentJobStore
 from argos.services.agent.parent_replies import ParentReplies
-from argos.services.agent.runner import AgentJobStore, AgentRunner, AgentRunnerServer
+from argos.services.agent.runner import AgentRunner
+from argos.services.agent.runner_server import AgentRunnerServer
 from argos.services.agent.tmux_reply_collector import TmuxReplyCollector
 from argos.services.agent.tmux_transport import TmuxSlotIdentity
 from argos.settings_model import Settings
