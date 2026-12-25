@@ -69,6 +69,23 @@ argos/
     bundled_installer.md
 ```
 
+## コードの置き場所
+
+`argos-install` は `argos.installer:main` を名前で呼ぶ。別のPCの `--update` は、更新前のコマンドがこの名前でコードを読み込んでから更新を始めるため、入口は `src/argos/installer.py` に置いたまま変えない。入口には、引数の読み取りと、計画を適用する流れ（準備・インストール・有効化の3段階）だけを置き、部品は `src/argos/install/` に分ける。
+
+| ファイル | 受け持ち |
+|---|---|
+| `plan.py` | 同梱サービスの一覧（`installer/services.json`）の読み取り、インストール計画の組み立てと表示 |
+| `system_commands.py` | 外部コマンドの実行の型、サービス用ユーザー、root 権限でのファイルの書き込み |
+| `prompts.py` | 対話の質問（URL・文字・はい/いいえ） |
+| `configure.py` | `--configure` の質問の流れ（URL・音声機器・画面配置など） |
+| `agent_slots.py` | エージェントと会話スロットの質問と、`config.yaml` のスロットの形との行き来 |
+| `config_files.py` | `config.yaml` と `.env` の用意、トークンの生成と同梱サービスとの共有、権限 |
+| `host_setup.py` | 専用機の準備（ユーザー・OSパッケージ・uv・グループ・linger・`uv sync`） |
+| `systemd_units.py` | ユニットの書き出し・有効化・再起動 |
+| `desktop.py` | デスクトップとの連携（labwc のキーとタッチ、画面配置、Waydroid の sudoers、Chromium のポリシー） |
+| `agent_limit_cron.py` | 利用枠の更新の cron |
+
 ## インストーラ骨格
 
 `uv run argos-install` は、既定ではdry-runでインストール計画を表示する。
