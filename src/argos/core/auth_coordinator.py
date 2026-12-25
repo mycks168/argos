@@ -16,13 +16,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from argos.settings_model import Settings
+from argos.config.settings import Settings
 from argos.core.status_controller import StatusController
-from argos.services.auth import AuthGate
+from argos.services.auth.access_gate import AuthGate
 from argos.services.dashboard.dashboard_models import NotificationLook
 from argos.services.dashboard.state import DashboardState
-from argos.services.face_auth import FaceAuthVerifier
-from argos.services.security_alert import SecurityAlertDispatcher
+from argos.services.auth.face_auth import FaceAuthVerifier
+from argos.services.auth.security_alert import SecurityAlertDispatcher
 from argos.services.startup import build_auth_warning_tone
 
 if TYPE_CHECKING:

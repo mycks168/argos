@@ -10,11 +10,8 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Literal
 
+from argos.config.wakeword_verify import WakewordVerifyMode
 from argos.services.wakeword.mora import Mora, is_all_hiragana, split_moras
-
-WakewordVerifyMode = Literal["off", "wakeword", "intent"]
-VERIFY_MODES: tuple[WakewordVerifyMode, ...] = ("off", "wakeword", "intent")
-YAML_OFF_AS_BOOLEAN = "false"
 
 # カタカナとひらがなの文字コードの差。「ア」(U+30A2) - 「あ」(U+3042)。
 KATAKANA_TO_HIRAGANA_OFFSET = 0x60
@@ -82,17 +79,6 @@ def check_wakeword_utterance(
     if not text:
         return RejectedUtterance("wakeword_only")
     return AcceptedUtterance(text, is_verifying, transcript.strip(), is_near_sound)
-
-
-def parse_verify_mode(value: str) -> WakewordVerifyMode:
-    """設定値を呼びかけの確かめ方に変換する。"""
-    normalized = value.strip().lower()
-    # config.yaml に引用符なしで `verify: off` と書くと、YAML では真偽値の false として読まれるため
-    if normalized == YAML_OFF_AS_BOOLEAN:
-        return "off"
-    if normalized not in VERIFY_MODES:
-        raise ValueError(f"wakeword.verify は {', '.join(VERIFY_MODES)} のいずれかを指定してください: {value}")
-    return normalized
 
 
 def find_wakeword(

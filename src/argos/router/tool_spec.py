@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from argos.json_types import JsonObject
+from argos.value_types.json_types import JsonObject
 
 # ツール名は LLM の tools API にそのまま渡すため、英数字と _ だけにする。
 TOOL_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,47}$")

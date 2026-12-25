@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from argos.services.agent.claude_tmux_events import (
+from argos.services.agent.tmux.claude_events import (
     MAX_EVENT_BYTES,
     MAX_JOURNAL_BYTES,
     read_events,

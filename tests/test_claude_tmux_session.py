@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from argos.services.agent.claude_tmux_session import (
+from argos.services.agent.tmux.claude_session import (
     ClaudeTmuxSession,
     ClaudeTmuxSpec,
     ClaudeTmuxState,
@@ -20,7 +20,7 @@ from argos.services.agent.claude_tmux_session import (
 def test_create_reuse_and_config_change(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """別クライアントから同じ保存情報へ再接続する。"""
     command = Mock(return_value="%27")
-    monkeypatch.setattr("argos.services.agent.claude_tmux_session.run_tmux", command)
+    monkeypatch.setattr("argos.services.agent.tmux.claude_session.run_tmux", command)
     spec = ClaudeTmuxSpec("試験", str(tmp_path), ("claude",))
     session = ClaudeTmuxSession(tmp_path, spec)
     state, is_created = session.open()
@@ -43,7 +43,7 @@ def test_create_reuse_and_config_change(tmp_path: Path, monkeypatch: pytest.Monk
 def test_codex_launch_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """設定されたCODEX_HOMEを当該セッションだけへ引き継ぐ。"""
     command = Mock(return_value="%27")
-    monkeypatch.setattr("argos.services.agent.claude_tmux_session.run_tmux", command)
+    monkeypatch.setattr("argos.services.agent.tmux.claude_session.run_tmux", command)
     spec = ClaudeTmuxSpec("試験", str(tmp_path), ("codex",), "codex", (("CODEX_HOME", str(tmp_path)),))
     session = ClaudeTmuxSession(tmp_path, spec)
     session.open()
@@ -99,7 +99,7 @@ def test_corrupt_state(tmp_path: Path, content: str) -> None:
 
 def test_wrong_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """対応を書き換えられた場合は別セッションへアクセスしない。"""
-    monkeypatch.setattr("argos.services.agent.claude_tmux_session.run_tmux", Mock(return_value="%27"))
+    monkeypatch.setattr("argos.services.agent.tmux.claude_session.run_tmux", Mock(return_value="%27"))
     session = ClaudeTmuxSession(tmp_path, ClaudeTmuxSpec("試験", str(tmp_path), ("claude",)))
     state, _is_created = session.open()
     path = tmp_path / "session.json"
@@ -112,7 +112,7 @@ def test_wrong_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 def test_reset_owned_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, has_journal: bool) -> None:
     """リセットで他のセッションを消さず、過去の回答記録を残す。"""
     command = Mock(return_value="%27")
-    monkeypatch.setattr("argos.services.agent.claude_tmux_session.run_tmux", command)
+    monkeypatch.setattr("argos.services.agent.tmux.claude_session.run_tmux", command)
     session = ClaudeTmuxSession(tmp_path, ClaudeTmuxSpec("試験", str(tmp_path), ("claude",)))
     session.reset()
     command.assert_not_called()
@@ -157,7 +157,7 @@ def test_claude_resumes_vanished_session(tmp_path: Path, monkeypatch: pytest.Mon
     """tmux ごと消えていたら、前の会話を引き継いだ新しい世代で起動し、未確定ターンを消す。"""
     alive: set[str] = set()
     command = _fake_tmux(alive)
-    monkeypatch.setattr("argos.services.agent.claude_tmux_session.run_tmux", command)
+    monkeypatch.setattr("argos.services.agent.tmux.claude_session.run_tmux", command)
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
     session = ClaudeTmuxSession(tmp_path, ClaudeTmuxSpec("試験", str(tmp_path), ("claude",)))
     first, _ = session.open()
@@ -183,7 +183,7 @@ def test_native_resume_uses_saved_conversation(
     (tmp_path / ".agents" / "hooks.json").write_text('{"argos-tmux":{}}')
     alive: set[str] = set()
     command = _fake_tmux(alive)
-    monkeypatch.setattr("argos.services.agent.claude_tmux_session.run_tmux", command)
+    monkeypatch.setattr("argos.services.agent.tmux.claude_session.run_tmux", command)
     session = ClaudeTmuxSession(tmp_path, ClaudeTmuxSpec("試験", str(tmp_path), ("cli",), provider))
     first, _ = session.open()
     (tmp_path / "native.json").write_text(json.dumps({"generation": first.session_id, "native_id": "abc-123"}))
@@ -198,7 +198,7 @@ def test_native_resume_falls_back_to_new_conversation(tmp_path: Path, monkeypatc
     """会話IDが分からない・別世代・不正なら、新しい会話で起動する。"""
     alive: set[str] = set()
     command = _fake_tmux(alive)
-    monkeypatch.setattr("argos.services.agent.claude_tmux_session.run_tmux", command)
+    monkeypatch.setattr("argos.services.agent.tmux.claude_session.run_tmux", command)
     session = ClaudeTmuxSession(tmp_path, ClaudeTmuxSpec("試験", str(tmp_path), ("codex",), "codex"))
     first, _ = session.open()
     if native:
@@ -212,7 +212,7 @@ def test_reset_after_session_vanished(tmp_path: Path, monkeypatch: pytest.Monkey
     """tmux が消えていてもリセットでき、kill-session は呼ばない。"""
     alive: set[str] = set()
     command = _fake_tmux(alive)
-    monkeypatch.setattr("argos.services.agent.claude_tmux_session.run_tmux", command)
+    monkeypatch.setattr("argos.services.agent.tmux.claude_session.run_tmux", command)
     session = ClaudeTmuxSession(tmp_path, ClaudeTmuxSpec("試験", str(tmp_path), ("claude",)))
     session.open()
     alive.clear()
@@ -226,7 +226,7 @@ def test_claude_falls_back_when_generation_left_no_transcript(tmp_path: Path, mo
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
     alive: set[str] = set()
     command = _fake_tmux(alive)
-    monkeypatch.setattr("argos.services.agent.claude_tmux_session.run_tmux", command)
+    monkeypatch.setattr("argos.services.agent.tmux.claude_session.run_tmux", command)
     session = ClaudeTmuxSession(tmp_path, ClaudeTmuxSpec("試験", str(tmp_path), ("claude",)))
     first, _ = session.open()
     _write_transcript(tmp_path, first.session_id)
@@ -247,7 +247,7 @@ def test_claude_falls_back_when_generation_left_no_transcript(tmp_path: Path, mo
 
 def test_old_state_without_resume_from_loads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """resume_from の無い以前の台帳も読み込める。"""
-    monkeypatch.setattr("argos.services.agent.claude_tmux_session.run_tmux", _fake_tmux(set()))
+    monkeypatch.setattr("argos.services.agent.tmux.claude_session.run_tmux", _fake_tmux(set()))
     session = ClaudeTmuxSession(tmp_path, ClaudeTmuxSpec("試験", str(tmp_path), ("claude",)))
     state, _ = session.open()
     legacy = asdict(state)

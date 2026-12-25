@@ -15,8 +15,8 @@ from typing import Literal
 
 import requests
 
-from argos.http_types import PostJson
-from argos.json_types import JsonObject, JsonValue
+from argos.value_types.http_types import PostJson
+from argos.value_types.json_types import JsonObject, JsonValue
 
 log = logging.getLogger(__name__)
 

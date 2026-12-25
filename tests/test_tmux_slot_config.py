@@ -5,7 +5,7 @@ from dataclasses import replace
 
 import pytest
 
-from argos.config import load_settings
+from argos.config.loading import load_settings
 
 
 @pytest.mark.parametrize("mode", ["cli", "tmux"])

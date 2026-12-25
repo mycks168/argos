@@ -1,5 +1,5 @@
-from argos.agent_slot import AgentUsageCommand
-from argos.services.agent_usage import AgentUsageProvider, parse_agent_usage_json
+from argos.config.agent_slot import AgentUsageCommand
+from argos.services.agent.usage import AgentUsageProvider, parse_agent_usage_json
 
 
 def test_parse_agent_usage_json_supports_new_format():

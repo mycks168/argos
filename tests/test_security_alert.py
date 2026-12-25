@@ -1,4 +1,4 @@
-from argos.services.security_alert import SecurityAlertDispatcher
+from argos.services.auth.security_alert import SecurityAlertDispatcher
 
 
 def test_dispatch_without_command_is_noop():

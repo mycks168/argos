@@ -17,11 +17,11 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from argos.settings_model import Settings
+from argos.config.settings import Settings
 from argos.core.speech_synthesis import SpeechSynthesizer
 from argos.core.status_controller import StatusController
 from argos.services.dashboard.state import DashboardState
-from argos.services.response_text import SpeechStreamFilter, text_for_speech
+from argos.services.agent.response_text import SpeechStreamFilter, text_for_speech
 from argos.services.tts.chunker import TextChunker
 
 if TYPE_CHECKING:

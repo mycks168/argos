@@ -14,7 +14,7 @@ from typing import TypedDict
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
-from argos.json_types import JsonObject, JsonValue
+from argos.value_types.json_types import JsonObject, JsonValue
 
 DEFAULT_GPS_DEVICE_PATH = Path("/dev/ttyACM0")
 GPSD_HOST = "127.0.0.1"

@@ -22,7 +22,7 @@ def _validate_ptt_devices(value: object) -> object:
     """入力機器のプロファイルを、起動時と同じ解析で確かめる。"""
     import json
 
-    from argos.hardware.input_profiles import parse_profiles
+    from argos.config.input_profiles import parse_profiles
 
     parse_profiles(json.dumps(value, ensure_ascii=False))
     return value

@@ -7,6 +7,7 @@ import threading
 import pytest
 from test_app import _patch_app, _settings
 
+from argos.config.settings import Settings
 from argos.core.app import (
     FIRST_REPLY_AGENT_HINT,
     AgentProgressAnnouncer,
@@ -15,7 +16,6 @@ from argos.core.app import (
 )
 from argos.hardware.audio_input_stream import AudioInputStream
 from argos.services.stt.stream_settings import SttStreamError
-from argos.settings_model import Settings
 
 
 class FakeUtterance:

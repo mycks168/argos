@@ -23,7 +23,12 @@ from urllib.parse import parse_qs, urlparse
 
 from requests import RequestException
 
-from argos.services.agent.console_protocol import parse_console_command
+from argos.services.agent.console.protocol import parse_console_command
+from argos.services.audio.opus_codec import (
+    OpusCodecError,
+    decode_audio_to_wav,
+    encode_wav_to_opus,
+)
 from argos.services.dashboard.audio_devices import (
     list_audio_devices,
     measure_microphone,
@@ -35,7 +40,12 @@ from argos.services.dashboard.dashboard_models import (
     OverlayContent,
 )
 from argos.services.dashboard.location import DEFAULT_GPS_DEVICE_PATH, read_location
-from argos.services.dashboard.settings_config import changed_setting_keys, load_settings_form, needs_runner_restart, save_settings_form
+from argos.services.dashboard.settings_config import (
+    changed_setting_keys,
+    load_settings_form,
+    needs_runner_restart,
+    save_settings_form,
+)
 from argos.services.dashboard.state import DashboardState
 from argos.services.dashboard.status_labels import STATUS_LABELS
 from argos.services.dashboard.terminal_stream_endpoint import (
@@ -45,11 +55,6 @@ from argos.services.dashboard.terminal_stream_endpoint import (
 from argos.services.dashboard.tls import ensure_self_signed_certificate
 from argos.services.dashboard.websocket_channel import ServerWebSocket
 from argos.services.http_base import JsonRequestHandler, bearer_header_matches
-from argos.services.opus_codec import (
-    OpusCodecError,
-    decode_audio_to_wav,
-    encode_wav_to_opus,
-)
 
 log = logging.getLogger(__name__)
 

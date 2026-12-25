@@ -17,7 +17,7 @@ import json
 import os
 import sys
 
-from argos.extensions import tool_overrides
+from argos.config.extensions import tool_overrides
 from argos.router.registry import ToolRegistry
 from argos.router.tool_spec import ToolError
 from argos.yaml_config import project_environment

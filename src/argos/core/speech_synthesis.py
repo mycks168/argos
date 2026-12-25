@@ -10,7 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from argos.settings_model import Settings
+from argos.config.settings import Settings
 
 if TYPE_CHECKING:
     from argos.services.tts.cache import TTSCacheManager

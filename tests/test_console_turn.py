@@ -10,7 +10,7 @@ from test_remote_argos import FakeResponse, _remote_settings
 from test_terminal_api import FakeTerminalHandler, _request, _start_server
 
 from argos.core.app import ArgosApp, _TerminalGateway
-from argos.services.agent.console_protocol import (
+from argos.services.agent.console.protocol import (
     CloseConsole,
     ConnectionId,
     ObservedTerminalInput,

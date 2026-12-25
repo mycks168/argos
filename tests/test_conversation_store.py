@@ -1,6 +1,6 @@
 """会話履歴と引き継ぎ要約の永続化テスト。"""
 
-from argos.services.conversation_store import ConversationStore
+from argos.services.agent.conversation_store import ConversationStore
 
 
 def test_conversation_store_round_trip_and_limit(tmp_path):

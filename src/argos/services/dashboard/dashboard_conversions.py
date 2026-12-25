@@ -5,13 +5,13 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 
+from argos.services.agent.response_text import strip_citations
 from argos.services.dashboard.dashboard_models import (
     Message,
     OverlayItem,
     OverlayState,
     WifiInfo,
 )
-from argos.services.response_text import strip_citations
 
 HISTORY_ROLES = frozenset({"user", "assistant"})
 

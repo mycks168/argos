@@ -99,7 +99,7 @@ flowchart TD
 
 分野に入れずに `Settings` 直下に残した項目: `silence_rms_threshold`・`dry_run`・`claude_model`・`location_provider`・`remote_argos_timeout_seconds`・`wifi_status_refresh_seconds`・`listen_mode`・`camera_snapshot_path`。
 
-分野ごとのクラスは `src/argos/config_groups.py` に置く。
+分野ごとのクラスは `src/argos/config/groups.py` に置く。
 互換のための期間は、値の元を `Settings` の `lcd_*` などの項目に残し、プロパティでまとめて返す。
 まとめるときは `group_from_flat(分野のクラス, settings, "接頭辞_")` を使い、項目名は接頭辞を除いた名前にそろえる。
 

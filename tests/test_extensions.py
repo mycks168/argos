@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from argos.extensions import (
+from argos.config.extensions import (
     personal_router_tools_dir,
     personal_skills_dir,
     tool_overrides,

@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from argos.agent_slot_loading import load_agent_slots
+from argos.config.agent_slot_loading import load_agent_slots
 
 
 @pytest.mark.parametrize(

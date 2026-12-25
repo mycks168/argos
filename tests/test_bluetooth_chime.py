@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from argos.core.app import ArgosApp
-from argos.services.bluetooth_chime import (
+from argos.services.bluetooth.chime import (
     BluetoothConnectionChime,
     build_bluetooth_chime,
 )

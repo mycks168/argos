@@ -7,8 +7,8 @@ import json
 import sys
 from pathlib import Path
 
-from argos.services.agent.claude_tmux_events import MAX_EVENT_BYTES, record_event
-from argos.services.agent.subagent_hooks import record_subagent
+from argos.services.agent.tmux.claude_events import MAX_EVENT_BYTES, record_event
+from argos.services.agent.background.subagent_hooks import record_subagent
 
 
 def main() -> None:

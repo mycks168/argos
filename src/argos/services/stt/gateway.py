@@ -9,7 +9,7 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-from argos.services.opus_codec import encode_wav_to_opus
+from argos.services.audio.opus_codec import encode_wav_to_opus
 
 
 class SttGatewayClient:

@@ -9,7 +9,7 @@ from typing import Protocol
 
 from PIL import Image, ImageDraw, ImageFont
 
-from argos.config_groups import LcdSettings
+from argos.config.groups import LcdSettings
 
 log = logging.getLogger(__name__)
 

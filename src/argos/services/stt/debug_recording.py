@@ -16,7 +16,7 @@ import time
 import uuid
 from pathlib import Path
 
-from argos.json_types import JsonObject
+from argos.value_types.json_types import JsonObject
 
 log = logging.getLogger(__name__)
 

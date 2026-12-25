@@ -8,7 +8,6 @@ import subprocess
 import urllib.request
 from pathlib import Path
 
-from argos.json_types import JsonObject, JsonValue
 from argos.tools.window_layout.desktop import (
     user_unit_exists,
 )
@@ -18,6 +17,7 @@ from argos.tools.window_layout.layout_settings import (
     SWAP_SETTING,
     setting,
 )
+from argos.value_types.json_types import JsonObject, JsonValue
 
 # 表示方式ごとの、ダッシュボードのレイアウト。ここにないモード(argos・android)は今のまま変えない。
 AUTO_DASHBOARD_LAYOUT: dict[str, str] = {"split": "sp", "pane": "standard"}

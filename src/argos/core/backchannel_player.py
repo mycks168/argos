@@ -18,7 +18,9 @@ from dataclasses import dataclass
 import numpy as np
 
 # 起動時に合成しておく相槌の既定。stt-gateway へ送る文言の既定と同じにする。
-from argos.setting_defaults import DEFAULT_STT_BACKCHANNEL_PHRASES as DEFAULT_BACKCHANNEL_PHRASES
+from argos.config.defaults import (
+    DEFAULT_STT_BACKCHANNEL_PHRASES as DEFAULT_BACKCHANNEL_PHRASES,
+)
 
 log = logging.getLogger(__name__)
 

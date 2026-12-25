@@ -6,12 +6,12 @@ from pathlib import Path
 import pytest
 from test_codex_cli import _settings
 
-from argos.services.codex.citations import (
+from argos.services.agent.providers.codex.citations import (
     CitationSource,
     format_citation_sources,
     load_citation_sources,
 )
-from argos.services.codex.cli import CodexCliClient
+from argos.services.agent.providers.codex.cli import CodexCliClient
 
 
 def _write_session(codex_home: Path, session_id: str) -> None:
@@ -123,7 +123,7 @@ def test_codex_client_replaces_internal_citation_with_sources(
         """固定のCodexプロセススタブを返す。"""
         return FakeProcess(command)
 
-    monkeypatch.setattr("argos.services.codex.cli.subprocess.Popen", fake_popen)
+    monkeypatch.setattr("argos.services.agent.providers.codex.cli.subprocess.Popen", fake_popen)
 
     response = CodexCliClient(settings).ask("調べて")
 

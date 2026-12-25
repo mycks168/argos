@@ -1,6 +1,6 @@
 import json
 
-from argos.services.audio_state import AudioStateStore
+from argos.services.audio.volume_state import AudioStateStore
 
 
 def test_audio_state_store_saves_and_loads(tmp_path):

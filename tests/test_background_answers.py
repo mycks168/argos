@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from argos.services.agent.background_answers import BackgroundAnswers
-from argos.services.agent.subagent_hooks import record_subagent
+from argos.services.agent.background.answers import BackgroundAnswers
+from argos.services.agent.background.subagent_hooks import record_subagent
 from argos.tools import claude_tmux_hook, tmux_agent_hook
 
 
@@ -54,12 +54,12 @@ def test_limits_and_corruption(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     store = BackgroundAnswers(tmp_path)
     store.record("generation", "", "", "")
     monkeypatch.setattr(
-        "argos.services.agent.background_answers.MAX_BACKGROUND_TEXT_BYTES", 2
+        "argos.services.agent.background.answers.MAX_BACKGROUND_TEXT_BYTES", 2
     )
     with pytest.raises(ValueError, match="保存上限"):
         store.record("generation", "child", "Explore", "too long")
     monkeypatch.setattr(
-        "argos.services.agent.background_answers.MAX_BACKGROUND_RECORDS", 0
+        "argos.services.agent.background.answers.MAX_BACKGROUND_RECORDS", 0
     )
     with pytest.raises(RuntimeError, match="保存件数"):
         store.record("generation", "child", "Explore", "ok")

@@ -10,12 +10,12 @@ from threading import Event, Thread
 import pytest
 import requests
 
-from argos.agent_slot import AgentSlot
-from argos.services.agent.job_store import AgentJobStore
-from argos.services.agent.runner import AgentRunner, AgentSlotBusyError
-from argos.services.agent.runner_client import RunnerAgentClient, RunnerSlotBusyError
-from argos.services.agent.runner_server import AgentRunnerServer
-from argos.settings_model import Settings
+from argos.config.agent_slot import AgentSlot
+from argos.config.settings import Settings
+from argos.services.agent.runner.job_store import AgentJobStore
+from argos.services.agent.runner.agent_runner import AgentRunner, AgentSlotBusyError
+from argos.services.agent.runner.client import RunnerAgentClient, RunnerSlotBusyError
+from argos.services.agent.runner.server import AgentRunnerServer
 
 
 def _settings(tmp_path: Path) -> Settings:
@@ -132,7 +132,7 @@ def test_agent_runner_persists_completed_job(tmp_path):
 def test_agent_job_store_locks_delivery_until_lease_expires(tmp_path, monkeypatch):
     """通常処理と未配信回収が同じジョブの配信権を同時に取得しない。"""
     now = {"value": 1_000.0}
-    monkeypatch.setattr("argos.services.agent.job_store.time.time", lambda: now["value"])
+    monkeypatch.setattr("argos.services.agent.runner.job_store.time.time", lambda: now["value"])
     store = AgentJobStore(tmp_path / "runner")
     job = store.create(AgentSlot("作業", "codex", str(tmp_path)), "発話", delivery_owner="foreground")
     job.status = "completed"
@@ -253,7 +253,7 @@ def test_runner_agent_client_polls_until_completed(monkeypatch, tmp_path):
             return Response({"job_id": "job-1", "status": "delivered"})
         raise AssertionError(url)
 
-    monkeypatch.setattr("argos.services.agent.runner_client.requests.request", fake_request)
+    monkeypatch.setattr("argos.services.agent.runner.client.requests.request", fake_request)
     client = RunnerAgentClient(_settings(tmp_path))
 
     assert list(client.ask_stream("やって")) == ["完了"]
@@ -290,7 +290,7 @@ def test_runner_agent_client_marks_terminal_response_target(monkeypatch, tmp_pat
             return Response({"job_id": "job-terminal", "status": "delivered"})
         raise AssertionError(url)
 
-    monkeypatch.setattr("argos.services.agent.runner_client.requests.request", fake_request)
+    monkeypatch.setattr("argos.services.agent.runner.client.requests.request", fake_request)
     client = RunnerAgentClient(_settings(tmp_path))
 
     with client.response_target("terminal"):
@@ -332,7 +332,7 @@ def test_runner_agent_client_defers_terminal_delivery_until_acknowledged(
             return Response({"status": "delivered"})
         raise AssertionError(url)
 
-    monkeypatch.setattr("argos.services.agent.runner_client.requests.request", fake_request)
+    monkeypatch.setattr("argos.services.agent.runner.client.requests.request", fake_request)
     client = RunnerAgentClient(_settings(tmp_path))
 
     with client.response_target("terminal", completed_jobs.append):
@@ -377,8 +377,8 @@ def test_runner_agent_client_streams_partial_output(monkeypatch, tmp_path):
             return Response({"job_id": "job-1", "status": "delivered"})
         raise AssertionError(url)
 
-    monkeypatch.setattr("argos.services.agent.runner_client.requests.request", fake_request)
-    monkeypatch.setattr("argos.services.agent.runner_client.time.sleep", lambda _seconds: None)
+    monkeypatch.setattr("argos.services.agent.runner.client.requests.request", fake_request)
+    monkeypatch.setattr("argos.services.agent.runner.client.time.sleep", lambda _seconds: None)
     client = RunnerAgentClient(_settings(tmp_path))
 
     assert list(client.ask_stream("やって")) == ["こん", "にち", "は"]
@@ -414,8 +414,8 @@ def test_runner_agent_client_retries_transient_polling_error(monkeypatch, tmp_pa
             return Response({"job_id": "job-1", "status": "delivered"})
         raise AssertionError(url)
 
-    monkeypatch.setattr("argos.services.agent.runner_client.requests.request", fake_request)
-    monkeypatch.setattr("argos.services.agent.runner_client.time.sleep", lambda _seconds: None)
+    monkeypatch.setattr("argos.services.agent.runner.client.requests.request", fake_request)
+    monkeypatch.setattr("argos.services.agent.runner.client.time.sleep", lambda _seconds: None)
     client = RunnerAgentClient(_settings(tmp_path))
 
     assert list(client.ask_stream("やって")) == ["完了"]
@@ -442,7 +442,7 @@ def test_runner_agent_client_reports_busy_slot(monkeypatch, tmp_path):
             return Response({"error": "スロット 作業 は既に応答処理中です"}, status_code=409)
         raise AssertionError(url)
 
-    monkeypatch.setattr("argos.services.agent.runner_client.requests.request", fake_request)
+    monkeypatch.setattr("argos.services.agent.runner.client.requests.request", fake_request)
     client = RunnerAgentClient(_settings(tmp_path))
 
     try:
@@ -479,7 +479,7 @@ def test_runner_agent_client_handles_failed_job(monkeypatch, tmp_path):
             return Response({"job_id": "job-1", "status": "failed_delivered"})
         raise AssertionError(url)
 
-    monkeypatch.setattr("argos.services.agent.runner_client.requests.request", fake_request)
+    monkeypatch.setattr("argos.services.agent.runner.client.requests.request", fake_request)
     client = RunnerAgentClient(_settings(tmp_path))
 
     try:
@@ -515,7 +515,7 @@ def test_runner_agent_client_lists_and_marks_undelivered(monkeypatch, tmp_path):
             return Response({"job_id": "job-2", "status": "delivered"})
         raise AssertionError(url)
 
-    monkeypatch.setattr("argos.services.agent.runner_client.requests.request", fake_request)
+    monkeypatch.setattr("argos.services.agent.runner.client.requests.request", fake_request)
     client = RunnerAgentClient(_settings(tmp_path))
 
     assert client.list_undelivered() == [{"job_id": "job-2", "status": "completed"}]
@@ -544,7 +544,7 @@ def test_runner_agent_client_switches_and_resets_current_slot(monkeypatch, tmp_p
         calls.append((method, url, kwargs))
         return Response({"ok": True})
 
-    monkeypatch.setattr("argos.services.agent.runner_client.requests.request", fake_request)
+    monkeypatch.setattr("argos.services.agent.runner.client.requests.request", fake_request)
     settings = Settings(
         **{
             **_settings(tmp_path).__dict__,
@@ -607,7 +607,7 @@ def test_runner_agent_client_rejects_bad_api_response(monkeypatch, tmp_path):
         """HTTPエラーを返す。"""
         return Response({"error": "bad"}, status_code=500)
 
-    monkeypatch.setattr("argos.services.agent.runner_client.requests.request", http_error_request)
+    monkeypatch.setattr("argos.services.agent.runner.client.requests.request", http_error_request)
     client = RunnerAgentClient(_settings(tmp_path))
     try:
         client.list_undelivered()
@@ -620,7 +620,7 @@ def test_runner_agent_client_rejects_bad_api_response(monkeypatch, tmp_path):
         """dictではないJSONを返す。"""
         return Response(["bad"])
 
-    monkeypatch.setattr("argos.services.agent.runner_client.requests.request", list_response_request)
+    monkeypatch.setattr("argos.services.agent.runner.client.requests.request", list_response_request)
     try:
         client.list_undelivered()
     except RuntimeError as exc:
@@ -774,7 +774,7 @@ def test_prune_delivered_without_jobs_dir_and_undeletable(tmp_path, monkeypatch)
             raise OSError("busy")
         return original(path, *args, **kwargs)
 
-    monkeypatch.setattr("argos.services.agent.job_store.shutil.rmtree", rmtree)
+    monkeypatch.setattr("argos.services.agent.runner.job_store.shutil.rmtree", rmtree)
     assert store.prune_delivered(10, now=now) == ["b"]
     assert (store._jobs_dir / "a").exists()
 
@@ -844,7 +844,7 @@ def test_runner_routes_report_missing_paths_jobs_and_owner():
     """知らないパス・見つからないジョブ・持ち主のない受け取りを、それぞれの状態で返す。"""
     from http import HTTPStatus
 
-    from argos.services.agent.runner_server import _RunnerRoutes
+    from argos.services.agent.runner.server import _RunnerRoutes
 
     routes = _RunnerRoutes(_RoutesRunner())
 
@@ -859,7 +859,7 @@ def test_runner_routes_turn_bad_requests_into_400():
     """中身の読み取りやジョブの作成で入力エラーになったら、400 で理由を返す。"""
     from http import HTTPStatus
 
-    from argos.services.agent.runner_server import _RunnerRoutes
+    from argos.services.agent.runner.server import _RunnerRoutes
 
     def broken_body():
         raise ValueError("JSONが壊れています")
@@ -875,8 +875,8 @@ def test_runner_routes_claim_reset_and_busy_slot():
     from http import HTTPStatus
     from types import SimpleNamespace
 
-    from argos.services.agent.runner import AgentSlotBusyError
-    from argos.services.agent.runner_server import _RunnerRoutes
+    from argos.services.agent.runner.agent_runner import AgentSlotBusyError
+    from argos.services.agent.runner.server import _RunnerRoutes
 
     busy = AgentSlotBusyError.__new__(AgentSlotBusyError)
     busy.job = SimpleNamespace(job_id="job-1")
@@ -983,7 +983,7 @@ def test_runner_starts_reply_collection(tmp_path, monkeypatch):
             started.append(stop)
             return "thread"
 
-    monkeypatch.setattr("argos.services.agent.tmux_reply_collector.TmuxReplyCollector", _Collector)
+    monkeypatch.setattr("argos.services.agent.tmux.reply_collector.TmuxReplyCollector", _Collector)
     store = AgentJobStore(tmp_path / "runner")
     runner = AgentRunner(_settings(tmp_path), store, client_factory=lambda _settings, _slot: FakeAgentClient())
     stop = Event()
@@ -1015,7 +1015,7 @@ def test_runner_server_without_token_serves_and_stops(tmp_path):
 
 def test_runner_passes_response_target_to_tmux_client(tmp_path, monkeypatch):
     """tmux で動く Claude には、回答をどこへ返すかを伝えてから聞く。"""
-    from argos.services.agent import claude_tmux_client
+    from argos.services.agent.tmux import claude_client as claude_tmux_client
 
     targets: list[str] = []
 

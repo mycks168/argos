@@ -17,7 +17,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from argos.hardware.input_profiles import parse_profiles, product_id
+from argos.config.input_profiles import parse_profiles, product_id
 from argos.yaml_config import load_yaml_environment, write_yaml_from_environment
 
 WINDOW_LAYOUT_SERVICE = "argos-window-layout"

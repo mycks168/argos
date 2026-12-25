@@ -8,7 +8,6 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 
-from argos.json_types import JsonObject
 from argos.services.dashboard.change_feed import ChangeFeed
 from argos.services.dashboard.conversation_log import ConversationLog, slot_key
 from argos.services.dashboard.dashboard_conversions import (
@@ -35,6 +34,7 @@ from argos.services.dashboard.notification_board import NotificationBoard
 from argos.services.dashboard.overlay_stacks import OverlayStacks
 from argos.services.dashboard.slot_roster import SlotRoster
 from argos.services.dashboard.status_labels import status_label
+from argos.value_types.json_types import JsonObject
 
 # 保存済みの会話履歴。設定から外したスロットの分は、形を確かめずにそのまま持ち回る。
 StoredHistories = Mapping[str, Sequence[Mapping[str, object]]]

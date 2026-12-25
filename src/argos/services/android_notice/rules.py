@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 
-from argos.json_types import JsonValue
+from argos.value_types.json_types import JsonValue
 
 
 @dataclass(frozen=True)

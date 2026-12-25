@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from argos.agent_slot import AgentSlot
+from argos.config.agent_slot import AgentSlot
 
 
 def next_cycle_index(slots: Sequence[AgentSlot], current_index: int) -> int:

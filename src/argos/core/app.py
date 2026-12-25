@@ -21,7 +21,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, cast
 
-from argos.agent_slot import AgentSlot
+from argos.config.agent_slot import AgentSlot
+from argos.config.defaults import (
+    DEFAULT_AGENT_PROGRESS_START_PHRASES,
+    DEFAULT_AGENT_PROGRESS_WAIT_PHRASES,
+)
+from argos.config.input_profiles import parse_profiles, product_id
+from argos.config.ollama_endpoint import OllamaEndpoint
+from argos.config.settings import Settings, resolve_agent_slot_model
 from argos.core.android_notice_watcher import (
     AndroidNotice,
     AndroidNoticeWatcher,
@@ -57,12 +64,7 @@ from argos.hardware.audio_priority import PriorityStreamWatcher, PriorityTiming
 from argos.hardware.bluetooth_media import BluetoothMediaInput, MediaButtonHandlers
 from argos.hardware.button import ButtonPtt, PttHandlers
 from argos.hardware.gpio import GpioPttInput
-from argos.hardware.input_profiles import (
-    ProfileInput,
-    matches_device,
-    parse_profiles,
-    product_id,
-)
+from argos.hardware.input_profiles import ProfileInput, matches_device
 from argos.hardware.lcd import St7789TextDisplay
 from argos.hardware.recording import (
     STT_LEADING_SILENCE_SECONDS,
@@ -71,39 +73,38 @@ from argos.hardware.recording import (
     check_audio_level,
     cleanup_stale_recordings,
 )
-from argos.ollama_endpoint import OllamaEndpoint
 from argos.router.fast_router import FastRouter
 from argos.router.registry import ToolRegistry
 from argos.router.tool_spec import ToolError
 from argos.services.acknowledgement.selector import AcknowledgementSelector
 from argos.services.agent import create_agent_client
-from argos.services.agent.background_text import background_text
-from argos.services.agent.console_protocol import (
+from argos.services.agent.background.text import background_text
+from argos.services.agent.console.protocol import (
     ConsoleCommand,
     ConsoleResponse,
     ObservedTerminalInput,
     split_terminal_input,
 )
-from argos.services.agent.runner_client import RunnerSlotBusyError
-from argos.services.agent_usage import AgentUsageProvider
+from argos.services.agent.runner.client import RunnerSlotBusyError
+from argos.services.agent.usage import AgentUsageProvider
 from argos.services.android_notice.rules import parse_apps, parse_mute_rules
 from argos.services.android_notice.summarizer import OllamaSummarizer
-from argos.services.audio_state import AudioStateStore
-from argos.services.auth import AuthGate
-from argos.services.bluetooth_chime import (
+from argos.services.audio.volume_state import AudioStateStore
+from argos.services.auth.access_gate import AuthGate
+from argos.services.bluetooth.chime import (
     BluetoothConnectionChime,
     build_bluetooth_chime,
 )
-from argos.services.bluetooth_devices import read_connected_bluetooth_types
-from argos.services.conversation_store import ConversationStore
+from argos.services.bluetooth.devices import read_connected_bluetooth_types
+from argos.services.agent.conversation_store import ConversationStore
 from argos.services.dashboard.dashboard_models import NotificationSpeech
 from argos.services.dashboard.server import DashboardServer, DashboardTlsConfig
 from argos.services.dashboard.state import DashboardState
-from argos.services.face_auth import FaceAuthVerifier
+from argos.services.auth.face_auth import FaceAuthVerifier
 from argos.services.greeting import GreetingManager
 from argos.services.network import read_wifi_status
 from argos.services.notice_speech import PhraseStore
-from argos.services.security_alert import SecurityAlertDispatcher
+from argos.services.auth.security_alert import SecurityAlertDispatcher
 from argos.services.startup import build_alarm_sound, build_startup_chime
 from argos.services.stt.ack_options import build_start_options
 from argos.services.stt.debug_recording import save_debug_recording
@@ -138,11 +139,6 @@ from argos.services.wakeword.verification import (
     RejectedUtterance,
     check_wakeword_utterance,
 )
-from argos.setting_defaults import (
-    DEFAULT_AGENT_PROGRESS_START_PHRASES,
-    DEFAULT_AGENT_PROGRESS_WAIT_PHRASES,
-)
-from argos.settings_model import Settings, resolve_agent_slot_model
 from argos.yaml_config import default_config_path
 
 log = logging.getLogger(__name__)
@@ -842,7 +838,7 @@ class ArgosApp:
 
     def _matches_reply_generation(self, name: str, provider: str, generation: str) -> bool:
         """会話リセット後に旧世代の回答を新しい会話へ混ぜない。"""
-        from argos.services.agent.claude_tmux_client import ClaudeTmuxClient
+        from argos.services.agent.tmux.claude_client import ClaudeTmuxClient
 
         slot = next((slot for slot in self._settings.agent.slots if slot.name == name and slot.provider == provider), None)
         if slot is None or slot.slot_type == "remote" or slot.execution_mode != "tmux":
@@ -2752,7 +2748,7 @@ class _TerminalGateway:
     def __init__(self, app: "ArgosApp") -> None:
         """委譲先のARGOS本体を保持する。"""
         self._app = app
-        from argos.services.agent.console_registry import ConsoleRegistry
+        from argos.services.agent.console.registry import ConsoleRegistry
 
         self._console = ConsoleRegistry(app._settings)
 

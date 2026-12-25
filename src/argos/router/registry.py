@@ -20,7 +20,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from argos.extensions import personal_router_tools_dir, personal_skills_dir
+from argos.config.extensions import personal_router_tools_dir, personal_skills_dir
 from argos.router.tool_parsing import load_file
 from argos.router.tool_spec import (
     ToolError,

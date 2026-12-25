@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 import requests
 
-from argos.services.opus_codec import decode_opus_to_wav
+from argos.services.audio.opus_codec import decode_opus_to_wav
 
 
 @dataclass(frozen=True)

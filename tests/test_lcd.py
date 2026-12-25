@@ -1,7 +1,8 @@
 from pathlib import Path
 
-from argos.agent_slot import AgentSlot
-from argos.config_groups import LcdSettings
+from argos.config.agent_slot import AgentSlot
+from argos.config.groups import LcdSettings
+from argos.config.settings import Settings
 from argos.hardware.lcd import (
     St7789TextDisplay,
     disable_color_inversion,
@@ -9,7 +10,6 @@ from argos.hardware.lcd import (
     render_text_image,
     wrap_text,
 )
-from argos.settings_model import Settings
 
 
 def _settings():

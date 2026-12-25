@@ -16,11 +16,11 @@ from dataclasses import dataclass, field
 
 import requests
 
-from argos.http_types import PostJson
-from argos.json_types import JsonObject
-from argos.ollama_endpoint import OllamaEndpoint
+from argos.config.ollama_endpoint import OllamaEndpoint
 from argos.router.registry import ToolRegistry
 from argos.router.tool_spec import ToolError, ToolSpec
+from argos.value_types.http_types import PostJson
+from argos.value_types.json_types import JsonObject
 
 log = logging.getLogger(__name__)
 

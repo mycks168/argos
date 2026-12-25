@@ -7,8 +7,8 @@ from pathlib import Path
 
 import numpy as np
 
-from argos.array_types import FloatArray
 from argos.services.wakeword.onnx_session import create_cpu_session
+from argos.value_types.array_types import FloatArray
 
 SAMPLE_RATE = 16000
 WINDOW_SAMPLES = 512

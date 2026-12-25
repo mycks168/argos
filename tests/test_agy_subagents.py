@@ -5,11 +5,11 @@ from pathlib import Path
 
 import pytest
 
-from argos.services.agent.agy_subagents import (
+from argos.services.agent.background.agy_subagents import (
     record_agy_child_event,
     refresh_agy_children,
 )
-from argos.services.agent.background_answers import BackgroundAnswers
+from argos.services.agent.background.answers import BackgroundAnswers
 
 CHILD_ID = "12345678-1234-1234-1234-123456789abc"
 
@@ -140,7 +140,7 @@ def test_agy_storage_limits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     """通知を黙って捨てず、保存上限を明示して失敗する。"""
     directory, transcript, payload = setup_parent(tmp_path)
     child_log = write_link(transcript)
-    monkeypatch.setattr("argos.services.agent.agy_subagents.MAX_AGY_CHILDREN", 0)
+    monkeypatch.setattr("argos.services.agent.background.agy_subagents.MAX_AGY_CHILDREN", 0)
     with pytest.raises(RuntimeError, match="子生成通知"):
         record_agy_child_event(directory, "generation", "SubagentLink", payload)
     with pytest.raises(RuntimeError, match="子完了通知"):
@@ -154,7 +154,7 @@ def test_agy_storage_limits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
                 "fullyIdle": True,
             },
         )
-    monkeypatch.setattr("argos.services.agent.agy_subagents.MAX_AGY_CHILDREN", 1)
+    monkeypatch.setattr("argos.services.agent.background.agy_subagents.MAX_AGY_CHILDREN", 1)
     links = directory / "agy-child-links"
     links.mkdir()
     (links / "other.json").write_text("{}")
@@ -167,10 +167,10 @@ def test_agy_log_limits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     directory, transcript, payload = setup_parent(tmp_path)
     transcript.write_text('{"step_index":2,"type":"GENERIC","content":"no child"}\n{')
     record_agy_child_event(directory, "generation", "SubagentLink", payload)
-    monkeypatch.setattr("argos.services.agent.agy_subagents.MAX_EVENT_BYTES", 1)
+    monkeypatch.setattr("argos.services.agent.background.agy_subagents.MAX_EVENT_BYTES", 1)
     with pytest.raises(ValueError, match="ログ行"):
         record_agy_child_event(directory, "generation", "SubagentLink", payload)
-    monkeypatch.setattr("argos.services.agent.agy_subagents.MAX_TRANSCRIPT_BYTES", 1)
+    monkeypatch.setattr("argos.services.agent.background.agy_subagents.MAX_TRANSCRIPT_BYTES", 1)
     with pytest.raises(ValueError, match="ログが"):
         record_agy_child_event(directory, "generation", "SubagentLink", payload)
 

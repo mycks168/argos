@@ -7,8 +7,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from argos.services.agent.claude_tmux_events import read_events
-from argos.services.agent.tmux_native_events import (
+from argos.services.agent.tmux.claude_events import read_events
+from argos.services.agent.tmux.native_events import (
     NativeEvent,
     agy_answer,
     parse_native_event,
@@ -73,7 +73,7 @@ def test_binding_and_deduplication(directory: Path) -> None:
 
 def test_agy_step_tracking(directory: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """同じ会話の古い回答を次のターンへ再配信しない。"""
-    monkeypatch.setattr("argos.services.agent.tmux_native_events.time.sleep", Mock())
+    monkeypatch.setattr("argos.services.agent.tmux.native_events.time.sleep", Mock())
     path = _transcript(directory, _answer())
     start = replace(_event(), turn_id="", transcript=str(path))
     record_native(directory, "generation", "antigravity", start)
@@ -91,7 +91,7 @@ def test_agy_step_tracking(directory: Path, monkeypatch: pytest.MonkeyPatch) -> 
 def test_agy_delayed_log(directory: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """書込途中の末尾は保留し、確定後にだけ本文を返す。"""
     path = _transcript(directory, _answer().rstrip())
-    monkeypatch.setattr("argos.services.agent.tmux_native_events.time.sleep", lambda _seconds: path.write_text(_answer()))
+    monkeypatch.setattr("argos.services.agent.tmux.native_events.time.sleep", lambda _seconds: path.write_text(_answer()))
     assert agy_answer(replace(_event("Stop"), transcript=str(path)), -1) == ("回答", 1)
 
 
@@ -106,7 +106,7 @@ def test_agy_parent_reply_does_not_wait_for_children(directory: Path) -> None:
 
 def test_agy_bad_logs(directory: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """不正パス・異常データ・過大なログを正常な回答としない。"""
-    monkeypatch.setattr("argos.services.agent.tmux_native_events.time.sleep", Mock())
+    monkeypatch.setattr("argos.services.agent.tmux.native_events.time.sleep", Mock())
     path = _transcript(directory, "[]\n")
     event = replace(_event("Stop"), transcript=str(path))
     with pytest.raises(ValueError):
@@ -119,8 +119,8 @@ def test_agy_bad_logs(directory: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     path.write_text(_answer(0, "") + '{"type":"USER_INPUT","step_index":2}\n')
     with pytest.raises(RuntimeError):
         agy_answer(event, 0)
-    monkeypatch.setattr("argos.services.agent.tmux_native_events.MAX_EVENT_BYTES", 10)
-    monkeypatch.setattr("argos.services.agent.tmux_native_events.MAX_TRANSCRIPT_BYTES", 640)
+    monkeypatch.setattr("argos.services.agent.tmux.native_events.MAX_EVENT_BYTES", 10)
+    monkeypatch.setattr("argos.services.agent.tmux.native_events.MAX_TRANSCRIPT_BYTES", 640)
     path.write_text("x" * 50)
     with pytest.raises(ValueError, match="1行"):
         agy_answer(event, -1)
@@ -131,7 +131,7 @@ def test_agy_bad_logs(directory: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_incomplete_stop_is_failure(directory: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """空のStopや取得不能ログを起動成功にしない。"""
-    monkeypatch.setattr("argos.services.agent.tmux_native_events.time.sleep", Mock())
+    monkeypatch.setattr("argos.services.agent.tmux.native_events.time.sleep", Mock())
     record_native(directory, "generation", "codex", replace(_event("Stop"), text=""))
     events, offset = read_events(directory / "events.jsonl", 0)
     assert events[-1].event == "StopFailure"
@@ -144,7 +144,7 @@ def test_incomplete_stop_is_failure(directory: Path, monkeypatch: pytest.MonkeyP
 def test_failed_turn_can_later_complete(directory: Path, failed_event: str, provider: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """同じturnの失敗・中断後の正常回答を失敗通知との重複で捨てない。"""
     failed = replace(_event(failed_event), error="failed")
-    monkeypatch.setattr("argos.services.agent.tmux_native_events.agy_answer", lambda _event, _step: ("回答", 1))
+    monkeypatch.setattr("argos.services.agent.tmux.native_events.agy_answer", lambda _event, _step: ("回答", 1))
     record_native(directory, "generation", provider, failed)
     record_native(directory, "generation", provider, _event("Stop"))
     record_native(directory, "generation", provider, _event("Stop"))
