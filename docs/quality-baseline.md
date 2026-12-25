@@ -3,17 +3,17 @@
 ARGOS 本体（`src/argos`）に残っている品質ゲートの違反を、ファイルごとに数えた一覧。
 新しい違反を増やさず、既存の違反を少しずつ返すための基準にする。
 
-測定日: 2026-12-25（#22 を終えた時点）
+測定日: 2026-12-26（#23 を終えた時点）
 
 ## 全体
 
 | 観点 | 件数 | 主な中身 |
 |---|---:|---|
-| 1. 大きさ・複雑度（ruff） | 197 | すべて ★。型注釈の付け忘れ 126、複雑すぎ 11、`return` が多すぎ 10、引数が多すぎ 9 |
-| 2. 型（mypy strict） | 214 | 5 ファイル。★ 以外は `tools/waydroid_watchdog.py` の 7 件だけ（`window_layout.py` に型がないため。#23 で消える） |
-| 1. 400 行を超えるファイル | 5 | ★ の4つと、例外の `core/speech_controller.py`（下の「400 行を超えてよいもの」） |
-| 3. 重複（jscpd） | 12 か所 | 重複率 0.30%。★ の中が5か所、残り7か所は共通化しないと判断したもの（下の「数に入れないもの」） |
-| 4. 未使用のコード（vulture） | 84 | すべて誤検知か ★ の中（下の「数に入れないもの」） |
+| 1. 大きさ・複雑度（ruff） | 92 | すべて ★（`installer.py` 43、`dashboard/server.py` 27、`core/app.py` 22） |
+| 2. 型（mypy strict） | 66 | 3 ファイル。すべて ★ |
+| 1. 400 行を超えるファイル | 4 | ★ の3つと、例外の `core/speech_controller.py`（下の「400 行を超えてよいもの」） |
+| 3. 重複（jscpd） | 11 か所 | 重複率 0.28%。★ の中が4か所、残り7か所は共通化しないと判断したもの（下の「数に入れないもの」） |
+| 4. 未使用のコード（vulture） | 95 | すべて誤検知か ★ の中（下の「数に入れないもの」） |
 | 4. 依存（deptry） | 322 | ほぼ誤検知（下の「数に入れないもの」） |
 
 ## ファイルごとの件数
@@ -22,11 +22,10 @@ ARGOS 本体（`src/argos`）に残っている品質ゲートの違反を、フ
 
 | ファイル | 行数 | ruff | mypy | 重複 | 未使用 | 計 |
 |---|---:|---:|---:|---:|---:|---:|
-| **`tools/window_layout.py`** ★ | 730 | 105 | 141 | 1 |  | 247 |
 | **`installer.py`** ★ | 1528 | 43 | 39 |  | 1 | 83 |
 | **`services/dashboard/server.py`** ★ | 1204 | 27 | 18 | 3 | 6 | 54 |
 | **`core/app.py`** ★ | 2930 | 22 | 9 | 1 | 6 | 38 |
-| `tools/waydroid_watchdog.py` |  |  | 7 |  | 4 | 11 |
+| `tools/waydroid_watchdog.py` |  |  |  |  | 4 | 4 |
 
 ## 400 行を超えてよいもの
 
@@ -42,7 +41,7 @@ ARGOS 本体（`src/argos`）に残っている品質ゲートの違反を、フ
 |---|---|
 | #21 | ★ 以外のファイルの型注釈の付け忘れ・`Any`・mypy・書き方の小さな違反 |
 | #22 | ★ 以外のファイルの構造の違反（引数・分岐・ネスト・複雑度・文の数）と重複、400 行を超えるファイル |
-| #23 | `tools/window_layout.py` |
+| #23 | `tools/window_layout/`（もとは1ファイルの `tools/window_layout.py`） |
 | #24 | `installer.py` |
 | #25 | `services/dashboard/server.py` |
 | #26 | `core/app.py` |
@@ -53,7 +52,7 @@ ARGOS 本体（`src/argos`）に残っている品質ゲートの違反を、フ
 ## 数に入れないもの
 
 - vulture の `settings_model.py` の 43 件: 設定の項目（`Settings` のフィールド）で、ほかのモジュールから名前で読まれている。vulture は属性の読み取りを追い切れないため「未使用」と出る。
-- vulture の Protocol と TypedDict の 10 件: Protocol のメソッドの引数（`additional_headers`・`open_timeout`・`input_feed`・`output_names`・`bufsize`・`function`）と、TypedDict の項目（`loadavg`・`mem_available_kb`・`swap_free_kb`・`has_fix`）。形を決めるためだけの名前で、vulture は呼び出し側との対応を追えないため「未使用」と出る。`config_groups.py` の `DataclassInstance` は、型変数の上限に文字列で書いているため読み取りを追えない。
+- vulture の Protocol と TypedDict の 10 件: Protocol のメソッドの引数（`additional_headers`・`open_timeout`・`input_feed`・`output_names`・`bufsize`・`function`）と、TypedDict の項目（`loadavg`・`mem_available_kb`・`swap_free_kb`・`has_fix`、`tools/window_layout/` の `LayoutState`・`LayoutReport` の11件）。形を決めるためだけの名前で、vulture は呼び出し側との対応を追えないため「未使用」と出る。`config_groups.py` の `DataclassInstance` は、型変数の上限に文字列で書いているため読み取りを追えない。
 - deptry の「依存に書かれていない」315 件: 大半は自分のパッケージ `argos`、同梱サービス（`argos_reminder` など）、スキルのスクリプトを外部の依存と取り違えたもの。`yaml` は `pyyaml` の import 名。
 - deptry の「使っていない依存」7 件: どれも使っている。`pillow`・`adafruit-circuitpython-rgb-display` は `hardware/lcd.py`、`misaki` は `services/tts/kokoro.py`、`opencv-python-headless` は `services/face_detection.py`、`lgpio` は `hardware/gpio.py` が実行時に読み込む。`pyyaml` は `yaml` として、`pytest-cov` はテストの実行で使う。
 - vulture の標準ライブラリやライブラリが名前で呼ぶもの: `http.server` が呼ぶ `do_GET`・`do_POST`・`do_PUT`・`log_message`・`close_connection`、PyAV に設定する `bit_rate`・`pts`、`yaml.Dumper` の上書きの引数 `indentless`、遅延 import の `services/agent/__init__.py` の `__getattr__`。
