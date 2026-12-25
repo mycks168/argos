@@ -16,8 +16,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from argos.hardware.evdev_keys import EV_KEY, EVENT, EVENTS_PER_READ
+
 log = logging.getLogger(__name__)
-EVENT = struct.Struct("@llHHi")
+EV_SYN = 0
+SYN_DROPPED = 3
+# 機器が見つからないとき・読めなくなったときに、探し直すまで待つ秒数
+DEVICE_RETRY_SECONDS = 1
 EVIOCGRAB = 0x40044590
 KEY_CODES = {
     "KEY_MUTE": 113, "KEY_VOLUMEDOWN": 114, "KEY_VOLUMEUP": 115,
@@ -91,6 +96,12 @@ class InputProfile:
     exclusive: bool = False
 
 
+PROFILE_FIELDS = {"id", "name", "preset", "exclusive", "bindings"}
+BINDING_FIELDS = {"action", "amount", "debounce_seconds", "quiet_seconds"}
+DEFAULT_VOLUME_STEP = 5
+MAX_VOLUME_STEP = 100
+
+
 def parse_profiles(raw: str) -> tuple[InputProfile, ...]:
     """JSON化されたptt.devicesを検証し、既定設定と個別割り当てをまとめる。"""
     try:
@@ -100,43 +111,52 @@ def parse_profiles(raw: str) -> tuple[InputProfile, ...]:
     if not isinstance(items, list):
         raise ValueError("ptt.devicesは機器設定の配列で指定してください")
     profiles: list[InputProfile] = []
-    seen = set()
+    seen: set[str] = set()
     for item in items:
-        if not isinstance(item, dict) or set(item) - {"id", "name", "preset", "exclusive", "bindings"}:
-            raise ValueError("機器設定に未対応の項目があります")
-        identity = product_id(item.get("id", ""))
-        if identity in seen:
-            raise ValueError(f"入力機器IDが重複しています: {identity}")
-        seen.add(identity)
-        preset = item.get("preset", "")
-        if not isinstance(preset, str) or preset not in {"", *PRESETS}:
-            raise ValueError("入力機器のpresetはmedia_pttまたはmedia_knobです")
-        overrides = item.get("bindings", {})
-        exclusive = item.get("exclusive", False)
-        if not isinstance(overrides, dict) or not isinstance(exclusive, bool) or not isinstance(item.get("name", ""), str):
-            raise ValueError("機器のbindingsはテーブル、exclusiveは真偽値、nameは文字列で指定してください")
-        bindings: dict[int, Binding] = {}
-        # 数値とキー名が同じキーを指していても、個別設定が既定値より優先される。
-        for key, spec in [*PRESETS.get(preset, {}).items(), *overrides.items()]:
-            code = key_code(key)
-            if isinstance(spec, str):
-                spec = {"action": spec}
-            if not isinstance(spec, dict) or set(spec) - {"action", "amount", "debounce_seconds", "quiet_seconds"}:
-                raise ValueError("キー設定に未対応の項目があります")
-            action = spec.get("action")
-            if not isinstance(action, str) or action not in ACTIONS:
-                raise ValueError("キーのactionが未対応です")
-            amount = spec.get("amount", 5)
-            if type(amount) is not int or not 1 <= amount <= 100:
-                raise ValueError("音量のamountは1〜100の整数で指定してください")
-            debounce, quiet = (_seconds(spec.get(field, 0)) for field in ("debounce_seconds", "quiet_seconds"))
-            if action == "ptt" and (debounce or quiet):
-                raise ValueError("pttの押下・解放には連打抑止を指定できません")
-            bindings[code] = Binding(action, amount, debounce, quiet)
-        if not any(binding.action != "none" for binding in bindings.values()):
-            raise ValueError("機器には1つ以上の有効なキー割り当てが必要です")
-        profiles.append(InputProfile(identity, bindings, item.get("name", ""), exclusive))
+        profile = _parse_profile(item)
+        if profile.id in seen:
+            raise ValueError(f"入力機器IDが重複しています: {profile.id}")
+        seen.add(profile.id)
+        profiles.append(profile)
     return tuple(profiles)
+
+
+def _parse_profile(item: object) -> InputProfile:
+    """機器1台分の設定を検証し、既定の割り当てに個別の割り当てを重ねる。"""
+    if not isinstance(item, dict) or set(item) - PROFILE_FIELDS:
+        raise ValueError("機器設定に未対応の項目があります")
+    identity = product_id(item.get("id", ""))
+    preset = item.get("preset", "")
+    if not isinstance(preset, str) or preset not in {"", *PRESETS}:
+        raise ValueError("入力機器のpresetはmedia_pttまたはmedia_knobです")
+    overrides = item.get("bindings", {})
+    exclusive = item.get("exclusive", False)
+    name = item.get("name", "")
+    if not isinstance(overrides, dict) or not isinstance(exclusive, bool) or not isinstance(name, str):
+        raise ValueError("機器のbindingsはテーブル、exclusiveは真偽値、nameは文字列で指定してください")
+    # 数値とキー名が同じキーを指していても、個別設定が既定値より優先される。
+    bindings = {key_code(key): _parse_binding(spec) for key, spec in [*PRESETS.get(preset, {}).items(), *overrides.items()]}
+    if not any(binding.action != "none" for binding in bindings.values()):
+        raise ValueError("機器には1つ以上の有効なキー割り当てが必要です")
+    return InputProfile(identity, bindings, name, exclusive)
+
+
+def _parse_binding(spec: object) -> Binding:
+    """キー1つの割り当てを検証する。動作名だけの文字列は {"action": 動作名} と同じに扱う。"""
+    if isinstance(spec, str):
+        spec = {"action": spec}
+    if not isinstance(spec, dict) or set(spec) - BINDING_FIELDS:
+        raise ValueError("キー設定に未対応の項目があります")
+    action = spec.get("action")
+    if not isinstance(action, str) or action not in ACTIONS:
+        raise ValueError("キーのactionが未対応です")
+    amount = spec.get("amount", DEFAULT_VOLUME_STEP)
+    if type(amount) is not int or not 1 <= amount <= MAX_VOLUME_STEP:
+        raise ValueError("音量のamountは1〜100の整数で指定してください")
+    debounce, quiet = (_seconds(spec.get(field, 0)) for field in ("debounce_seconds", "quiet_seconds"))
+    if action == "ptt" and (debounce or quiet):
+        raise ValueError("pttの押下・解放には連打抑止を指定できません")
+    return Binding(action, amount, debounce, quiet)
 
 
 def matches_device(path: Path, profiles: tuple[InputProfile, ...], input_root: Path = Path("/sys/class/input")) -> bool:
@@ -164,21 +184,49 @@ def find_devices(profile: InputProfile, input_root: Path = Path("/sys/class/inpu
     return found
 
 
+class _OpenedNodes:
+    """監視中のイベントノードと、ノードごとの読み残しを持つ。"""
+
+    def __init__(self, exclusive: bool) -> None:
+        """他のアプリにも入力を渡さないか（exclusive）を保持する。"""
+        self._exclusive = exclusive
+        self.descriptors: dict[Path, int] = {}
+        self.pending: dict[Path, bytes] = {}
+
+    def open(self, path: Path) -> None:
+        """ノードを開く。exclusive なら占有する。開けなければ記録だけして続ける。"""
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+        except OSError:
+            log.warning("入力機器を開けません: %s", path, exc_info=True)
+            return
+        try:
+            if self._exclusive:
+                fcntl.ioctl(fd, EVIOCGRAB, 1)
+        except OSError:
+            os.close(fd)
+            log.warning("入力機器を開けません: %s", path, exc_info=True)
+            return
+        self.descriptors[path], self.pending[path] = fd, b""
+
+
 class ProfileInput:
     """設定済みキーを共通処理へ送り、抜き差しや複合入力機器を監視する。"""
 
     def __init__(self, profile: InputProfile, on_action: Callable[[str, int, int], None],
                  on_disconnect: Callable[[], None], shutdown: threading.Event,
-                 clock: Callable[[], float] = time.monotonic, start: bool = True) -> None:
-        """機器設定と操作先を保持し、必要なら監視を始める。"""
+                 clock: Callable[[], float] = time.monotonic) -> None:
+        """機器設定と操作先を保持する。監視は start で始める。"""
         self.profile, self._on_action, self._on_disconnect = profile, on_action, on_disconnect
         self._shutdown, self._clock = shutdown, clock
         self._pressed: set[tuple[Path, int]] = set()
         self._accepted: dict[str, float] = {}
         self._last: dict[str, float] = {}
         self._thread = threading.Thread(target=self._run, daemon=True, name=f"input-{profile.id}")
-        if start:
-            self._thread.start()
+
+    def start(self) -> None:
+        """監視スレッドを始める。"""
+        self._thread.start()
 
     def handle_key(self, path: Path, code: int, value: int) -> None:
         """押下だけを1回扱い、PTTだけは対応する解放も送る。"""
@@ -187,88 +235,102 @@ class ProfileInput:
             return
         key = (path, code)
         if value == 0:
-            if key in self._pressed:
-                self._pressed.remove(key)
-                # 複数のPTTキーが同時に押されている間は録音を終了しない。
-                if binding.action == "ptt" and not any(self.profile.bindings[k].action == "ptt" for _, k in self._pressed):
-                    self._on_action(binding.action, 0, binding.amount)
+            self._handle_release(key, binding)
             return
         if key in self._pressed:
             return
-        held_ptt = any(self.profile.bindings[k].action == "ptt" for _, k in self._pressed)
+        held_ptt = self._is_ptt_held()
         self._pressed.add(key)
-        now, action = self._clock(), binding.action
+        now = self._clock()
+        if not self._should_accept_press(binding, now, held_ptt):
+            return
+        self._accepted[binding.action] = now
+        self._on_action(binding.action, 1, binding.amount)
+
+    def _is_ptt_held(self) -> bool:
+        """PTT のキーがどれか押されたままか返す。"""
+        return any(self.profile.bindings[code].action == "ptt" for _, code in self._pressed)
+
+    def _handle_release(self, key: tuple[Path, int], binding: Binding) -> None:
+        """押していたキーの解放を扱う。PTT は、ほかの PTT キーも離れたときだけ録音を終える。"""
+        if key not in self._pressed:
+            return
+        self._pressed.remove(key)
+        if binding.action == "ptt" and not self._is_ptt_held():
+            self._on_action(binding.action, 0, binding.amount)
+
+    def _should_accept_press(self, binding: Binding, now: float, held_ptt: bool) -> bool:
+        """連打の抑止と、PTT の重ね押しを考えて、この押下を操作として送るか決める。"""
+        action = binding.action
         # スロット送り・戻しは方向を変えても回転が止まるまでまとめる。
         group = "slot" if action in {"slot_next", "slot_previous"} else action
         last_group = self._last.get("group:" + group)
         self._last["group:" + group] = now
         if binding.quiet_seconds and last_group is not None and now - last_group < binding.quiet_seconds:
-            return
+            return False
         if binding.debounce_seconds and now - self._accepted.get(action, -math.inf) < binding.debounce_seconds:
-            return
-        if action == "ptt" and held_ptt:
-            return
-        self._accepted[action] = now
-        self._on_action(action, 1, binding.amount)
+            return False
+        return not (action == "ptt" and held_ptt)
 
     def _run(self) -> None:
         """関連ノードをまとめて監視し、切断時は録音を安全に取り消す。"""
-        opened: dict[Path, int] = {}
-        pending: dict[Path, bytes] = {}
+        nodes = _OpenedNodes(self.profile.exclusive)
         try:
             while not self._shutdown.is_set():
-                paths = set(find_devices(self.profile))
-                for path in set(opened) - paths:
-                    self._close(path, opened, pending)
-                for path in paths - set(opened):
-                    try:
-                        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
-                        try:
-                            if self.profile.exclusive:
-                                fcntl.ioctl(fd, EVIOCGRAB, 1)
-                        except OSError:
-                            os.close(fd)
-                            raise
-                        opened[path], pending[path] = fd, b""
-                    except OSError:
-                        log.warning("入力機器を開けません: %s", path, exc_info=True)
-                if not opened:
-                    self._shutdown.wait(1)
+                self._sync_nodes(nodes)
+                if not nodes.descriptors:
+                    self._shutdown.wait(DEVICE_RETRY_SECONDS)
                     continue
-                try:
-                    readable, _, _ = select.select(list(opened.values()), [], [], 1)
-                except OSError:
-                    for path in list(opened):
-                        self._close(path, opened, pending)
-                    self._shutdown.wait(1)
-                    continue
-                for path, fd in list(opened.items()):
-                    if fd not in readable:
-                        continue
-                    try:
-                        chunk = os.read(fd, EVENT.size * 32)
-                        if not chunk:
-                            self._close(path, opened, pending)
-                            continue
-                        pending[path] += chunk
-                        while len(pending[path]) >= EVENT.size:
-                            _, _, kind, code, value = EVENT.unpack_from(pending[path])
-                            pending[path] = pending[path][EVENT.size:]
-                            if kind == 1:
-                                self.handle_key(path, code, value)
-                            elif kind == 0 and code == 3:
-                                # イベント欠落では押しっぱなしにせず、開き直して同期する。
-                                self._close(path, opened, pending)
-                                break
-                    except OSError:
-                        self._close(path, opened, pending)
+                self._read_ready_nodes(nodes)
         finally:
-            for path in list(opened):
-                self._close(path, opened, pending)
+            for path in list(nodes.descriptors):
+                self._close(path, nodes)
 
-    def _close(self, path: Path, opened: dict[Path, int], pending: dict[Path, bytes]) -> None:
+    def _sync_nodes(self, nodes: _OpenedNodes) -> None:
+        """抜かれたノードを閉じ、新しくつながったノードを開く。"""
+        paths = set(find_devices(self.profile))
+        for path in set(nodes.descriptors) - paths:
+            self._close(path, nodes)
+        for path in paths - set(nodes.descriptors):
+            nodes.open(path)
+
+    def _read_ready_nodes(self, nodes: _OpenedNodes) -> None:
+        """読めるノードからイベントを読む。待てなくなったら、全部閉じて開き直す。"""
+        try:
+            readable, _, _ = select.select(list(nodes.descriptors.values()), [], [], DEVICE_RETRY_SECONDS)
+        except OSError:
+            for path in list(nodes.descriptors):
+                self._close(path, nodes)
+            self._shutdown.wait(DEVICE_RETRY_SECONDS)
+            return
+        for path, fd in list(nodes.descriptors.items()):
+            if fd not in readable:
+                continue
+            try:
+                self._read_node(path, fd, nodes)
+            except OSError:
+                self._close(path, nodes)
+
+    def _read_node(self, path: Path, fd: int, nodes: _OpenedNodes) -> None:
+        """1つのノードからイベントを読み、キーを処理する。切断やイベント欠落ではノードを閉じる。"""
+        chunk = os.read(fd, EVENT.size * EVENTS_PER_READ)
+        if not chunk:
+            self._close(path, nodes)
+            return
+        nodes.pending[path] += chunk
+        while len(nodes.pending[path]) >= EVENT.size:
+            _seconds, _microseconds, kind, code, value = EVENT.unpack_from(nodes.pending[path])
+            nodes.pending[path] = nodes.pending[path][EVENT.size:]
+            if kind == EV_KEY:
+                self.handle_key(path, code, value)
+            elif kind == EV_SYN and code == SYN_DROPPED:
+                # イベント欠落では押しっぱなしにせず、開き直して同期する。
+                self._close(path, nodes)
+                return
+
+    def _close(self, path: Path, nodes: _OpenedNodes) -> None:
         """切断したノードを解放し、そのノードが押したキーの状態を捨てる。"""
-        os.close(opened.pop(path))
-        pending.pop(path, None)
+        os.close(nodes.descriptors.pop(path))
+        nodes.pending.pop(path, None)
         self._pressed = {key for key in self._pressed if key[0] != path}
         self._on_disconnect()

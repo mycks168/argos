@@ -13,11 +13,12 @@ import threading
 import time
 import wave
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 
 import numpy as np
 
 # 起動時に合成しておく相槌の既定。stt-gateway へ送る文言の既定と同じにする。
-from argos.config import DEFAULT_STT_BACKCHANNEL_PHRASES as DEFAULT_BACKCHANNEL_PHRASES
+from argos.setting_defaults import DEFAULT_STT_BACKCHANNEL_PHRASES as DEFAULT_BACKCHANNEL_PHRASES
 
 log = logging.getLogger(__name__)
 
@@ -43,15 +44,22 @@ def scale_wav_volume(wav_data: bytes, factor: float) -> bytes:
         return buffer.getvalue()
 
 
+@dataclass(frozen=True)
+class BackchannelVoice:
+    """相槌の声の作り方と鳴らし方（合成・再生・いまの話者）。"""
+
+    synthesize: Callable[[str, int], bytes]
+    play: Callable[[bytes], object]
+    speaker: Callable[[], int]
+
+
 class BackchannelPlayer:
     """相槌の合成と再生を受け持つ。前の相槌を鳴らしている間に届いた相槌は捨てる。"""
 
     def __init__(
         self,
         *,
-        synthesize: Callable[[str, int], bytes],
-        play: Callable[[bytes], object],
-        speaker: Callable[[], int],
+        voice: BackchannelVoice,
         can_play: Callable[[], bool],
         volume: float,
         skip_rate: float = 0.0,
@@ -62,9 +70,9 @@ class BackchannelPlayer:
         人は相槌を打てるところで毎回打つわけではないため、届いた相槌の一部（skip_rate）を鳴らさずに見送る。
         chance は 0 以上 1 未満の乱数を返す関数で、テストでは差し替える。
         """
-        self._synthesize = synthesize
-        self._play = play
-        self._speaker = speaker
+        self._synthesize = voice.synthesize
+        self._play = voice.play
+        self._speaker = voice.speaker
         self._can_play = can_play
         self._volume = max(0.0, min(1.0, float(volume)))
         self._skip_rate = max(0.0, min(1.0, float(skip_rate)))
@@ -83,22 +91,29 @@ class BackchannelPlayer:
         text = text.strip()
         if not text:
             return False
-        if not self.enabled:
-            log.info("相槌の音量が0のため鳴らしません: %s", text)
-            return False
-        if not self._can_play():
-            log.info("いまは鳴らせないため、相槌を捨てます: %s", text)
-            return False
-        if self._skip_rate > 0 and self._chance() < self._skip_rate:
-            log.info("ときどき相槌を見送るため、鳴らしません: %s", text)
-            return False
-        if not self._busy.acquire(blocking=False):
-            log.info("前の相槌を鳴らしているため、相槌を捨てます: %s", text)
+        reason = self._reason_not_to_play()
+        if reason is not None:
+            log.info("%sため、相槌を鳴らしません: %s", reason, text)
             return False
         threading.Thread(
             target=self._play_in_background, args=(text, time.monotonic()), name="backchannel", daemon=True
         ).start()
         return True
+
+    def _reason_not_to_play(self) -> str | None:
+        """母艦で相槌を鳴らさない理由を返す。鳴らせるなら再生中の印を取って None を返す。"""
+        # 印を取る判定は副作用があるので最後に置き、前の判定で見送るときは評価しない
+        checks: tuple[tuple[Callable[[], bool], str], ...] = (
+            (lambda: not self.enabled, "相槌の音量が0の"),
+            (lambda: not self._can_play(), "いまは鳴らせない"),
+            (self._should_skip_by_chance, "ときどき相槌を見送る"),
+            (lambda: not self._busy.acquire(blocking=False), "前の相槌を鳴らしている"),
+        )
+        return next((reason for is_blocked, reason in checks if is_blocked()), None)
+
+    def _should_skip_by_chance(self) -> bool:
+        """自然に聞こえるよう、設定した割合で相槌を見送るかを決める。"""
+        return self._skip_rate > 0 and self._chance() < self._skip_rate
 
     def audio_for_terminal(self, text: str) -> bytes | None:
         """端末で鳴らす相槌の音声を返す。鳴らさないとき（空・音量0・ときどき見送る）は None。
@@ -108,7 +123,7 @@ class BackchannelPlayer:
         text = text.strip()
         if not text or not self.enabled:
             return None
-        if self._skip_rate > 0 and self._chance() < self._skip_rate:
+        if self._should_skip_by_chance():
             log.info("ときどき相槌を見送るため、端末へ送りません: %s", text)
             return None
         return self._audio_for(text)

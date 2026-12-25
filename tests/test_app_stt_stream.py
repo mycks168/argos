@@ -7,10 +7,15 @@ import threading
 import pytest
 from test_app import _patch_app, _settings
 
-from argos.config import Settings
-from argos.core.app import FIRST_REPLY_AGENT_HINT, AgentProgressAnnouncer, ArgosApp, _uses_stt_stream
-from argos.hardware.audio import AudioInputStream
-from argos.services.stt.stream import SttStreamError
+from argos.core.app import (
+    FIRST_REPLY_AGENT_HINT,
+    AgentProgressAnnouncer,
+    ArgosApp,
+    _uses_stt_stream,
+)
+from argos.hardware.audio_input_stream import AudioInputStream
+from argos.services.stt.stream_settings import SttStreamError
+from argos.settings_model import Settings
 
 
 class FakeUtterance:
@@ -518,10 +523,10 @@ def test_stream_client_sends_argos_options(monkeypatch, progress_voice):
     class CapturingClient:
         """作られたときの引数を記録する。"""
 
-        def __init__(self, *args, start_options=None, backchannel_start_delay_ms=0):
+        def __init__(self, endpoint, opus_bitrate, options):
             """送信指定と、話し始めに相槌を鳴らさない時間を記録する。"""
-            captured["options"] = start_options
-            captured["delay"] = backchannel_start_delay_ms
+            captured["options"] = options.start_options
+            captured["delay"] = options.backchannel_start_delay_ms
 
     monkeypatch.setattr("argos.core.app.SttStreamClient", CapturingClient)
     settings = Settings(

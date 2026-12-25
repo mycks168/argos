@@ -1,13 +1,14 @@
 import json
 from pathlib import Path
 
-from argos.config import AgentSlot, Settings
+from argos.agent_slot import AgentSlot
 from argos.services.hermes.cli import (
     HermesCliClient,
     _extract_resume_session_id,
     _extract_session_id,
     _strip_session_info,
 )
+from argos.settings_model import Settings
 
 
 def _settings(tmp_path: Path) -> Settings:

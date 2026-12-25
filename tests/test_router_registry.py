@@ -10,7 +10,10 @@ from pathlib import Path
 import pytest
 
 from argos.router import registry as registry_module
-from argos.router.registry import ToolError, ToolRegistry, default_tool_dirs, load_file
+from argos.router import tool_spec
+from argos.router.registry import ToolRegistry, default_tool_dirs
+from argos.router.tool_parsing import load_file
+from argos.router.tool_spec import ToolError
 
 GOOD = """
 tools:
@@ -212,7 +215,7 @@ tools:
     gone = registry.run("gone")
     assert not gone.ok and gone.stderr
     here = registry.run("here")
-    assert here.ok and Path(here.stdout.strip()) == registry_module._argos_root()
+    assert here.ok and Path(here.stdout.strip()) == tool_spec.argos_root()
 
 
 def test_build_argv_fills_fixed_placeholders(tmp_path):
@@ -222,13 +225,13 @@ def test_build_argv_fills_fixed_placeholders(tmp_path):
     argv = spec.build_argv({})
     assert argv[0] == sys.executable
     assert argv[1] == str(tmp_path / "skill" / "s.py")
-    assert argv[2] == str(registry_module._argos_root())
+    assert argv[2] == str(tool_spec.argos_root())
 
 
 def test_default_dirs_and_bundled_definitions():
     """既定の置き場は標準スキル・個人スキル・個人ツールの順。同梱の定義はそのまま読める。"""
     dirs = default_tool_dirs()
-    assert dirs[0] == registry_module._argos_root() / "skills"
+    assert dirs[0] == tool_spec.argos_root() / "skills"
     assert dirs[1] == Path("~/.config/argos/skills").expanduser()
     assert dirs[2] == Path("~/.config/argos/router-tools").expanduser()
     registry = ToolRegistry((dirs[0],))
@@ -285,7 +288,7 @@ def test_personal_tool_with_standard_name_does_not_replace_it(monkeypatch, tmp_p
     registry = ToolRegistry()
     tools = registry.tools()
 
-    assert tools["screen_layout"].source.is_relative_to(registry_module._argos_root() / "skills")
+    assert tools["screen_layout"].source.is_relative_to(tool_spec.argos_root() / "skills")
     assert "screen_layout" in registry.errors[str(path)]
 
 
@@ -341,3 +344,15 @@ def test_unused_overrides_are_reported_with_reason(tmp_path):
         "extensions.overrides の my_tool": "置き換える個人のツールがないため、標準のまま使います",
         "extensions.overrides の no_such_tool": "その名前のツールがありません",
     }
+
+
+def test_stamp_skips_files_that_disappeared(tmp_path):
+    """読み直しの判定では、消えたファイルを飛ばす。"""
+    registry = ToolRegistry(dirs=(tmp_path,))
+    assert registry._current_stamp([tmp_path / "missing.yaml"]) == ()
+
+
+def test_param_schema_includes_description():
+    """引数に説明があれば、LLM に渡す定義にも載せる。"""
+    param = tool_spec.ToolParam(name="place", type="string", description="行き先")
+    assert param.json_schema()["description"] == "行き先"

@@ -4,9 +4,9 @@ from contextlib import nullcontext
 from unittest.mock import Mock
 
 import pytest
+from test_app import _patch_app, _settings
 
 from argos.core.app import ArgosApp, _TerminalGateway
-from test_app import _patch_app, _settings
 
 
 def test_background_history_matches_browser(monkeypatch: pytest.MonkeyPatch) -> None:

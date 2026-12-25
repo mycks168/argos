@@ -16,10 +16,11 @@ from urllib.request import Request, urlopen
 import pytest
 from test_app import _patch_app, _settings
 
-from argos.config import AgentSlot, Settings
+from argos.agent_slot import AgentSlot
 from argos.core.app import ArgosApp, _TerminalGateway
 from argos.services.dashboard.server import DashboardServer
 from argos.services.dashboard.state import DashboardState
+from argos.settings_model import Settings
 
 
 def _read_sse_events(response):
@@ -1138,7 +1139,8 @@ def _speech_settings():
 
 def test_synthesize_response_stream_yields_text_and_audio():
     """応答差分をテキストと文単位の合成WAVへ変換する。"""
-    from argos.core.speech_controller import SpeechController
+    from argos.core.speech_controller import SpeechController, SpeechOutputs
+    from argos.core.speech_synthesis import SlotVoices, SpeechSynthesizer, TtsEngines
 
     class _Filter:
         def normalize(self, text):
@@ -1149,21 +1151,18 @@ def test_synthesize_response_stream_yields_text_and_audio():
             return text.encode("utf-8")
 
     settings = _speech_settings()
+    synthesizer = SpeechSynthesizer(
+        settings,
+        TtsEngines(_Filter(), _Voicevox(), None, None),
+        SlotVoices({}, settings.voicevox.speaker, lambda: ""),
+        lambda source, exc: None,
+    )
     speech = SpeechController(
-        settings=settings,
-        audio=None,
-        lcd=None,
-        tts_filter=_Filter(),
-        voicevox=_Voicevox(),
-        kokoro=None,
-        tts_cache=None,
-        dashboard_state=DashboardState(),
-        status=None,
-        voicevox_speakers_by_slot_key={},
-        current_slot_key=lambda: "",
-        is_current_slot=lambda key: True,
-        report_error=lambda source, exc: None,
-        shutdown=threading.Event(),
+        settings,
+        synthesizer,
+        SpeechOutputs(None, None, DashboardState(), None, lambda source, exc: None),
+        lambda key: True,
+        threading.Event(),
     )
     events = list(speech.synthesize_response_stream(iter(["こんにちは。", "元気？"])))
     kinds = [k for k, _ in events]

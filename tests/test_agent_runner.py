@@ -10,14 +10,12 @@ from threading import Event, Thread
 import pytest
 import requests
 
-from argos.config import AgentSlot, Settings
-from argos.services.agent.runner import (
-    AgentJobStore,
-    AgentRunner,
-    AgentRunnerServer,
-    AgentSlotBusyError,
-)
+from argos.agent_slot import AgentSlot
+from argos.services.agent.job_store import AgentJobStore
+from argos.services.agent.runner import AgentRunner, AgentSlotBusyError
 from argos.services.agent.runner_client import RunnerAgentClient, RunnerSlotBusyError
+from argos.services.agent.runner_server import AgentRunnerServer
+from argos.settings_model import Settings
 
 
 def _settings(tmp_path: Path) -> Settings:
@@ -134,7 +132,7 @@ def test_agent_runner_persists_completed_job(tmp_path):
 def test_agent_job_store_locks_delivery_until_lease_expires(tmp_path, monkeypatch):
     """通常処理と未配信回収が同じジョブの配信権を同時に取得しない。"""
     now = {"value": 1_000.0}
-    monkeypatch.setattr("argos.services.agent.runner.time.time", lambda: now["value"])
+    monkeypatch.setattr("argos.services.agent.job_store.time.time", lambda: now["value"])
     store = AgentJobStore(tmp_path / "runner")
     job = store.create(AgentSlot("作業", "codex", str(tmp_path)), "発話", delivery_owner="foreground")
     job.status = "completed"
@@ -776,7 +774,7 @@ def test_prune_delivered_without_jobs_dir_and_undeletable(tmp_path, monkeypatch)
             raise OSError("busy")
         return original(path, *args, **kwargs)
 
-    monkeypatch.setattr("argos.services.agent.runner.shutil.rmtree", rmtree)
+    monkeypatch.setattr("argos.services.agent.job_store.shutil.rmtree", rmtree)
     assert store.prune_delivered(10, now=now) == ["b"]
     assert (store._jobs_dir / "a").exists()
 
@@ -816,3 +814,227 @@ def test_job_pruning_thread_runs_now_and_stops(tmp_path):
     thread.join(2)
     assert not thread.is_alive()
     assert len(calls) == 2
+
+
+class _RoutesRunner:
+    """経路の振り分けだけを確かめるための Runner の代わり。"""
+
+    def __init__(self, job=None, error=None):
+        self.job = job
+        self.error = error
+        self.reset = []
+
+    def get_job(self, job_id, owner):
+        return self.job
+
+    def mark_delivered(self, job_id, owner):
+        return self.job
+
+    def claim_undelivered(self, owner):
+        return []
+
+    def start_job(self, *args):
+        raise self.error
+
+    def reset_slot(self, name, provider):
+        self.reset.append((name, provider))
+
+
+def test_runner_routes_report_missing_paths_jobs_and_owner():
+    """知らないパス・見つからないジョブ・持ち主のない受け取りを、それぞれの状態で返す。"""
+    from http import HTTPStatus
+
+    from argos.services.agent.runner_server import _RunnerRoutes
+
+    routes = _RunnerRoutes(_RoutesRunner())
+
+    assert routes.get("/other", "")[1] == HTTPStatus.NOT_FOUND
+    assert routes.get("/api/jobs/abc", "me")[1] == HTTPStatus.CONFLICT
+    assert routes.post("/other", "", dict)[1] == HTTPStatus.NOT_FOUND
+    assert routes.post("/api/jobs/abc/deliver", "me", dict)[1] == HTTPStatus.CONFLICT
+    assert routes.post("/api/jobs/claim", "", dict) == ({"error": "delivery owner is required"}, HTTPStatus.BAD_REQUEST)
+
+
+def test_runner_routes_turn_bad_requests_into_400():
+    """中身の読み取りやジョブの作成で入力エラーになったら、400 で理由を返す。"""
+    from http import HTTPStatus
+
+    from argos.services.agent.runner_server import _RunnerRoutes
+
+    def broken_body():
+        raise ValueError("JSONが壊れています")
+
+    routes = _RunnerRoutes(_RoutesRunner(error=ValueError("slot_name が必要です")))
+
+    assert routes.post("/api/jobs", "", dict) == ({"error": "slot_name が必要です"}, HTTPStatus.BAD_REQUEST)
+    assert routes.post("/api/slots/reset", "", broken_body) == ({"error": "JSONが壊れています"}, HTTPStatus.BAD_REQUEST)
+
+
+def test_runner_routes_claim_reset_and_busy_slot():
+    """受け取り・スロットのリセット・使用中のスロットへの依頼を、それぞれの応答にする。"""
+    from http import HTTPStatus
+    from types import SimpleNamespace
+
+    from argos.services.agent.runner import AgentSlotBusyError
+    from argos.services.agent.runner_server import _RunnerRoutes
+
+    busy = AgentSlotBusyError.__new__(AgentSlotBusyError)
+    busy.job = SimpleNamespace(job_id="job-1")
+    runner = _RoutesRunner(error=busy)
+    routes = _RunnerRoutes(runner)
+
+    assert routes.post("/api/jobs/claim", "me", dict) == ({"jobs": []}, HTTPStatus.OK)
+    assert routes.post("/api/slots/reset", "", lambda: {"slot_name": "A", "provider": "claude"}) == ({"ok": True}, HTTPStatus.OK)
+    assert runner.reset == [("A", "claude")]
+    payload, status = routes.post("/api/jobs", "", dict)
+    assert status == HTTPStatus.CONFLICT and payload["active_job_id"] == "job-1"
+
+
+class _FailingAgentClient:
+    """呼ぶと必ず失敗するエージェント。"""
+
+    def ask_stream(self, _prompt: str):
+        """失敗を起こす。"""
+        raise RuntimeError("agent down")
+
+
+def _wait_status(store: AgentJobStore, job_id: str, statuses: set[str]) -> str:
+    """ジョブが指定の状態になるまで少し待ち、その状態を返す。"""
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        job = store.load(job_id)
+        if job is not None and job.status in statuses:
+            return job.status
+        time.sleep(0.02)
+    raise AssertionError(f"ジョブが {statuses} になりません: {job_id}")
+
+
+def test_job_store_rejects_broken_and_unowned_jobs(tmp_path):
+    """形の壊れたジョブは読まず、持ち主のない配信の取得や、知らないジョブの配信済みは断る。"""
+    store = AgentJobStore(tmp_path / "runner")
+    job = store.create(AgentSlot("作業", "codex", str(tmp_path)), "発話")
+    assert store.claim(job.job_id, "") is None
+    assert store.mark_delivered("missing") is None
+    assert store.find_active("ほか", "codex") is None
+    job_json = Path(job.prompt_path).parent / "job.json"
+    job_json.write_text(json.dumps({"unexpected": 1}), encoding="utf-8")
+    assert store.load(job.job_id) is None
+
+
+def test_job_store_marks_failed_job_delivered_and_skips_delivered_claim(tmp_path):
+    """失敗したジョブを届けたら失敗配信済みにし、届けたジョブの配信は取らせない。"""
+    store = AgentJobStore(tmp_path / "runner")
+    job = store.create(AgentSlot("作業", "codex", str(tmp_path)), "発話")
+    job.status = "failed"
+    store.save(job)
+    delivered = store.mark_delivered(job.job_id)
+    assert delivered is not None
+    assert delivered.status == "failed_delivered"
+    assert store.claim(job.job_id, "foreground") is None
+
+
+def test_interrupted_job_is_failed_even_if_error_file_cannot_be_written(tmp_path):
+    """再起動で中断したジョブは、エラーの説明を書けなくても失敗にする。"""
+    store = AgentJobStore(tmp_path / "runner")
+    job = store.create(AgentSlot("作業", "codex", str(tmp_path)), "発話")
+    job.status = "running"
+    job.error_path = str(tmp_path / "missing-dir" / "error.txt")
+    store.save(job)
+    (failed,) = store.mark_interrupted_active_jobs_failed()
+    assert failed.status == "failed"
+
+
+def test_runner_rejects_unknown_slot_target_and_reset(tmp_path):
+    """知らないスロット・知らない応答先への依頼と、知らないスロットのリセットは断る。"""
+    store = AgentJobStore(tmp_path / "runner")
+    runner = AgentRunner(_settings(tmp_path), store, client_factory=lambda _settings, _slot: FakeAgentClient())
+    with pytest.raises(ValueError, match="未定義のスロット"):
+        runner.start_job("ほか", "codex", "発話")
+    with pytest.raises(ValueError, match="未対応の応答先"):
+        runner.start_job("作業", "codex", "発話", response_target="phone")
+    with pytest.raises(ValueError, match="未定義のスロット"):
+        runner.reset_slot("ほか", "codex")
+    assert runner.claim_undelivered("foreground") == []
+    assert runner.list_undelivered() == []
+    assert runner.get_job("missing", "foreground") is None
+
+
+def test_runner_records_agent_failure(tmp_path):
+    """エージェントが失敗したら、ジョブを失敗にして理由を残す。"""
+    store = AgentJobStore(tmp_path / "runner")
+    runner = AgentRunner(_settings(tmp_path), store, client_factory=lambda _settings, _slot: _FailingAgentClient())
+    job = runner.start_job("作業", "codex", "発話")
+    assert _wait_status(store, job.job_id, {"failed"}) == "failed"
+    assert Path(job.error_path).read_text(encoding="utf-8") == "agent down"
+
+
+def test_runner_starts_reply_collection(tmp_path, monkeypatch):
+    """回答の回収は、フック台帳の回収係に任せる。"""
+    started: list[object] = []
+
+    class _Collector:
+        """開始を記録する回収係。"""
+
+        def __init__(self, _settings, _store) -> None:
+            """設定とジョブの保存先を受け取る。"""
+
+        def start(self, stop):
+            """開始を記録する。"""
+            started.append(stop)
+            return "thread"
+
+    monkeypatch.setattr("argos.services.agent.tmux_reply_collector.TmuxReplyCollector", _Collector)
+    store = AgentJobStore(tmp_path / "runner")
+    runner = AgentRunner(_settings(tmp_path), store, client_factory=lambda _settings, _slot: FakeAgentClient())
+    stop = Event()
+    assert runner.start_reply_collection(stop) == "thread"
+    assert started == [stop]
+
+
+def test_runner_server_without_token_serves_and_stops(tmp_path):
+    """トークンなしでも動き、止めるとサーバーが終わる。止める前に止めても何もしない。"""
+    store = AgentJobStore(tmp_path / "runner")
+    runner = AgentRunner(_settings(tmp_path), store, client_factory=lambda _settings, _slot: _FailingAgentClient())
+    server = AgentRunnerServer(runner)
+    server.stop()
+    thread = Thread(target=server.serve_forever, args=("127.0.0.1", 0), daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 5
+    while server._server is None and time.monotonic() < deadline:
+        time.sleep(0.01)
+    port = server._server.server_address[1]
+    job = requests.post(
+        f"http://127.0.0.1:{port}/api/jobs", json={"slot_name": "作業", "provider": "codex", "prompt": "発話"}, timeout=5
+    ).json()
+    _wait_status(store, job["job_id"], {"failed"})
+    payload = requests.get(f"http://127.0.0.1:{port}/api/jobs/{job['job_id']}", timeout=5).json()
+    server.stop()
+    thread.join(timeout=5)
+    assert payload["error"] == "agent down"
+
+
+def test_runner_passes_response_target_to_tmux_client(tmp_path, monkeypatch):
+    """tmux で動く Claude には、回答をどこへ返すかを伝えてから聞く。"""
+    from argos.services.agent import claude_tmux_client
+
+    targets: list[str] = []
+
+    class _TmuxClient(claude_tmux_client.ClaudeTmuxClient):
+        """応答先を記録し、決まった返事をする tmux の Claude。"""
+
+        def __init__(self) -> None:
+            """何も準備しない。"""
+
+        def set_response_target(self, target: str) -> None:
+            """応答先を記録する。"""
+            targets.append(target)
+
+        def ask_stream(self, _prompt: str):
+            """決まった返事を返す。"""
+            yield "了解"
+
+    store = AgentJobStore(tmp_path / "runner")
+    runner = AgentRunner(_settings(tmp_path), store, client_factory=lambda _settings, _slot: _TmuxClient())
+    job = runner.start_job("作業", "codex", "発話", response_target="terminal")
+    assert _wait_status(store, job.job_id, {"completed"}) == "completed"
+    assert targets == ["terminal"]

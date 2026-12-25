@@ -8,7 +8,12 @@ import time
 import pytest
 
 from argos.hardware import audio_priority
-from argos.hardware.audio_priority import PriorityStreamWatcher, StreamActivityTracker, iter_json_elements
+from argos.hardware.audio_priority import (
+    PriorityStreamWatcher,
+    PriorityTiming,
+    StreamActivityTracker,
+    iter_json_elements,
+)
 
 
 def node(node_id, app="Waydroid", media_class="Stream/Output/Audio", state=None, with_props=True):
@@ -125,9 +130,7 @@ class TestWatcher:
         """通知を記録するウォッチャーと時計を作る。"""
         events = []
         clock = FakeClock()
-        watcher = PriorityStreamWatcher(
-            ["Waydroid"], lambda: events.append("hold"), lambda: events.append("release"), release_delay=delay, clock=clock
-        )
+        watcher = PriorityStreamWatcher(["Waydroid"], lambda: events.append("hold"), lambda: events.append("release"), timing=PriorityTiming(release_delay=delay, clock=clock))
         return watcher, events, clock
 
     def test_hold_on_start_and_release_after_delay(self):
@@ -182,7 +185,7 @@ class TestWatcher:
             calls.append("hold")
             raise RuntimeError("失敗")
 
-        watcher = PriorityStreamWatcher(["Waydroid"], broken, lambda: calls.append("release"), release_delay=0.0, clock=FakeClock())
+        watcher = PriorityStreamWatcher(["Waydroid"], broken, lambda: calls.append("release"), timing=PriorityTiming(release_delay=0.0, clock=FakeClock()))
         watcher.handle(node(1, state="running"))
         watcher.handle(removed(1))
         assert calls == ["hold", "release"]
@@ -254,9 +257,7 @@ class TestWatcherThread:
             proc.start()
             return proc
 
-        watcher = PriorityStreamWatcher(
-            ["Waydroid"], lambda: events.append("hold"), lambda: events.append("release"), release_delay=0.0, restart_delay=0.05, popen=popen
-        )
+        watcher = PriorityStreamWatcher(["Waydroid"], lambda: events.append("hold"), lambda: events.append("release"), popen=popen, timing=PriorityTiming(release_delay=0.0, restart_delay=0.05))
         watcher.start()
         assert wait_for(lambda: events == ["hold", "release"])
         watcher.stop()
@@ -276,9 +277,7 @@ class TestWatcherThread:
             proc.start()
             return proc
 
-        watcher = PriorityStreamWatcher(
-            ["Waydroid"], lambda: events.append("hold"), lambda: events.append("release"), release_delay=5.0, restart_delay=0.05, popen=popen
-        )
+        watcher = PriorityStreamWatcher(["Waydroid"], lambda: events.append("hold"), lambda: events.append("release"), popen=popen, timing=PriorityTiming(release_delay=5.0, restart_delay=0.05))
         watcher.start()
         assert wait_for(lambda: len(launches) >= 2)
         watcher.stop()
@@ -294,7 +293,7 @@ class TestWatcherThread:
             attempts.append(command)
             raise OSError("起動できません")
 
-        watcher = PriorityStreamWatcher(["Waydroid"], lambda: None, lambda: None, restart_delay=0.02, popen=popen)
+        watcher = PriorityStreamWatcher(["Waydroid"], lambda: None, lambda: None, popen=popen, timing=PriorityTiming(restart_delay=0.02))
         watcher.start()
         assert wait_for(lambda: len(attempts) >= 2)
         watcher.stop()
@@ -315,7 +314,7 @@ class TestWatcherThread:
     def test_second_start_does_not_duplicate_thread(self, monkeypatch):
         """すでに動いているときのstartは、スレッドを増やさない。"""
         monkeypatch.setattr(audio_priority.shutil, "which", lambda name: f"/usr/bin/{name}")
-        watcher = PriorityStreamWatcher(["Waydroid"], lambda: None, lambda: None, restart_delay=0.05, popen=lambda *a, **k: FakeProcess([]))
+        watcher = PriorityStreamWatcher(["Waydroid"], lambda: None, lambda: None, popen=lambda *a, **k: FakeProcess([]), timing=PriorityTiming(restart_delay=0.05))
         watcher.start()
         first = watcher._thread
         watcher.start()

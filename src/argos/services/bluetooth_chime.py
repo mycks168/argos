@@ -9,6 +9,7 @@ import threading
 import time
 import wave
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Protocol
 
 
@@ -49,6 +50,15 @@ class TimerFactory(Protocol):
         """interval 秒後に function(*args) を呼ぶタイマーを返す。"""
 
 
+@dataclass(frozen=True)
+class ChimeTiming:
+    """接続音を抑える時間。起動直後・つながり方が落ち着くまで・前の音からの間隔の秒数。"""
+
+    startup_grace: float = 3.0
+    debounce: float = 0.7
+    min_interval: float = 1.5
+
+
 class BluetoothConnectionChime:
     """短時間の接続揺れと起動直後を除き、変化音を鳴らす。"""
 
@@ -57,18 +67,17 @@ class BluetoothConnectionChime:
         play: Callable[[bool], None],
         shutdown: threading.Event,
         *,
-        startup_grace: float = 3.0,
-        debounce: float = 0.7,
-        min_interval: float = 1.5,
+        timing: ChimeTiming | None = None,
         clock: Callable[[], float] = time.monotonic,
         timer_factory: TimerFactory = threading.Timer,
     ) -> None:
         """再生関数と、通知の抑制時間を保持する。"""
+        timing = timing or ChimeTiming()
         self._play = play
         self._shutdown = shutdown
-        self._startup_grace = startup_grace
-        self._debounce = debounce
-        self._min_interval = min_interval
+        self._startup_grace = timing.startup_grace
+        self._debounce = timing.debounce
+        self._min_interval = timing.min_interval
         self._clock = clock
         self._timer_factory = timer_factory
         self._started_at = clock()

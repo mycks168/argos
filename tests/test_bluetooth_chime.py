@@ -9,7 +9,10 @@ from types import SimpleNamespace
 import pytest
 
 from argos.core.app import ArgosApp
-from argos.services.bluetooth_chime import BluetoothConnectionChime, build_bluetooth_chime
+from argos.services.bluetooth_chime import (
+    BluetoothConnectionChime,
+    build_bluetooth_chime,
+)
 
 
 def _crossings(samples: tuple[int, ...], start: int, end: int) -> int:

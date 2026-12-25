@@ -5,12 +5,12 @@ from unittest.mock import patch
 
 import pytest
 
+from argos.services.agent.tmux_input import MAX_INPUT_BYTES
 from argos.services.agent.tmux_transport import (
     TerminalSize,
     TmuxSlotIdentity,
     TmuxTransport,
 )
-from argos.services.agent.tmux_input import MAX_INPUT_BYTES
 
 
 def make_identity(generation: str = "test") -> TmuxSlotIdentity:

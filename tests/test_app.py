@@ -1,17 +1,22 @@
-import time
 import json
 import logging
 import tempfile
+import time
 import wave
 from contextlib import contextmanager
 from dataclasses import replace as dataclasses_replace
 
 import pytest
 
-from argos.config import AgentSlot, Settings
+from argos.agent_slot import AgentSlot
 from argos.core.app import ArgosApp, CodexProgressAnnouncer
 from argos.services.auth import hash_keyword
-from argos.services.wakeword.addressing import AddressingDecision, ConversationTurn, OllamaAddressingJudge
+from argos.services.wakeword.addressing import (
+    AddressingDecision,
+    ConversationTurn,
+    OllamaAddressingJudge,
+)
+from argos.settings_model import Settings
 
 
 class FakeTimer:
@@ -505,7 +510,7 @@ def test_slot_switch_during_synthesis_discards_old_announcement(monkeypatch):
         done.set()
         return True
     monkeypatch.setattr(app._agent, "next_slot", next_slot)
-    monkeypatch.setattr(app._speech, "_synthesize_tts", synthesize)
+    monkeypatch.setattr(app._speech._synthesizer, "synthesize", synthesize)
     monkeypatch.setattr(app._audio, "play_wav", play)
     app._on_double_click()
     assert started.wait(1)
@@ -538,7 +543,7 @@ def test_slot_switch_interrupts_playing_announcement(monkeypatch):
         """再生開始後のキャンセルだけを記録する。"""
         if started.is_set():
             interrupted.set()
-    monkeypatch.setattr(app._speech, "_synthesize_tts", lambda text: text.encode())
+    monkeypatch.setattr(app._speech._synthesizer, "synthesize", lambda text: text.encode())
     monkeypatch.setattr(app._audio, "play_wav", play)
     monkeypatch.setattr(app._audio, "cancel", cancel)
     app._on_double_click()
@@ -1654,8 +1659,8 @@ def test_wakeword_listener_starts_when_enabled(monkeypatch):
     started = []
 
     class FakeWakeWordListener:
-        def __init__(self, **kwargs):
-            self.kwargs = kwargs
+        def __init__(self, audio, detection, callbacks, recording, endpoint):
+            self.kwargs = {"audio": audio, "detection": detection, "recording": recording, "endpoint": endpoint}
 
         def start(self):
             started.append(self.kwargs)
@@ -1686,19 +1691,19 @@ def test_wakeword_listener_starts_when_enabled(monkeypatch):
     app._start_wakeword_listener()
 
     assert started
-    assert started[0]["listen_mode"] == "vad"
-    assert started[0]["model_dir"] == "/tmp/wakeword"
-    assert started[0]["threshold"] == 0.6
-    assert started[0]["capture_sample_rate"] == 48000
-    assert started[0]["pre_roll_seconds"] == 2.5
-    assert started[0]["min_actual_seconds"] == 0.3
-    assert started[0]["endpoint_mode"] == "vad"
-    assert started[0]["vad_model_path"] == "/tmp/silero.onnx"
-    assert started[0]["vad_threshold"] == 0.4
-    assert started[0]["vad_start_seconds"] == 0.24
-    assert started[0]["vad_min_silence_seconds"] == 1.2
-    assert started[0]["vad_check_seconds"] == 0.2
-    assert started[0]["score_log_path"] == "/tmp/argos/wakeword-score.log"
+    audio, detection = started[0]["audio"], started[0]["detection"]
+    recording, endpoint = started[0]["recording"], started[0]["endpoint"]
+    assert (detection.listen_mode, detection.model_dir, detection.threshold) == ("vad", "/tmp/wakeword", 0.6)
+    assert audio.capture_sample_rate == 48000
+    assert recording.pre_roll_seconds == 2.5
+    assert detection.min_actual_seconds == 0.3
+    assert endpoint.mode == "vad"
+    assert endpoint.vad_model_path == "/tmp/silero.onnx"
+    assert endpoint.vad_threshold == 0.4
+    assert endpoint.vad_start_seconds == 0.24
+    assert endpoint.vad_min_silence_seconds == 1.2
+    assert endpoint.vad_check_seconds == 0.2
+    assert detection.score_log_path == "/tmp/argos/wakeword-score.log"
 
 
 def test_wakeword_recording_reuses_existing_processing(monkeypatch, tmp_path):
@@ -2441,14 +2446,14 @@ def test_mute_between_synthesis_and_playback_skips_playback(monkeypatch):
     _patch_app(monkeypatch)
     settings = Settings(**{**_settings().__dict__, "dry_run": False})
     app = ArgosApp(settings)
-    original_synthesize = app._speech._synthesize_tts
+    original_synthesize = app._speech._synthesizer.synthesize
 
     def synthesize_then_mute(text: str, slot_key: str = "") -> bytes:
         wav_data = original_synthesize(text, slot_key)
         app._speech.set_muted(True)
         return wav_data
 
-    app._speech._synthesize_tts = synthesize_then_mute
+    app._speech._synthesizer.synthesize = synthesize_then_mute
     app._speech.speak_response_stream(["一文目。"])
 
     assert app._audio.played == []
@@ -2634,12 +2639,12 @@ def test_tts_cache_integration(monkeypatch):
         app = ArgosApp(settings)
 
         text = "キャッシュテスト"
-        wav_data_1 = app._speech._synthesize_tts(text)
+        wav_data_1 = app._speech._synthesizer.synthesize(text)
         assert wav_data_1 == text.encode()
         assert len(app._voicevox.calls) == 1
         assert app._voicevox.calls[0] == (text, 2)
 
-        wav_data_2 = app._speech._synthesize_tts(text)
+        wav_data_2 = app._speech._synthesizer.synthesize(text)
         assert wav_data_2 == wav_data_1
         assert len(app._voicevox.calls) == 1
 
@@ -2741,7 +2746,7 @@ def test_tts_reports_one_clear_error_when_kokoro_is_not_installed(monkeypatch):
     app._voicevox.synthesize = _failing("接続できません")
 
     with pytest.raises(RuntimeError, match="Kokoroも未導入"):
-        app._speech._synthesize_tts("返答")
+        app._speech._synthesizer.synthesize("返答")
 
     notices = app._dashboard_state.snapshot()["notifications"]
     assert [notice["title"] for notice in notices] == ["音声合成 エラー"]
@@ -2755,7 +2760,7 @@ def test_tts_without_voicevox_and_kokoro_reports_unconfigured(monkeypatch):
     app = ArgosApp(Settings(**{**_settings().__dict__, "dry_run": False, "voicevox_url": ""}))
 
     with pytest.raises(RuntimeError):
-        app._speech._synthesize_tts("返答")
+        app._speech._synthesizer.synthesize("返答")
 
     assert "VOICEVOXが未設定" in app._dashboard_state.snapshot()["notifications"][0]["text"]
 
@@ -2767,7 +2772,7 @@ def test_tts_reports_kokoro_failure_as_synthesis_error(monkeypatch):
     app._kokoro.synthesize = _failing("生成に失敗")
 
     with pytest.raises(RuntimeError, match="生成に失敗"):
-        app._speech._synthesize_tts("返答")
+        app._speech._synthesizer.synthesize("返答")
 
     assert _titles(app) == ["音声合成 エラー"]
 
@@ -3041,7 +3046,16 @@ def test_profile_callbacks_and_recording_ownership(monkeypatch):
     _patch_app(monkeypatch)
     profiles = parse_profiles('[{"id":"1:2","preset":"media_knob"},{"id":"3:4","preset":"media_ptt"}]')
     captured, calls = [], []
-    monkeypatch.setattr("argos.core.app.ProfileInput", lambda *args: captured.append(args))
+    class FakeProfileInput:
+        """入力機器の監視の代わり。受け取った引数を記録し、start では何もしない。"""
+
+        def __init__(self, *args):
+            captured.append(args)
+
+        def start(self):
+            """監視を始める（何もしない）。"""
+
+    monkeypatch.setattr("argos.core.app.ProfileInput", FakeProfileInput)
     app = ArgosApp(Settings(**{**_settings().__dict__, "ptt_devices": profiles}))
     app._start_profile_inputs()
     first, second = captured

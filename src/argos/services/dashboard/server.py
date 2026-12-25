@@ -29,13 +29,13 @@ from argos.services.dashboard.audio_devices import (
     measure_microphone,
     play_speaker_test,
 )
-from argos.services.dashboard.location import DEFAULT_GPS_DEVICE_PATH, read_location
-from argos.services.dashboard.settings_config import (
-    changed_setting_keys,
-    load_settings_form,
-    needs_runner_restart,
-    save_settings_form,
+from argos.services.dashboard.dashboard_models import (
+    NotificationLook,
+    NotificationSpeech,
+    OverlayContent,
 )
+from argos.services.dashboard.location import DEFAULT_GPS_DEVICE_PATH, read_location
+from argos.services.dashboard.settings_config import changed_setting_keys, load_settings_form, needs_runner_restart, save_settings_form
 from argos.services.dashboard.state import DashboardState
 from argos.services.dashboard.status_labels import STATUS_LABELS
 from argos.services.dashboard.terminal_stream_endpoint import (
@@ -1105,13 +1105,15 @@ def _apply_event(state: DashboardState, payload: dict[str, Any]) -> dict[str, An
             title=_required_text(payload, "title", 120),
             text=_optional_text(payload, "text", 2000),
             source=_optional_text(payload, "source", 80),
-            priority=_optional_text(payload, "priority", 20) or "normal",
-            image_url=_optional_text(payload, "image_url", 2000),
-            link_url=_optional_text(payload, "link_url", 2000),
-            display=display,
-            duration_seconds=_optional_number(payload, "duration_seconds"),
+            look=NotificationLook(
+                priority=_optional_text(payload, "priority", 20) or "normal",
+                image_url=_optional_text(payload, "image_url", 2000),
+                link_url=_optional_text(payload, "link_url", 2000),
+                display=display,
+                duration_seconds=_optional_number(payload, "duration_seconds"),
+            ),
             # speak を指定した通知は、外部通知の処理が読み上げを決める（通知の読み上げとの二重読みを防ぐ）。
-            sender_speaks="speak" in payload,
+            speech=NotificationSpeech(sender_speaks="speak" in payload),
         )
         return {"id": notification_id}
     if event_type == "clear_center_alert":
@@ -1132,12 +1134,14 @@ def _apply_event(state: DashboardState, payload: dict[str, Any]) -> dict[str, An
         if target_slot not in {"center", "right"}:
             raise ValueError(f"無効な target_slot です: {target_slot}")
         state.push_overlay(
-            target_slot=target_slot,
-            overlay_type=_required_text(payload, "overlay_type", 40),
-            title=_required_text(payload, "title", 120),
-            content=_optional_text(payload, "content", 64000),
-            url=_optional_text(payload, "url", 2000),
-            options=payload.get("options"),
+            target_slot,
+            OverlayContent(
+                type=_required_text(payload, "overlay_type", 40),
+                title=_required_text(payload, "title", 120),
+                content=_optional_text(payload, "content", 64000),
+                url=_optional_text(payload, "url", 2000),
+                options=payload.get("options"),
+            ),
             replace_top=bool(payload.get("replace_top", False)),
         )
         return {"status": "overlay_updated"}

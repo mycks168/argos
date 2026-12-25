@@ -8,7 +8,8 @@ from urllib.parse import urlencode
 
 import requests
 
-from argos.config import AgentSlot, Settings
+from argos.settings_model import Settings
+from argos.agent_slot import AgentSlot
 
 
 class RemoteArgosClient:

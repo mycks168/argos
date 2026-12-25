@@ -34,7 +34,8 @@ class PeriodicMonitor:
 
     def start(self) -> None:
         """監視スレッドをバックグラウンドで起動する。"""
-        self._thread = threading.Thread(target=self._run, daemon=True)
+        # スレッドに監視名を付け、スタックトレースやデバッガでどの監視かを見分けられるようにする
+        self._thread = threading.Thread(target=self._run, name=self._name, daemon=True)
         self._thread.start()
 
     def _run(self) -> None:

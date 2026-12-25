@@ -9,17 +9,20 @@ import threading
 import numpy as np
 import pytest
 
+import argos.services.stt.ack_options as ack_options_module
 import argos.services.stt.stream as stream_module
-
-from argos.services.stt.stream import (
-    ARGOS_ACK_OPTIONS,
-    build_start_options,
+from argos.services.stt.ack_options import ARGOS_ACK_OPTIONS, build_start_options
+from argos.services.stt.opus_encoding import (
     OpusPacketEncoder,
-    SttStreamClient,
-    SttStreamError,
-    SttStreamUtterance,
-    _resample_pcm16,
     parse_bitrate,
+    resample_pcm16_linear,
+)
+from argos.services.stt.stream import SttStreamClient, SttStreamUtterance
+from argos.services.stt.stream_settings import (
+    StreamAudio,
+    StreamEndpoint,
+    StreamOptions,
+    SttStreamError,
     stream_url,
 )
 
@@ -103,13 +106,11 @@ def _utterance(ws, **kwargs):
         calls["options"] = options
         return ws
 
+    options = StreamOptions(kwargs.pop("start_options", None), kwargs.pop("backchannel_start_delay_ms", 0.0))
     utterance = SttStreamUtterance(
-        url="ws://stt/stream",
-        token=kwargs.pop("token", "secret"),
-        language="ja",
-        sample_rate=16000,
-        bitrate=24000,
-        connect=connect,
+        endpoint=StreamEndpoint("ws://stt/stream", kwargs.pop("token", "secret"), "ja", connect),
+        audio=StreamAudio(16000, 24000),
+        options=options,
         **kwargs,
     )
     utterance.start()
@@ -135,10 +136,10 @@ def test_stream_url_converts_scheme():
 def test_resample_changes_length():
     """サンプリングレートの変換で、長さが比率どおりになる。"""
     data = _pcm(0.1, 44100)
-    converted = _resample_pcm16(data, 44100, 16000)
+    converted = resample_pcm16_linear(data, 44100, 16000)
     assert len(converted) // 2 == 1600
-    assert _resample_pcm16(data, 16000, 16000) == data
-    assert _resample_pcm16(b"", 44100, 16000) == b""
+    assert resample_pcm16_linear(data, 16000, 16000) == data
+    assert resample_pcm16_linear(b"", 44100, 16000) == b""
 
 
 def test_opus_encoder_produces_decodable_packets():
@@ -212,7 +213,7 @@ def test_connect_failure_raises_on_finish():
         raise OSError("refused")
 
     utterance = SttStreamUtterance(
-        url="ws://stt/stream", token="", language="ja", sample_rate=16000, bitrate=24000, connect=connect
+        endpoint=StreamEndpoint("ws://stt/stream", "", "ja", connect), audio=StreamAudio(16000, 24000)
     )
     utterance.start()
     utterance.feed(_pcm(0.1))
@@ -356,7 +357,7 @@ def test_close_before_connect_closes_new_connection():
         return ws
 
     utterance = SttStreamUtterance(
-        url="ws://stt/stream", token="", language="ja", sample_rate=16000, bitrate=24000, connect=connect
+        endpoint=StreamEndpoint("ws://stt/stream", "", "ja", connect), audio=StreamAudio(16000, 24000)
     )
     utterance.start()
     utterance.close()
@@ -376,7 +377,7 @@ def test_client_open_builds_utterance():
         seen["url"] = url
         return ws
 
-    client = SttStreamClient("http://stt:23000", "ja", "token", "16k", connect=connect)
+    client = SttStreamClient(StreamEndpoint("http://stt:23000", "token", "ja", connect), "16k")
     utterance = client.open(16000)
     utterance.feed(_pcm(0.1))
     assert utterance.finish(timeout=5) == "今日の天気は"
@@ -414,23 +415,23 @@ def test_argos_ack_prompt_varies_by_kind_without_promising_work():
     assert len(replies) == 5
     assert all(len(reply) <= 10 for reply in replies)
     assert sum("やってみる" in reply for reply in replies) == 1
-    assert not any(reply.startswith(stream_module.ACK_OPENERS[:-1]) for reply in replies)
+    assert not any(reply.startswith(ack_options_module.ACK_OPENERS[:-1]) for reply in replies)
 
 
 def test_add_ack_opener_varies_and_skips_non_action(monkeypatch):
     """取りかかる言い方の返事だけに、直前と違う書き出しを付ける。"""
-    monkeypatch.setattr(stream_module, "_last_opener", None)
-    first = stream_module.add_ack_opener("調べるね。", choice=lambda options: options[0])
+    monkeypatch.setattr(ack_options_module, "_last_opener", None)
+    first = ack_options_module.add_ack_opener("調べるね。", choice=lambda options: options[0])
     assert first == "えっと、調べるね。"
     # 直前の「えっと、」は候補から外れる。
-    second = stream_module.add_ack_opener("見てみるね。", choice=lambda options: options[0])
+    second = ack_options_module.add_ack_opener("見てみるね。", choice=lambda options: options[0])
     assert second == "じゃあ、見てみるね。"
     # 空の書き出し（付けない）も選べる。
-    assert stream_module.add_ack_opener("考えるね。", choice=lambda options: "") == "考えるね。"
+    assert ack_options_module.add_ack_opener("考えるね。", choice=lambda options: "") == "考えるね。"
     # あいさつ・固定の文言・すでに書き出しがある返事には付けない。
     for text in ("お疲れさま！", "えっと、ちょっと待ってね。", "うん、やってみるね。", "電源切るね。"):
-        assert stream_module.add_ack_opener(text, choice=lambda options: "よし、") == text
-    assert stream_module.add_ack_opener("ちょっと確認してみるね。", choice=lambda options: "よし、") == "よし、ちょっと確認してみるね。"
+        assert ack_options_module.add_ack_opener(text, choice=lambda options: "よし、") == text
+    assert ack_options_module.add_ack_opener("ちょっと確認してみるね。", choice=lambda options: "よし、") == "よし、ちょっと確認してみるね。"
 
 
 def test_wait_ack_adds_opener(monkeypatch):
@@ -505,7 +506,7 @@ def test_backchannel_too_early_is_not_delivered():
 def test_client_passes_start_delay():
     """クライアントは、話し始めてから相槌を鳴らさない時間を発話へ渡す。"""
     ws = FakeWebSocket(on_end=_reply())
-    client = SttStreamClient("http://stt", "ja", connect=lambda url, **options: ws, backchannel_start_delay_ms=1500)
+    client = SttStreamClient(StreamEndpoint("http://stt", "", "ja", lambda url, **options: ws), options=StreamOptions(backchannel_start_delay_ms=1500))
     utterance = client.open(16000)
     assert utterance._backchannel_start_delay_ms == 1500
     utterance.feed(_pcm(0.1))
@@ -515,7 +516,7 @@ def test_client_passes_start_delay():
 
 def test_backchannel_log_and_summary(caplog):
     """届いた相槌を調査用JSONとログの両方へ残す。"""
-    utterance = SttStreamUtterance(url="ws://stt", token="", language="ja", sample_rate=16000, bitrate=24000)
+    utterance = SttStreamUtterance(endpoint=StreamEndpoint("ws://stt", "", "ja"), audio=StreamAudio(16000, 24000))
     utterance.feed(_pcm(3))
     with caplog.at_level("INFO"):
         utterance._handle_event({"type": "backchannel", "text": "うん", "offset_ms": 2500})
@@ -557,3 +558,15 @@ def test_terminal_packets_are_sent_as_is_and_backchannel_has_offset():
     assert received == [("うん", 60)]
     assert [message for message in ws.sent if isinstance(message, bytes)] == packets
     assert utterance.debug_summary()["audio_ms"] == 100
+
+
+def test_packets_for_passes_through_terminal_packets_and_ignores_unknown_items():
+    """端末の Opus パケットは作り直さずに送り、音声でないものは送らない。"""
+    from argos.services.stt.opus_encoding import OpusPacket, packets_for
+
+    class NeverEncode:
+        def encode(self, pcm):
+            raise AssertionError("作り直してはいけない")
+
+    assert packets_for(OpusPacket(b"opus"), NeverEncode()) == [b"opus"]
+    assert packets_for("not audio", NeverEncode()) == []

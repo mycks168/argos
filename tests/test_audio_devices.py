@@ -2,7 +2,11 @@ import struct
 
 import pytest
 
-from argos.services.dashboard.audio_devices import list_audio_devices, measure_microphone, play_speaker_test
+from argos.services.dashboard.audio_devices import (
+    list_audio_devices,
+    measure_microphone,
+    play_speaker_test,
+)
 
 
 class Result:

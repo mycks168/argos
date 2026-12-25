@@ -17,7 +17,7 @@ from argos.core.terminal_stream_turn import TerminalStreamPorts, TerminalStreamT
 from argos.core.terminal_turn_ids import TerminalTurnIds
 from argos.services.dashboard import terminal_stream_endpoint
 from argos.services.dashboard.terminal_stream_endpoint import StartError, parse_start
-from argos.services.stt.stream import SttStreamError
+from argos.services.stt.stream_settings import SttStreamError
 
 TURN_ID = "4f9c2a10-1111-2222-3333-444455556666"
 

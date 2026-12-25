@@ -2,7 +2,10 @@
 
 import subprocess
 
-from argos.services.bluetooth_devices import classify_bluetooth_icon, read_connected_bluetooth_types
+from argos.services.bluetooth_devices import (
+    classify_bluetooth_icon,
+    read_connected_bluetooth_types,
+)
 from argos.services.dashboard.state import DashboardState
 
 

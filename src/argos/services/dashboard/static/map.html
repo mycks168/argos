@@ -442,6 +442,13 @@
       upsertCurrentLocation(curLat, curLng);
     }
 
+    // 目的地のピンを立てる。緯度経度が数でなければ何もしない。
+    function addDestinationMarker(lat, lng, title, color) {
+      if (isNaN(lat) || isNaN(lng)) return;
+      const icon = color ? createDestinationIcon(color) : destinationIcon;
+      markers.push(labelMarker(L.marker([lat, lng], { icon: icon }).addTo(map), title));
+    }
+
     // 複数目的地の描画 (points=lat,lng,title,color|lat,lng,title,color...)
     const pointsParam = params.get('points');
     if (pointsParam) {
@@ -453,11 +460,7 @@
           const lng = parseFloat(parts[1]);
           const title = parts[2] || "目的地";
           const color = parts[3] || "";
-          if (!isNaN(lat) && !isNaN(lng)) {
-            const icon = color ? createDestinationIcon(color) : destinationIcon;
-            const marker = labelMarker(L.marker([lat, lng], { icon: icon }).addTo(map), title);
-            markers.push(marker);
-          }
+          addDestinationMarker(lat, lng, title, color);
         }
       });
     } else {
@@ -466,11 +469,7 @@
       const lng = parseFloat(params.get('lng')) || 139.6917;
       const title = params.get('title') || "目的地";
       const color = params.get('color') || "";
-      if (!isNaN(lat) && !isNaN(lng)) {
-        const icon = color ? createDestinationIcon(color) : destinationIcon;
-        const marker = labelMarker(L.marker([lat, lng], { icon: icon }).addTo(map), title);
-        markers.push(marker);
-      }
+      addDestinationMarker(lat, lng, title, color);
     }
 
 

@@ -17,6 +17,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from argos.hardware.pcm16_wav import clamp_pcm16, encode_mono_pcm16_wav
+
 # エラー通知の発信元ごとの、読み上げる決まった言葉。
 # ここにない発信元のエラーは読み上げない。代替手段で動き続けたVOICEVOXやstt-gatewayの失敗や、
 # エージェントの失敗（別に読み上げる）を、二重に知らせないため。
@@ -82,29 +84,39 @@ def _shorten(text: str, max_chars: int) -> str:
 
 def build_plan(notice: Mapping[str, object], max_chars: int = 60) -> SpeechPlan | None:
     """通知から読み上げ方を作る。読み上げない通知ならNoneを返す。"""
-    if not should_speak(notice):
+    # 送り手が speak を指定した通知は、外部通知の処理が読み上げる（ここで読むと2回になる）。
+    if not should_speak(notice) or notice.get("sender_speaks"):
         return None
-    if notice.get("sender_speaks"):
-        # 送り手が speak を指定した通知は、外部通知の処理が読み上げる（ここで読むと2回になる）。
-        return None
-    source = str(notice.get("source", "")).strip()
-    title = str(notice.get("title", "")).strip()
     if is_response_ready(notice):
-        # 題名は「<スロット名> 応答完了」。毎回知らせるので、通知ごとに別のkeyにする。
-        slot = title.removesuffix(RESPONSE_READY_SUFFIX).strip()
-        unique = str(notice.get("id") or notice.get("created_at") or title)
-        # 端末からの応答の題名は「<スロット名> 端末応答完了」。スロット名だけを取り出す。
-        slot_name = slot.removesuffix(TERMINAL_MARK).strip()
-        return SpeechPlan(
-            key=f"response:{unique}",
-            text=f"{slot}の応答が終わったよ。" if slot else "応答が終わったよ。",
-            is_error=False,
-            slot=slot_name,
-        )
+        return _response_ready_plan(notice)
     if _is_error(notice):
         # 題名は「<発信元> エラー」。決まった言葉がある発信元だけ読み上げる。
+        source = str(notice.get("source", "")).strip()
         phrase = ERROR_PHRASES.get(source)
         return SpeechPlan(key=f"error:{source}", text=phrase, is_error=True) if phrase else None
+    return _content_plan(notice, max_chars)
+
+
+def _response_ready_plan(notice: Mapping[str, object]) -> SpeechPlan:
+    """別のスロットで応答が終わった通知の読み上げ方を作る。毎回知らせるので、通知ごとに別のkeyにする。"""
+    # 題名は「<スロット名> 応答完了」。
+    title = str(notice.get("title", "")).strip()
+    slot = title.removesuffix(RESPONSE_READY_SUFFIX).strip()
+    unique = str(notice.get("id") or notice.get("created_at") or title)
+    # 端末からの応答の題名は「<スロット名> 端末応答完了」。スロット名だけを取り出す。
+    slot_name = slot.removesuffix(TERMINAL_MARK).strip()
+    return SpeechPlan(
+        key=f"response:{unique}",
+        text=f"{slot}の応答が終わったよ。" if slot else "応答が終わったよ。",
+        is_error=False,
+        slot=slot_name,
+    )
+
+
+def _content_plan(notice: Mapping[str, object], max_chars: int) -> SpeechPlan | None:
+    """発信元・題名・本文を読み上げる通知の読み上げ方を作る。読み上げる中身がなければNoneを返す。"""
+    source = str(notice.get("source", "")).strip()
+    title = str(notice.get("title", "")).strip()
     # 読み上げ用の題名・本文（Androidの通知の要約など）があれば、画面の表示用よりそちらを優先する。
     speech_text = str(notice.get("speech_text", "")).strip()
     body = _shorten(speech_text or str(notice.get("text", "")), max_chars)
@@ -187,11 +199,5 @@ def build_error_tone(sample_rate: int = 48000) -> bytes:
             t = index / sample_rate
             envelope = min(t / 0.01, 1.0) * min((length - t) / 0.05, 1.0)
             sample = int(9000 * envelope * math.sin(2 * math.pi * frequency * t))
-            frames.extend(struct.pack("<h", max(-32768, min(32767, sample))))
-    with io.BytesIO() as buffer:
-        with wave.open(buffer, "wb") as wav_file:
-            wav_file.setnchannels(1)
-            wav_file.setsampwidth(2)
-            wav_file.setframerate(sample_rate)
-            wav_file.writeframes(bytes(frames))
-        return buffer.getvalue()
+            frames.extend(struct.pack("<h", clamp_pcm16(sample)))
+    return encode_mono_pcm16_wav(bytes(frames), sample_rate)

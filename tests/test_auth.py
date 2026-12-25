@@ -1,6 +1,11 @@
 from datetime import datetime, timedelta, timezone
 
-from argos.services.auth import AuthGate, hash_keyword, verify_keyword_hash, verify_keyword_hashes
+from argos.services.auth import (
+    AuthGate,
+    hash_keyword,
+    verify_keyword_hash,
+    verify_keyword_hashes,
+)
 
 
 def test_keyword_hash_verifies_original_keyword():

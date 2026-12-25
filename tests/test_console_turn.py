@@ -5,13 +5,17 @@ from unittest.mock import Mock
 from urllib.error import HTTPError
 
 import pytest
+from test_app import _patch_app, _settings
+from test_remote_argos import FakeResponse, _remote_settings
+from test_terminal_api import FakeTerminalHandler, _request, _start_server
 
 from argos.core.app import ArgosApp, _TerminalGateway
-from argos.services.agent.console_protocol import CloseConsole, ConnectionId, ObservedTerminalInput
+from argos.services.agent.console_protocol import (
+    CloseConsole,
+    ConnectionId,
+    ObservedTerminalInput,
+)
 from argos.services.agent.remote_argos import RemoteArgosClient
-from test_app import _patch_app, _settings
-from test_terminal_api import FakeTerminalHandler, _request, _start_server
-from test_remote_argos import FakeResponse, _remote_settings
 
 
 def test_observed_app_turn(monkeypatch: pytest.MonkeyPatch) -> None:

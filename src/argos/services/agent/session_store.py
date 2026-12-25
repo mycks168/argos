@@ -12,7 +12,7 @@ import json
 import logging
 from pathlib import Path
 
-from argos.config import AgentSlot
+from argos.agent_slot import AgentSlot
 
 log = logging.getLogger(__name__)
 
@@ -78,13 +78,9 @@ class SlotSessionStore:
         return {}
 
     def _read_path(self, path: Path) -> dict[str, str]:
-        """指定ファイルをJSONとして読み込む。"""
-        try:
-            raw = path.read_text(encoding="utf-8")
-        except FileNotFoundError:
-            return {}
-        except OSError:
-            log.exception("%sの読み込みに失敗しました: %s", self._label, path)
+        """指定ファイルをJSONとして読み込む。読めないか壊れていれば空にする。"""
+        raw = self._read_text(path)
+        if raw is None:
             return {}
         try:
             data = json.loads(raw)
@@ -94,3 +90,13 @@ class SlotSessionStore:
         if not isinstance(data, dict):
             return {}
         return {str(key): value for key, value in data.items() if isinstance(value, str)}
+
+    def _read_text(self, path: Path) -> str | None:
+        """ファイルの中身を返す。まだないか読めなければ None を返す。"""
+        try:
+            return path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None
+        except OSError:
+            log.exception("%sの読み込みに失敗しました: %s", self._label, path)
+            return None

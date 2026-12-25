@@ -1,19 +1,19 @@
-import threading
 import os
+import threading
 import wave
 from io import BytesIO
 from pathlib import Path
 
-from argos.hardware.audio import (
-    AudioInputStream,
-    AudioPlayer,
+from argos.hardware.audio import AudioPlayer
+from argos.hardware.audio_device_selection import select_available_input_device
+from argos.hardware.audio_input_stream import AudioInputStream
+from argos.hardware.pcm16_resample import resample_pcm16
+from argos.hardware.recording import (
     Recorder,
     StreamRecorder,
     _pad_wav_silence,
     _repair_wav_header,
-    _resample_pcm16,
     cleanup_stale_recordings,
-    select_available_input_device,
 )
 
 
@@ -68,7 +68,7 @@ def test_recorder_start_stop_cancel(monkeypatch, tmp_path):
     proc = FakeProc()
     calls = []
     wav_path = tmp_path / "u.wav"
-    monkeypatch.setattr("argos.hardware.audio.WAV_PATH", str(wav_path))
+    monkeypatch.setattr("argos.hardware.recording.WAV_PATH", str(wav_path))
     monkeypatch.setattr("argos.hardware.audio.subprocess.Popen", lambda command, **kwargs: calls.append(command) or proc)
 
     recorder = Recorder("mic", 16000)
@@ -95,8 +95,8 @@ def test_recorder_selects_available_device_on_start(monkeypatch, tmp_path):
     proc = FakeProc()
     calls = []
     wav_path = tmp_path / "u.wav"
-    monkeypatch.setattr("argos.hardware.audio.WAV_PATH", str(wav_path))
-    monkeypatch.setattr("argos.hardware.audio._read_asound_cards", lambda: " 1 [H2]: USB-Audio - HyperX\n")
+    monkeypatch.setattr("argos.hardware.recording.WAV_PATH", str(wav_path))
+    monkeypatch.setattr("argos.hardware.audio_device_selection._read_asound_cards", lambda: " 1 [H2]: USB-Audio - HyperX\n")
     monkeypatch.setattr("argos.hardware.audio.subprocess.Popen", lambda command, **kwargs: calls.append(command) or proc)
     recorder = Recorder(("plughw:CARD=Missing,DEV=0", "plughw:CARD=H2,DEV=0"), 16000)
 
@@ -117,9 +117,9 @@ def test_recorder_reuses_detected_fallback_device(monkeypatch, tmp_path):
         scan_count += 1
         return ("plughw:CARD=Microphone,DEV=0",)
 
-    monkeypatch.setattr("argos.hardware.audio.WAV_PATH", str(wav_path))
-    monkeypatch.setattr("argos.hardware.audio._read_asound_cards", lambda: " 2 [Microphone]: USB-Audio - USB Microphone\n")
-    monkeypatch.setattr("argos.hardware.audio._list_capture_devices", list_capture_devices)
+    monkeypatch.setattr("argos.hardware.recording.WAV_PATH", str(wav_path))
+    monkeypatch.setattr("argos.hardware.audio_device_selection._read_asound_cards", lambda: " 2 [Microphone]: USB-Audio - USB Microphone\n")
+    monkeypatch.setattr("argos.hardware.audio_device_selection._list_capture_devices", list_capture_devices)
     monkeypatch.setattr("argos.hardware.audio.subprocess.Popen", lambda command, **kwargs: calls.append(command) or proc)
     recorder = Recorder(("plughw:CARD=Missing,DEV=0",), 16000)
 
@@ -154,7 +154,7 @@ def test_stream_recorder_writes_shared_input_to_wav(monkeypatch, tmp_path):
         def subscribe(self):
             return self.subscription
 
-    monkeypatch.setattr("argos.hardware.audio.WAV_PATH", str(wav_path))
+    monkeypatch.setattr("argos.hardware.recording.WAV_PATH", str(wav_path))
     recorder = StreamRecorder(FakeSource(), 16000)
 
     recorder.start()
@@ -176,7 +176,7 @@ def test_audio_input_stream_resamples_before_publish(monkeypatch):
     subscription = stream.subscribe()
     data = b"".join(int(value).to_bytes(2, "little", signed=True) for value in (0, 3, 6, 9, 12, 15))
 
-    stream._publish(_resample_pcm16(data, 48000, 16000))
+    stream._publish(resample_pcm16(data, 48000, 16000))
 
     assert subscription.read(timeout=0.01) == b"\x03\x00\x0c\x00"
     subscription.close()
@@ -184,16 +184,16 @@ def test_audio_input_stream_resamples_before_publish(monkeypatch):
 
 def test_select_available_input_device_falls_back_to_first(monkeypatch):
     """候補が見つからない場合は先頭候補を返す。"""
-    monkeypatch.setattr("argos.hardware.audio._read_asound_cards", lambda: " 1 [H2]: USB-Audio - HyperX\n")
-    monkeypatch.setattr("argos.hardware.audio._list_capture_devices", lambda: ())
+    monkeypatch.setattr("argos.hardware.audio_device_selection._read_asound_cards", lambda: " 1 [H2]: USB-Audio - HyperX\n")
+    monkeypatch.setattr("argos.hardware.audio_device_selection._list_capture_devices", lambda: ())
 
     assert select_available_input_device(("plughw:CARD=Missing,DEV=0", "plughw:CARD=Other,DEV=0")) == "plughw:CARD=Missing,DEV=0"
 
 
 def test_select_available_input_device_uses_detected_capture_device(monkeypatch):
     """設定候補が外れている場合は検出した録音デバイスへフォールバックする。"""
-    monkeypatch.setattr("argos.hardware.audio._read_asound_cards", lambda: " 2 [Microphone]: USB-Audio - USB Microphone\n")
-    monkeypatch.setattr("argos.hardware.audio._list_capture_devices", lambda: ("plughw:CARD=Microphone,DEV=0",))
+    monkeypatch.setattr("argos.hardware.audio_device_selection._read_asound_cards", lambda: " 2 [Microphone]: USB-Audio - USB Microphone\n")
+    monkeypatch.setattr("argos.hardware.audio_device_selection._list_capture_devices", lambda: ("plughw:CARD=Microphone,DEV=0",))
 
     assert select_available_input_device(("plughw:CARD=Missing,DEV=0",)) == "plughw:CARD=Microphone,DEV=0"
 
@@ -201,10 +201,10 @@ def test_select_available_input_device_uses_detected_capture_device(monkeypatch)
 def test_select_available_input_device_matches_padded_card_name(monkeypatch):
     """ALSAカード名の右側空白を無視して候補を選ぶ。"""
     monkeypatch.setattr(
-        "argos.hardware.audio._read_asound_cards",
+        "argos.hardware.audio_device_selection._read_asound_cards",
         lambda: " 2 [Microphone     ]: USB-Audio - USB Microphone\n",
     )
-    monkeypatch.setattr("argos.hardware.audio._list_capture_devices", lambda: ())
+    monkeypatch.setattr("argos.hardware.audio_device_selection._list_capture_devices", lambda: ())
 
     assert select_available_input_device(("plughw:CARD=Microphone,DEV=0",)) == "plughw:CARD=Microphone,DEV=0"
 
@@ -213,7 +213,7 @@ def test_recorder_stop_raises_when_file_missing(monkeypatch, tmp_path):
     proc = FakeProc()
     proc.returncode = 1
     proc.stderr = None
-    monkeypatch.setattr("argos.hardware.audio.WAV_PATH", str(tmp_path / "missing.wav"))
+    monkeypatch.setattr("argos.hardware.recording.WAV_PATH", str(tmp_path / "missing.wav"))
     monkeypatch.setattr("argos.hardware.audio.subprocess.Popen", lambda command, **kwargs: proc)
     recorder = Recorder("bad-device", 16000)
 
@@ -237,7 +237,7 @@ def test_recorder_stop_accepts_arecord_sigint_message(monkeypatch, tmp_path):
     proc.stderr = FakeStderr()
     calls = []
     wav_path = tmp_path / "u.wav"
-    monkeypatch.setattr("argos.hardware.audio.WAV_PATH", str(wav_path))
+    monkeypatch.setattr("argos.hardware.recording.WAV_PATH", str(wav_path))
     monkeypatch.setattr("argos.hardware.audio.subprocess.Popen", lambda command, **kwargs: calls.append(command) or proc)
     recorder = Recorder("mic", 16000)
 
@@ -257,8 +257,8 @@ def test_cleanup_stale_recordings_removes_old_temp_files(monkeypatch, tmp_path):
     stale_path.write_bytes(b"old")
     fresh_path.write_bytes(b"fresh")
     other_path.write_bytes(b"other")
-    monkeypatch.setattr("argos.hardware.audio.WAV_PATH", str(base_path))
-    monkeypatch.setattr("argos.hardware.audio.time.time", lambda: 10_000)
+    monkeypatch.setattr("argos.hardware.recording.WAV_PATH", str(base_path))
+    monkeypatch.setattr("argos.hardware.recording.time.time", lambda: 10_000)
     old_mtime = 10_000 - 7200
     fresh_mtime = 10_000 - 30
     os.utime(stale_path, (old_mtime, old_mtime))
@@ -663,7 +663,7 @@ def test_stream_recorder_passes_chunks_to_on_audio(monkeypatch, tmp_path):
         if len(received) == 1:
             raise RuntimeError("送信先の失敗")
 
-    monkeypatch.setattr("argos.hardware.audio.WAV_PATH", str(tmp_path / "utterance.wav"))
+    monkeypatch.setattr("argos.hardware.recording.WAV_PATH", str(tmp_path / "utterance.wav"))
     recorder = StreamRecorder(FakeSource(), 16000)
 
     recorder.start(on_audio=on_audio)

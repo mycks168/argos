@@ -2,9 +2,21 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import requests
 
 from argos.services.opus_codec import decode_opus_to_wav
+
+
+@dataclass(frozen=True)
+class VoicevoxVoice:
+    """既定の話者と、声の出し方（出力のサンプリング周波数・話す速さ・音量）。"""
+
+    speaker: int
+    sample_rate: int
+    speed_scale: float
+    volume_scale: float = 1.0
 
 
 class VoicevoxClient:
@@ -13,19 +25,16 @@ class VoicevoxClient:
     def __init__(
         self,
         base_url: str,
-        speaker: int,
-        sample_rate: int,
-        speed_scale: float,
-        volume_scale: float = 1.0,
+        voice: VoicevoxVoice,
         bearer_token: str = "",
         accept_opus: bool = False,
     ) -> None:
-        """API のベース URL、話者、出力設定、Bearerトークン、Opus 受信設定を保持する。"""
+        """API のベース URL、話者と声の出し方、Bearerトークン、Opus 受信設定を保持する。"""
         self._base_url = base_url.rstrip("/")
-        self._speaker = speaker
-        self._sample_rate = sample_rate
-        self._speed_scale = speed_scale
-        self._volume_scale = volume_scale
+        self._speaker = voice.speaker
+        self._sample_rate = voice.sample_rate
+        self._speed_scale = voice.speed_scale
+        self._volume_scale = voice.volume_scale
         self._bearer_token = bearer_token
         self._accept_opus = accept_opus
 

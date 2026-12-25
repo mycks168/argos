@@ -9,7 +9,11 @@ from unittest.mock import Mock
 import pytest
 
 from argos.services.agent.claude_tmux_session import (
-    ClaudeTmuxSession, ClaudeTmuxSpec, ClaudeTmuxState, run_tmux, write_private_json,
+    ClaudeTmuxSession,
+    ClaudeTmuxSpec,
+    ClaudeTmuxState,
+    run_tmux,
+    write_private_json,
 )
 
 

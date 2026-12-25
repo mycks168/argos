@@ -247,7 +247,7 @@ HDMIダッシュボードは、現在の状態、現在のエージェントス�
 
 USB・Bluetoothのキー入力は`ptt.devices`の製品ID別プロファイルを`ProfileInput`が監視する。`media_knob`・`media_ptt`の既定割り当てへ、キーごとの操作・音量幅・連打抑止を上書きできる。同製品2台の識別は対象外。複合機器の関連eventノードをまとめて扱い、旧BluetoothのMAC指定と重なる場合は新設定が優先される。旧USBノブ設定も内部で共通プロファイルへ変換する。GPIOは従来の入力を維持する。新設定はlabwcへ全キーボード共通の抑止を追加せず、必要ならeventノード単位の独占を明示指定する。詳細・制限は`docs/input_devices.md`。
 
-旧USBメディアノブ設定（`ptt.knob_device`）は共通入力の`media_knob`プロファイルへ変換する。既定の`KEY_MUTE`は押下ごとに録音開始／停止・送信を切り替え、0.3秒以内の重複を抑止する。音量は±5、スロット切替は回転が0.8秒止まるまで次を抑止する。音量の保存は最後の操作から1秒後にまとめ、終了時も保存待ちを反映する。押し込みと解放をまとめて送る機器では長押しPTTを使わず、切替式を選ぶ。旧`UsbKnobInput`は互換コードとして残すが、本体は共通の`ProfileInput`を使う。
+旧USBメディアノブ設定（`ptt.knob_device`）は共通入力の`media_knob`プロファイルへ変換する。既定の`KEY_MUTE`は押下ごとに録音開始／停止・送信を切り替え、0.3秒以内の重複を抑止する。音量は±5、スロット切替は回転が0.8秒止まるまで次を抑止する。音量の保存は最後の操作から1秒後にまとめ、終了時も保存待ちを反映する。押し込みと解放をまとめて送る機器では長押しPTTを使わず、切替式を選ぶ。入力の監視は共通の`ProfileInput`だけが行う。
 
 Bluetoothメディアボタンの入力デバイスを開けた状態を接続、読み取り終了を切断として扱い、変化が0.7秒続いた場合だけ接続は上昇、切断は下降する短い2音を出す。起動から3秒以内と前回通知から1.5秒以内の変化は無音とし、未設定時は監視も通知もしない。再生は既存AudioPlayerへ渡し、ミュート・録音・他アプリ優先中は省く。Bluetoothスピーカー自体の切断を知らせるものではない。
 
@@ -430,7 +430,7 @@ ARGOS は、`--include-partial-messages` を付けた NDJSON ストリームの 
 
 `ARGOS_DASHBOARD_ENABLED=true` の場合、ARGOS はHTTPまたはHTTPSサーバーを起動する。ダッシュボード画面は1920x440の横長HDMI画面を基本とし、ARGOS状態、会話履歴、外部通知を3列で表示する。800x600程度の画面では左側操作を圧縮した3列表示を維持し、さらに狭い場合だけ通知欄を下へ回り込ませる。また、画面の高さが極端に低い場合（高さ500px以下）は、会話履歴の文字サイズを維持したまま左側操作パネルの余白（マージンやパディング）を自動で縮小し、スロットボタンや操作パネルが画面下に見切れるのを防ぐ仕様とする。
 
-表示状態は `DashboardState`（`argos.services.dashboard.state`）がスレッドセーフに保持し、`GET /api/state` と `/api/stream` でそのまま JSON として画面へ送る。状態の形（会話・通知・スロット・重ね表示など）は `dashboard_models.py` に TypedDict で定義する。画面が読むキーの名前と有無を、型の定義がそのまま表すようにするため。保存済みの履歴や Wi-Fi の読み取り結果など、外から届いた値は `dashboard_conversions.py` の変換関数を通して、この形に直してから持つ。エージェントの利用枠と重ね表示の `options` は、送り手ごとに中身が違うため、JSON として正しい値（`JsonObject`）とだけ定める。
+表示状態は `DashboardState`（`argos.services.dashboard.state`）がスレッドセーフに保持し、`GET /api/state` と `/api/stream` でそのまま JSON として画面へ送る。中身は部品ごとのクラス（会話の履歴 `ConversationLog`・スロットの並び `SlotRoster`・通知 `NotificationBoard`・重ね表示 `OverlayStacks`・購読者への知らせ `ChangeFeed`）が持つ。部品は自分ではロックを持たず、`DashboardState` のロックの中だけで使う。1つのロックで全体の写し（`snapshot`）の食い違いを防ぐため。状態の形（会話・通知・スロット・重ね表示など）は `dashboard_models.py` に TypedDict で定義する。画面が読むキーの名前と有無を、型の定義がそのまま表すようにするため。保存済みの履歴や Wi-Fi の読み取り結果など、外から届いた値は `dashboard_conversions.py` の変換関数を通して、この形に直してから持つ。エージェントの利用枠と重ね表示の `options` は、送り手ごとに中身が違うため、JSON として正しい値（`JsonObject`）とだけ定める。
 
 `dashboard.ssl: true` の場合はHTTPSサーバーとして起動する。証明書と秘密鍵は `dashboard.ssl_cert_path` と `dashboard.ssl_key_path` で指定し、既定は `~/.config/argos/tls/dashboard.crt` と `dashboard.key` とする。両方が未作成ならopensslで自己署名証明書を生成して再利用し、保存ディレクトリは700、秘密鍵は600、証明書は644とする。片方だけ存在する場合は不整合として起動を中止し、既存ファイルを上書きしない。自己署名証明書のため、リモートブラウザでは初回に利用者が証明書を信頼する必要がある。ローカルキオスクはHTTPS設定を読み、localhostに限って自己署名警告を通過する。
 

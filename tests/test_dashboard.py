@@ -1,7 +1,7 @@
 import json
 import os
-from pathlib import Path
 from http.client import HTTPConnection
+from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -10,6 +10,11 @@ import yaml
 
 from argos.services.dashboard import location as dashboard_location
 from argos.services.dashboard import server as dashboard_server
+from argos.services.dashboard.dashboard_models import (
+    NotificationLook,
+    NotificationSpeech,
+    OverlayContent,
+)
 from argos.services.dashboard.location import (
     parse_gpsd_tpv,
     parse_nmea_location,
@@ -642,13 +647,10 @@ def test_dashboard_state_supports_overlay():
     assert snapshot["slot_stacks"]["center"][-1]["type"] == "conversation"
     assert snapshot["slot_stacks"]["right"][-1]["type"] == "notifications"
 
-    # 設定 (後方互換の set_overlay を経由)
-    state.set_overlay(
-        overlay_type="map",
-        title="周辺地図",
-        content="地図テスト",
-        url="http://127.0.0.1/map",
-        options={"lat": 35.6, "lng": 139.6}
+    # 右スロットへ重ねて表示する
+    state.push_overlay(
+        "right",
+        OverlayContent("map", "周辺地図", "地図テスト", "http://127.0.0.1/map", {"lat": 35.6, "lng": 139.6}),
     )
     snapshot = state.snapshot()
     assert snapshot["overlay"]["active"] is True
@@ -657,18 +659,16 @@ def test_dashboard_state_supports_overlay():
     assert snapshot["overlay"]["content"] == "地図テスト"
     assert snapshot["overlay"]["url"] == "http://127.0.0.1/map"
     assert snapshot["overlay"]["options"] == {"lat": 35.6, "lng": 139.6}
-    # 後方互換で right スロットに積まれていること
     assert len(snapshot["slot_stacks"]["right"]) == 2
     assert snapshot["slot_stacks"]["right"][-1]["type"] == "map"
 
-    # 消去 (後方互換の clear_overlay を経由)
-    state.clear_overlay()
+    state.pop_overlay("right")
     snapshot = state.snapshot()
     assert snapshot["overlay"]["active"] is False
     assert len(snapshot["slot_stacks"]["right"]) == 1
 
     # 新仕様スロットスタックの直接テスト
-    state.push_overlay("center", "map", "中央地図", url="http://map")
+    state.push_overlay("center", OverlayContent("map", "中央地図", url="http://map"))
     snapshot = state.snapshot()
     assert len(snapshot["slot_stacks"]["center"]) == 2
     assert snapshot["slot_stacks"]["center"][-1]["type"] == "map"
@@ -932,7 +932,7 @@ def test_dashboard_server_serves_remote_location(monkeypatch):
 def test_dashboard_state_center_alert_for_center_display():
     """display=center の通知は中央アラート状態を更新し、clearで消える。"""
     state = DashboardState()
-    state.add_notification("ご飯だよ", "食卓へどうぞ", source="kitchen", display="center", duration_seconds=30)
+    state.add_notification("ご飯だよ", "食卓へどうぞ", source="kitchen", look=NotificationLook(display="center", duration_seconds=30))
 
     snapshot = state.snapshot()
     assert snapshot["center_alert"]["active"] is True
@@ -1238,7 +1238,7 @@ def test_notification_listener_receives_external_and_error_notifications():
     received = []
     state.add_notification_listener(received.append)
 
-    notification_id = state.add_notification("会議", "3時から", source="Slack", priority="normal")
+    notification_id = state.add_notification("会議", "3時から", source="Slack", look=NotificationLook(priority="normal"))
     error_id = state.add_error_notification("文字起こし", "失敗")
     received[0]["title"] = "書き換えても本体に影響しない"
 
@@ -1283,7 +1283,7 @@ def test_add_notification_keeps_speech_fields_only_when_given():
     received = []
     state.add_notification_listener(received.append)
     state.add_notification("通知", "本文")
-    state.add_notification("#雑談", "長い本文", source="Slack", speech_title="雑談", speech_text="要約")
+    state.add_notification("#雑談", "長い本文", source="Slack", speech=NotificationSpeech(title="雑談", text="要約"))
     assert "speech_text" not in received[0] and "speech_title" not in received[0]
     assert received[1]["speech_title"] == "雑談" and received[1]["speech_text"] == "要約"
 
@@ -1354,8 +1354,8 @@ def test_clear_overlay_all_layers_removes_stacked_overlays():
     """all_layers なら、重なった表示を1回ですべて消す。指定がなければ一番上だけ消す。"""
     state = DashboardState()
     for title in ("1枚目", "2枚目"):
-        state.push_overlay("center", "html", title, url="/static/rain_radar.html")
-        state.push_overlay("right", "markdown", title, content="x")
+        state.push_overlay("center", OverlayContent("html", title, url="/static/rain_radar.html"))
+        state.push_overlay("right", OverlayContent("markdown", title, content="x"))
     _apply_event(state, {"type": "clear_overlay", "target_slot": "center"})
     assert state.snapshot()["slot_stacks"]["center"][-1]["title"] == "1枚目"
 
@@ -1367,7 +1367,7 @@ def test_clear_overlay_all_layers_removes_stacked_overlays():
 
     # all_layers は真偽値の true だけ受け付ける（文字列は一番上だけ消す扱い）。
     for title in ("1枚目", "2枚目"):
-        state.push_overlay("center", "html", title, url="/x")
+        state.push_overlay("center", OverlayContent("html", title, url="/x"))
     _apply_event(state, {"type": "clear_overlay", "target_slot": "center", "all_layers": "yes"})
     assert state.snapshot()["slot_stacks"]["center"][-1]["title"] == "1枚目"
 

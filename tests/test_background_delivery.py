@@ -5,12 +5,12 @@ from unittest.mock import Mock
 from urllib.error import HTTPError
 
 import pytest
-
-from argos.services.agent.remote_argos import RemoteArgosClient
-from test_remote_argos import FakeResponse, _remote_settings
-from argos.core.app import ArgosApp, _TerminalGateway
 from test_app import _patch_app, _settings
+from test_remote_argos import FakeResponse, _remote_settings
 from test_terminal_api import FakeTerminalHandler, _request, _start_server
+
+from argos.core.app import ArgosApp, _TerminalGateway
+from argos.services.agent.remote_argos import RemoteArgosClient
 
 
 def test_background_does_not_block_parent(monkeypatch: pytest.MonkeyPatch) -> None:

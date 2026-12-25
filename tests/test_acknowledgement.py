@@ -4,7 +4,11 @@ from pathlib import Path
 
 import pytest
 
-from argos.services.acknowledgement.phrase_rules import PhraseRule, match_phrase, parse_rules
+from argos.services.acknowledgement.phrase_rules import (
+    PhraseRule,
+    match_phrase,
+    parse_rules,
+)
 from argos.services.acknowledgement.selector import AcknowledgementSelector
 
 CANDIDATES = ("候補A", "候補B")

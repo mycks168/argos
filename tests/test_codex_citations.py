@@ -4,7 +4,6 @@ import json
 from pathlib import Path
 
 import pytest
-
 from test_codex_cli import _settings
 
 from argos.services.codex.citations import (

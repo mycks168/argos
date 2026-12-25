@@ -134,44 +134,55 @@ class SpeechStreamFilter:
         previous_blank = self._previous_blank
         body = _LINE_PREFIX_PATTERN.sub("", line).rstrip()
         self._previous_blank = not body
-        if self._in_sources:
-            return ""
-        if self._fence:
-            if _is_fence_close(body, self._fence):
-                self._fence = ""
-            return ""
-        if self._in_svg:
-            self._in_svg = "</svg>" not in body.lower()
-            return ""
-        fence = _FENCE_OPEN_PATTERN.match(body)
-        if fence:
-            self._fence = fence.group(1)
-            return ""
-        if _SVG_OPEN_PATTERN.match(body):
-            self._in_svg = "</svg>" not in body.lower()
-            return ""
-        if body == SOURCE_SECTION_TITLE and previous_blank:
-            self._in_sources = True
+        if self._consume_inside_block(body) or self._consume_block_start(body, previous_blank):
             return ""
         if body.startswith("|") or _RULE_PATTERN.match(body):
             return ""
         return _inline_for_speech(_BLOCK_MARKER_PATTERN.sub("", body))
 
+    def _is_line_start_decided(self) -> bool:
+        """行頭から、図・表・見出し・出典・チェックボックスの始まりかどうかを決められるか返す。"""
+        body = _LINE_PREFIX_PATTERN.sub("", self._buffer)
+        # 行頭だけでは、図・表・見出しなどの始まりかどうかを決められない間は待つ。
+        if len(body) < _MIN_DECIDABLE_LENGTH or _UNDECIDED_PATTERN.match(body):
+            return False
+        if SOURCE_SECTION_TITLE.startswith(body) or body.startswith(SOURCE_SECTION_TITLE):
+            return False
+        # 箇条書きの記号の直後は、チェックボックスが続くかどうかが決まるまで待つ。
+        item = _BLOCK_MARKER_PATTERN.sub("", body)
+        return not (item != body and len(item) < _MIN_DECIDABLE_LENGTH)
+
+    def _consume_inside_block(self, body: str) -> bool:
+        """出典・コード・図の中の行なら、終わりを見て True を返す（読み上げない）。"""
+        if self._in_sources:
+            return True
+        if self._fence:
+            if _is_fence_close(body, self._fence):
+                self._fence = ""
+            return True
+        if self._in_svg:
+            self._in_svg = "</svg>" not in body.lower()
+            return True
+        return False
+
+    def _consume_block_start(self, body: str, previous_blank: bool) -> bool:
+        """コード・図・出典の始まりの行なら、その中に入ったことを覚えて True を返す。"""
+        fence = _FENCE_OPEN_PATTERN.match(body)
+        if fence:
+            self._fence = fence.group(1)
+        elif _SVG_OPEN_PATTERN.match(body):
+            self._in_svg = "</svg>" not in body.lower()
+        elif body == SOURCE_SECTION_TITLE and previous_blank:
+            self._in_sources = True
+        else:
+            return False
+        return True
+
     def _take_partial(self) -> str:
         """改行がまだ届いていない行のうち、先に読み上げてよい前半だけを返す。"""
-        if self._in_sources or self._fence or self._in_svg:
+        in_block = self._in_sources or self._fence or self._in_svg
+        if in_block or (not self._mid_line and not self._is_line_start_decided()):
             return ""
-        if not self._mid_line:
-            body = _LINE_PREFIX_PATTERN.sub("", self._buffer)
-            # 行頭だけでは、図・表・見出しなどの始まりかどうかを決められない間は待つ。
-            if len(body) < _MIN_DECIDABLE_LENGTH or _UNDECIDED_PATTERN.match(body):
-                return ""
-            if SOURCE_SECTION_TITLE.startswith(body) or body.startswith(SOURCE_SECTION_TITLE):
-                return ""
-            # 箇条書きの記号の直後は、チェックボックスが続くかどうかが決まるまで待つ。
-            item = _BLOCK_MARKER_PATTERN.sub("", body)
-            if item != body and len(item) < _MIN_DECIDABLE_LENGTH:
-                return ""
         cut = _safe_cut(self._buffer)
         if cut <= 0:
             return ""

@@ -1,6 +1,12 @@
-from argos.config import AgentSlot, Settings
+from argos.agent_slot import AgentSlot
 from argos.services.agent import create_agent_client
-from argos.services.agent.client import RoutedAgentClient, SystemPromptAgentClient, SystemPromptStateStore, build_agent_prompt
+from argos.services.agent.client import (
+    RoutedAgentClient,
+    SystemPromptAgentClient,
+    SystemPromptStateStore,
+)
+from argos.services.agent.system_prompt import build_agent_prompt
+from argos.settings_model import Settings
 
 
 def _settings() -> Settings:
@@ -606,3 +612,17 @@ def test_system_prompt_state_store_ignores_broken_files(tmp_path):
     store.mark_injected("slot")
 
     assert store.is_injected("slot") is True
+
+
+def test_build_agent_prompt_uses_override_and_skips_unreadable_file(tmp_path):
+    """既定の指示を差し替えた全文を使い、読めない指示ファイルは飛ばす。"""
+    settings = Settings(
+        **{
+            **_settings().__dict__,
+            "agent_default_system_prompt": "差し替えた指示",
+            "agent_system_prompt_file": str(tmp_path / "missing.md"),
+        }
+    )
+    prompt = build_agent_prompt("お願い", settings)
+    assert "差し替えた指示" in prompt
+    assert "車載音声アシスタント" not in prompt

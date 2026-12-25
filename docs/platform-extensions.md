@@ -35,7 +35,7 @@ ARGOS本体を、自分のサービスや車載機器の構成を知らなくて
 | タイマー | 同梱スキルのコマンドとsystemdユーザータイマー | 標準同梱候補。本体共通の通知・表示口で完結できる |
 | Google Tasks・情報収集 | 個人用ツール、定期ジョブ | 任意拡張。アカウント、対象テーマ、地域、配信時刻は個人設定 |
 | Androidの地図操作・Waydroidの窓配置 | 同梱スキルとOS固有の補助処理 | 任意拡張候補。端末やWaydroidがなくても本体は起動できるようにする |
-| マイク音声の配信 | `hardware/audio.py` の `AudioInputStream.subscribe()` | 配信・購読はすでにある。機能発見や他の提供元への差し替えは共通化されていない |
+| マイク音声の配信 | `hardware/audio_input_stream.py` の `AudioInputStream.subscribe()` | 配信・購読はすでにある。機能発見や他の提供元への差し替えは共通化されていない |
 | 端末のストリーミング音声 | `core/terminal_stream_turn.py` の `TerminalStreamPorts` と `TerminalStreamTurn` | 機能を注入する境界は既存。音声を無理にツールの1回のJSON応答へ変換しない |
 | カメラ | `services/face_auth.py` の `FaceAuthVerifier.capture()` と `/camera/latest.jpg` | 撮影は顔認証用コマンド、画像配信は保存済みファイル。汎用のカメラ取得契約ではない |
 
@@ -57,7 +57,7 @@ ARGOS本体を、自分のサービスや車載機器の構成を知らなくて
 - `ToolRegistry.run()` は呼び出し元の環境変数を子プロセスへ渡す。定義ファイルの所有者・書き込み権限は検査するが、実行のサンドボックスではない。
 - [位置パーサー](../src/argos/services/dashboard/location.py)はリモート側の `point` 等のJSON形状も知っている。
   gpsd応答とNMEAには受信時の現在時刻を `updated_at` として付けており、測位時刻や鮮度の共通保証はまだない。
-- [エージェントの指示生成](../src/argos/services/agent/client.py)は標準と個人のスキルの置き場を指示する。
+- [エージェントの指示生成](../src/argos/services/agent/system_prompt.py)は標準と個人のスキルの置き場を指示する。
   `router-tools` に置いたツールだけでは、その操作説明をスキルとして発見できるとは限らない。
 
 これらはコード上の経路を読んだ調査結果であり、全端末・全追加ツールでの動作確認結果ではない。

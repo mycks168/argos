@@ -8,7 +8,11 @@ import wave
 
 import numpy as np
 
-from argos.core.backchannel_player import BackchannelPlayer, scale_wav_volume
+from argos.core.backchannel_player import (
+    BackchannelPlayer,
+    BackchannelVoice,
+    scale_wav_volume,
+)
 
 
 def _wav(value: int = 10000, sampwidth: int = 2) -> bytes:
@@ -57,9 +61,7 @@ class Harness:
         self.release = threading.Event()
         self.release.set()
         self.player = BackchannelPlayer(
-            synthesize=self.synthesize,
-            play=self.play,
-            speaker=lambda: 3,
+            voice=BackchannelVoice(synthesize=self.synthesize, play=self.play, speaker=lambda: 3),
             can_play=lambda: self.allow,
             volume=volume,
             skip_rate=skip_rate,

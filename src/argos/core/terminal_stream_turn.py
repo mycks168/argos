@@ -14,7 +14,8 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
 from argos.services.dashboard.status_labels import StatusCode
-from argos.services.stt.stream import SttStreamError, SttStreamUtterance
+from argos.services.stt.stream import SttStreamUtterance
+from argos.services.stt.stream_settings import SttStreamError
 
 log = logging.getLogger(__name__)
 

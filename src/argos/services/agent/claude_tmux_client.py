@@ -13,12 +13,8 @@ from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from argos.config import (
-    AgentSlot,
-    Settings,
-    resolve_agent_slot_command,
-    resolve_agent_slot_model,
-)
+from argos.settings_model import Settings, resolve_agent_slot_command, resolve_agent_slot_model
+from argos.agent_slot import AgentSlot
 from argos.services.agent.background_answers import BackgroundAnswers
 from argos.services.agent.background_text import background_text
 from argos.services.agent.claude_tmux_events import completed_answer, read_events

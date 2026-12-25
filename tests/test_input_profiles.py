@@ -1,7 +1,6 @@
 """製品ID別の共通入力設定とLinux入力監視を検証する。"""
 
 import json
-import os
 import threading
 from pathlib import Path
 
@@ -21,7 +20,7 @@ def reader(config=None):
     clock = [0.0]
     stop = threading.Event()
     obj = m.ProfileInput(config or profile(), lambda *args: events.append(args),
-                         lambda: events.append("disconnect"), stop, clock=lambda: clock[0], start=False)
+                         lambda: events.append("disconnect"), stop, clock=lambda: clock[0])
     return obj, events, clock, stop
 
 
@@ -172,6 +171,7 @@ def test_thread_start_and_absent_device(monkeypatch):
     monkeypatch.setattr(m.threading.Thread, "start", lambda self: calls.append("start"))
     stop = threading.Event()
     obj = m.ProfileInput(profile(), lambda *_: None, lambda: None, stop)
+    obj.start()
     monkeypatch.setattr(m, "find_devices", lambda _: [])
     monkeypatch.setattr(stop, "wait", lambda _: stop.set())
     obj._run()

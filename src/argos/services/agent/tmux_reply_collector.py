@@ -8,7 +8,8 @@ import threading
 from pathlib import Path
 from typing import Protocol
 
-from argos.config import AgentSlot, Settings
+from argos.settings_model import Settings
+from argos.agent_slot import AgentSlot
 from argos.services.agent.background_answers import (
     BackgroundAnswer,
     BackgroundAnswers,

@@ -1,14 +1,21 @@
+import dataclasses
+
 """通知の読み上げ（順番待ち・重ならない待機・失敗時の警告音・保存音声）のテスト。"""
 
+import io
 import threading
 import time
+import wave
 
 import pytest
 
-from argos.core.notice_speaker import NoticeSpeaker
-import io
-import wave
-
+from argos.core.notice_speaker import (
+    NoticeGate,
+    NoticePolicy,
+    NoticeSpeaker,
+    NoticeTimer,
+    NoticeVoice,
+)
 from argos.services.notice_speech import ERROR_PHRASES, PhraseStore
 
 
@@ -21,6 +28,12 @@ def voice(speaker, text):
         wav_file.setframerate(8000)
         wav_file.writeframes(f"{speaker}:{text}".encode() + b"\x00")
     return buffer.getvalue()
+
+
+def _fields_of(model, options):
+    """設定のまとまりに属する項目だけを取り出す。"""
+    names = {field.name for field in dataclasses.fields(model)}
+    return {name: value for name, value in options.items() if name in names}
 
 
 class Harness:
@@ -38,8 +51,7 @@ class Harness:
         self.locked = False
         self.fail_synthesis = False
         self.store = PhraseStore(tmp_path / "phrases")
-        arguments = dict(
-            enabled=True,
+        options = dict(
             synthesize=self._synthesize,
             play=self._play,
             store=self.store,
@@ -52,8 +64,15 @@ class Harness:
             clock=lambda: self.now,
             sleep=self._sleep,
         )
-        arguments.update(overrides)
-        self.speaker = NoticeSpeaker(**arguments)
+        enabled = overrides.pop("enabled", True)
+        options.update(overrides)
+        self.speaker = NoticeSpeaker(
+            enabled=enabled,
+            voice=NoticeVoice(**_fields_of(NoticeVoice, options)),
+            gate=NoticeGate(**_fields_of(NoticeGate, options)),
+            policy=NoticePolicy(**_fields_of(NoticePolicy, options)),
+            timer=NoticeTimer(**_fields_of(NoticeTimer, options)),
+        )
 
     def _play(self, wav, text=""):
         """再生を記録する。resultsに指定があれば、その結果（中断ならFalse）を返す。"""

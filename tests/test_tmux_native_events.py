@@ -8,7 +8,12 @@ from unittest.mock import Mock
 import pytest
 
 from argos.services.agent.claude_tmux_events import read_events
-from argos.services.agent.tmux_native_events import NativeEvent, agy_answer, parse_native_event, record_native
+from argos.services.agent.tmux_native_events import (
+    NativeEvent,
+    agy_answer,
+    parse_native_event,
+    record_native,
+)
 
 
 @pytest.fixture

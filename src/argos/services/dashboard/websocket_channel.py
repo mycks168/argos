@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import socket
 import threading
@@ -16,7 +17,6 @@ from websockets.frames import Frame, Opcode
 from websockets.http11 import Request
 from websockets.protocol import State
 from websockets.server import ServerProtocol
-import contextlib
 
 # 1 回の読み取りの上限。Opus の 20ms のパケットは 100 バイトほどなので、十分に大きい。
 RECEIVE_CHUNK_BYTES = 65536

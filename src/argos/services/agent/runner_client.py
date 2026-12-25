@@ -10,8 +10,16 @@ from contextlib import contextmanager
 
 import requests
 
-from argos.config import AgentSlot, Settings, resolve_agent_slot_model
+from argos.settings_model import Settings, resolve_agent_slot_model
+from argos.agent_slot import AgentSlot
 from argos.json_types import JsonObject
+from argos.services.agent.slot_selection import find_slot_index, next_cycle_index
+
+# ジョブの状態を問い合わせる間隔と、失敗したときに問い合わせ直すまでの秒数
+JOB_POLL_INTERVAL_SECONDS = 0.2
+POLL_RETRY_SECONDS = 0.5
+# 問い合わせが続けてこの回数を超えて失敗したら諦める
+MAX_POLL_ERRORS = 10
 
 
 class RunnerSlotBusyError(RuntimeError):
@@ -53,22 +61,16 @@ class RunnerAgentClient:
 
     def next_slot(self) -> str:
         """次の会話スロットへ切り替え、名前を返す。"""
-        candidates = [index for index, slot in enumerate(self._slots) if slot.ptt_cycle]
-        if not candidates:
-            candidates = list(range(len(self._slots)))
-        self._index = next(
-            (index for index in candidates if index > self._index),
-            candidates[0],
-        )
+        self._index = next_cycle_index(self._slots, self._index)
         return self.current_name
 
     def select_slot(self, name: str, provider: str) -> str:
         """名前とproviderが一致する会話スロットへ切り替える。"""
-        for index, slot in enumerate(self._slots):
-            if slot.name == name and slot.provider == provider:
-                self._index = index
-                return self.current_name
-        raise ValueError(f"エージェントスロットが見つかりません: {name} ({provider})")
+        index = find_slot_index(self._slots, name, provider)
+        if index is None:
+            raise ValueError(f"エージェントスロットが見つかりません: {name} ({provider})")
+        self._index = index
+        return self.current_name
 
     def reset_current(self) -> None:
         """現在スロットの保存済みセッションをRunner側で削除する。"""
@@ -108,45 +110,58 @@ class RunnerAgentClient:
         )
         job_id = str(job["job_id"])
         self._active_job_ids.add(job_id)
-        emitted = ""
-        consecutive_errors = 0
         try:
-            while True:
-                try:
-                    state = self._request("GET", f"/api/jobs/{job_id}")
-                except requests.exceptions.RequestException:
-                    # Raspberry Pi側の一時的な負荷などでポーリングが1回失敗しても、
-                    # ジョブ自体はサーバー側のスレッドで動き続けているので即座には諦めない。
-                    consecutive_errors += 1
-                    if consecutive_errors > 10:
-                        raise
-                    time.sleep(0.5)
-                    continue
-                consecutive_errors = 0
-                status = str(state.get("status", ""))
-                # Runner側で逐次flushされているoutputを読み、増えた分だけ返す。
-                output = str(state.get("output", ""))
-                if len(output) > len(emitted):
-                    delta = output[len(emitted):]
-                    emitted = output
-                    if delta:
-                        yield delta
-                if status in {"completed", "delivered"}:
-                    result = str(state.get("result", ""))
-                    if len(result) > len(emitted):
-                        yield result[len(emitted):]
-                    if response_target == "terminal" and callable(terminal_completion):
-                        terminal_completion(job_id)
-                    else:
-                        self.mark_delivered(job_id)
-                    return
-                if status in {"failed", "failed_delivered"}:
-                    error = str(state.get("error", "")).strip() or "Agent Runnerジョブに失敗しました"
-                    self._request("POST", f"/api/jobs/{job_id}/deliver", json={})
-                    raise RuntimeError(error)
-                time.sleep(0.2)
+            yield from self._follow_job(job_id, response_target, terminal_completion)
         finally:
             self._active_job_ids.discard(job_id)
+
+    def _follow_job(
+        self, job_id: str, response_target: str, terminal_completion: Callable[[str], None] | None
+    ) -> Iterator[str]:
+        """ジョブが終わるまで状態を問い合わせ、出力の増えた分を返す。失敗したら例外にする。"""
+        emitted = ""
+        while True:
+            state = self._poll_job(job_id)
+            # Runner側で逐次flushされているoutputを読み、増えた分だけ返す。
+            output = str(state.get("output", ""))
+            if len(output) > len(emitted):
+                yield output[len(emitted):]
+                emitted = output
+            status = str(state.get("status", ""))
+            if status in {"completed", "delivered"}:
+                result = str(state.get("result", ""))
+                if len(result) > len(emitted):
+                    yield result[len(emitted):]
+                self._finish_job(job_id, response_target, terminal_completion)
+                return
+            if status in {"failed", "failed_delivered"}:
+                error = str(state.get("error", "")).strip() or "Agent Runnerジョブに失敗しました"
+                self._request("POST", f"/api/jobs/{job_id}/deliver", json={})
+                raise RuntimeError(error)
+            time.sleep(JOB_POLL_INTERVAL_SECONDS)
+
+    def _poll_job(self, job_id: str) -> dict[str, object]:
+        """ジョブの状態を問い合わせる。続けて MAX_POLL_ERRORS 回を超えて失敗したら諦める。
+
+        Raspberry Pi側の一時的な負荷などでポーリングが1回失敗しても、
+        ジョブ自体はサーバー側のスレッドで動き続けているので即座には諦めない。
+        """
+        failures = 0
+        while True:
+            try:
+                return self._request("GET", f"/api/jobs/{job_id}")
+            except requests.exceptions.RequestException:
+                failures += 1
+                if failures > MAX_POLL_ERRORS:
+                    raise
+                time.sleep(POLL_RETRY_SECONDS)
+
+    def _finish_job(self, job_id: str, response_target: str, terminal_completion: Callable[[str], None] | None) -> None:
+        """終わったジョブを、端末向けなら端末の完了通知へ、そうでなければ配信済みにする。"""
+        if response_target == "terminal" and callable(terminal_completion):
+            terminal_completion(job_id)
+        else:
+            self.mark_delivered(job_id)
 
     @contextmanager
     def response_target(

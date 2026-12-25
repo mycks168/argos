@@ -19,27 +19,31 @@ from collections.abc import Callable, Generator, Iterable, Iterator
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol, cast
+from typing import Protocol, cast
 
-from argos.config import (
-    DEFAULT_AGENT_PROGRESS_START_PHRASES,
-    DEFAULT_AGENT_PROGRESS_WAIT_PHRASES,
-    AgentSlot,
-    Settings,
-    resolve_agent_slot_model,
+from argos.agent_slot import AgentSlot
+from argos.core.android_notice_watcher import (
+    AndroidNotice,
+    AndroidNoticeWatcher,
+    NoticePolling,
+    NoticeSelection,
+    NoticeSummary,
 )
-from argos.core.android_notice_watcher import AndroidNoticeWatcher
-from argos.core.auth_coordinator import AuthCoordinator
-from argos.core.backchannel_player import BackchannelPlayer
+from argos.core.auth_coordinator import AuthChecks, AuthCoordinator, AuthOutputs
+from argos.core.backchannel_player import BackchannelPlayer, BackchannelVoice
 from argos.core.notice_speaker import (
     BUSY_STATUS_CODES,
     CONVERSATION_STATUS_CODES,
+    NoticeGate,
+    NoticePolicy,
     NoticeSpeaker,
+    NoticeVoice,
 )
 from argos.core.periodic_monitor import PeriodicMonitor
 from argos.core.slot_announcer import SlotAnnouncer
-from argos.core.speech_controller import SpeechController
+from argos.core.speech_controller import SpeechController, SpeechOutputs
 from argos.core.speech_route import SpeechRoute, TerminalNoticeHub
+from argos.core.speech_synthesis import SlotVoices, SpeechSynthesizer, TtsEngines
 from argos.core.status_controller import StatusController
 from argos.core.terminal_stream_turn import (
     TerminalStreamPorts,
@@ -47,17 +51,10 @@ from argos.core.terminal_stream_turn import (
     TurnEvent,
 )
 from argos.core.terminal_turn_ids import TerminalTurnIds
-from argos.hardware.audio import (
-    STT_LEADING_SILENCE_SECONDS,
-    AudioInputStream,
-    AudioPlayer,
-    Recorder,
-    StreamRecorder,
-    check_audio_level,
-    cleanup_stale_recordings,
-)
-from argos.hardware.audio_priority import PriorityStreamWatcher
-from argos.hardware.bluetooth_media import BluetoothMediaInput
+from argos.hardware.audio import AudioPlayer
+from argos.hardware.audio_input_stream import AudioInputStream
+from argos.hardware.audio_priority import PriorityStreamWatcher, PriorityTiming
+from argos.hardware.bluetooth_media import BluetoothMediaInput, MediaButtonHandlers
 from argos.hardware.button import ButtonPtt, PttHandlers
 from argos.hardware.gpio import GpioPttInput
 from argos.hardware.input_profiles import (
@@ -67,8 +64,17 @@ from argos.hardware.input_profiles import (
     product_id,
 )
 from argos.hardware.lcd import St7789TextDisplay
+from argos.hardware.recording import (
+    STT_LEADING_SILENCE_SECONDS,
+    Recorder,
+    StreamRecorder,
+    check_audio_level,
+    cleanup_stale_recordings,
+)
+from argos.ollama_endpoint import OllamaEndpoint
 from argos.router.fast_router import FastRouter
-from argos.router.registry import ToolError, ToolRegistry
+from argos.router.registry import ToolRegistry
+from argos.router.tool_spec import ToolError
 from argos.services.acknowledgement.selector import AcknowledgementSelector
 from argos.services.agent import create_agent_client
 from argos.services.agent.background_text import background_text
@@ -90,6 +96,7 @@ from argos.services.bluetooth_chime import (
 )
 from argos.services.bluetooth_devices import read_connected_bluetooth_types
 from argos.services.conversation_store import ConversationStore
+from argos.services.dashboard.dashboard_models import NotificationSpeech
 from argos.services.dashboard.server import DashboardServer, DashboardTlsConfig
 from argos.services.dashboard.state import DashboardState
 from argos.services.face_auth import FaceAuthVerifier
@@ -98,18 +105,16 @@ from argos.services.network import read_wifi_status
 from argos.services.notice_speech import PhraseStore
 from argos.services.security_alert import SecurityAlertDispatcher
 from argos.services.startup import build_alarm_sound, build_startup_chime
+from argos.services.stt.ack_options import build_start_options
 from argos.services.stt.debug_recording import save_debug_recording
 from argos.services.stt.gateway import SttGatewayClient
-from argos.services.stt.stream import (
-    SttStreamClient,
-    SttStreamUtterance,
-    build_start_options,
-)
+from argos.services.stt.stream import SttStreamClient, SttStreamUtterance
+from argos.services.stt.stream_settings import StreamEndpoint, StreamOptions
 from argos.services.stt.whisper import FasterWhisperClient
 from argos.services.tts.cache import TTSCacheManager
 from argos.services.tts.filter import TtsFilterClient
 from argos.services.tts.kokoro import KokoroClient
-from argos.services.tts.voicevox import VoicevoxClient
+from argos.services.tts.voicevox import VoicevoxClient, VoicevoxVoice
 from argos.services.wakeword import (
     WakeWordListener,
     save_false_positive_candidate,
@@ -119,11 +124,25 @@ from argos.services.wakeword.addressing import (
     OllamaAddressingJudge,
     last_conversation_turn,
 )
-from argos.services.wakeword.livekit import SAMPLE_RATE as WAKEWORD_SAMPLE_RATE
+from argos.services.wakeword.listener_settings import (
+    SAMPLE_RATE as WAKEWORD_SAMPLE_RATE,
+)
+from argos.services.wakeword.listener_settings import (
+    SpeechEndpoint,
+    UtteranceRecording,
+    WakeWordCallbacks,
+    WakeWordDetection,
+    WakeWordInput,
+)
 from argos.services.wakeword.verification import (
     RejectedUtterance,
     check_wakeword_utterance,
 )
+from argos.setting_defaults import (
+    DEFAULT_AGENT_PROGRESS_START_PHRASES,
+    DEFAULT_AGENT_PROGRESS_WAIT_PHRASES,
+)
+from argos.settings_model import Settings, resolve_agent_slot_model
 from argos.yaml_config import default_config_path
 
 log = logging.getLogger(__name__)
@@ -310,18 +329,18 @@ class ArgosApp:
         # stt-gateway の /stream。録音しながら送り、相槌と最初の返事を受け取る。
         self._stt_stream = (
             SttStreamClient(
-                settings.stt.gateway_url,
-                settings.stt.language,
-                settings.stt.gateway_token,
+                StreamEndpoint(settings.stt.gateway_url, settings.stt.gateway_token, settings.stt.language),
                 settings.stt.gateway_opus_bitrate,
-                start_options=build_start_options(
-                    # 最初の返事は進捗音声の開始メッセージとして読み上げる。読み上げないなら作らせない。
-                    ack_enabled=settings.agent_progress.voice,
-                    backchannel_phrases=settings.stt.gateway_backchannel_phrases,
-                    backchannel_min_interval_ms=settings.stt.gateway_backchannel_min_interval_ms,
-                    backchannel_silence_ms=settings.stt.gateway_backchannel_silence_ms,
+                StreamOptions(
+                    start_options=build_start_options(
+                        # 最初の返事は進捗音声の開始メッセージとして読み上げる。読み上げないなら作らせない。
+                        ack_enabled=settings.agent_progress.voice,
+                        backchannel_phrases=settings.stt.gateway_backchannel_phrases,
+                        backchannel_min_interval_ms=settings.stt.gateway_backchannel_min_interval_ms,
+                        backchannel_silence_ms=settings.stt.gateway_backchannel_silence_ms,
+                    ),
+                    backchannel_start_delay_ms=settings.stt.gateway_backchannel_start_delay_ms,
                 ),
-                backchannel_start_delay_ms=settings.stt.gateway_backchannel_start_delay_ms,
             )
             if _uses_stt_stream(settings)
             else None
@@ -336,9 +355,11 @@ class ArgosApp:
         self._fast_router: FastRouter | None = (
             FastRouter(
                 self._tool_registry,
-                url=settings.router.url,
-                model=settings.router.model,
-                timeout_seconds=settings.router.timeout_seconds,
+                OllamaEndpoint(
+                    url=settings.router.url,
+                    model=settings.router.model,
+                    timeout_seconds=settings.router.timeout_seconds,
+                ),
             )
             if settings.router.enabled and not settings.dry_run
             else None
@@ -361,10 +382,12 @@ class ArgosApp:
         self._acknowledgement = AcknowledgementSelector()
         self._voicevox = VoicevoxClient(
             settings.voicevox.url,
-            settings.voicevox.speaker,
-            settings.voicevox.sample_rate,
-            settings.voicevox.speed_scale,
-            settings.voicevox.volume_scale,
+            VoicevoxVoice(
+                settings.voicevox.speaker,
+                settings.voicevox.sample_rate,
+                settings.voicevox.speed_scale,
+                settings.voicevox.volume_scale,
+            ),
             settings.voicevox.bearer_token,
             settings.voicevox.accept_opus,
         )
@@ -396,7 +419,7 @@ class ArgosApp:
                 settings.audio.yield_to_apps,
                 self._audio.hold,
                 self._audio.release,
-                release_delay=settings.audio.yield_release_seconds,
+                timing=PriorityTiming(release_delay=settings.audio.yield_release_seconds),
             )
         self._lcd = self._create_lcd_display(settings)
         self._dashboard_state = DashboardState(max_messages=settings.conversation_history.max_messages)
@@ -424,21 +447,7 @@ class ArgosApp:
             settings.auth.trust_seconds,
             settings.auth.failure_threshold,
         )
-        self._face_auth = FaceAuthVerifier(
-            settings.auth.face_enabled,
-            settings.auth.face_samples_dir,
-            settings.auth.face_capture_command,
-            settings.auth.face_capture_path,
-            settings.auth.face_threshold,
-            settings.auth.face_min_matches,
-            settings.auth.face_detection_enabled,
-            settings.auth.face_min_detected_faces,
-            settings.auth.face_max_detected_faces,
-            settings.auth.face_image_rotation,
-            settings.auth.face_detector_model_path,
-            settings.auth.face_recognizer_model_path,
-            settings.auth.face_sface_threshold,
-        )
+        self._face_auth = FaceAuthVerifier.from_settings(settings.auth)
         self._security_alert = SecurityAlertDispatcher(settings.auth.alert_command)
         self._button = ButtonPtt(
             PttHandlers(
@@ -466,28 +475,31 @@ class ArgosApp:
         self._restart_delay_seconds = 0.5
         self._status = StatusController(self._dashboard_state, self._auth.is_authenticated)
         initial_muted = saved_audio_state.muted if saved_audio_state.muted is not None else False
-        self._speech = SpeechController(
-            settings=settings,
-            audio=self._audio,
-            lcd=self._lcd,
-            tts_filter=self._tts_filter,
-            voicevox=self._voicevox,
-            kokoro=self._kokoro,
-            tts_cache=self._tts_cache,
-            dashboard_state=self._dashboard_state,
-            status=self._status,
-            voicevox_speakers_by_slot_key=self._voicevox_speakers_by_slot_key,
-            current_slot_key=lambda: _app_slot_key(self._agent.current_name, self._agent.current_provider),
-            is_current_slot=self._is_current_slot_key,
-            report_error=self._report_error,
-            shutdown=self._shutdown,
-            muted=initial_muted,
+        synthesizer = SpeechSynthesizer(
+            settings,
+            TtsEngines(self._tts_filter, self._voicevox, self._kokoro, self._tts_cache),
+            SlotVoices(
+                self._voicevox_speakers_by_slot_key,
+                settings.voicevox.speaker,
+                lambda: _app_slot_key(self._agent.current_name, self._agent.current_provider),
+            ),
+            self._report_error,
         )
+        self._speech = SpeechController(
+            settings,
+            synthesizer,
+            SpeechOutputs(self._audio, self._lcd, self._dashboard_state, self._status, self._report_error),
+            self._is_current_slot_key,
+            self._shutdown,
+        )
+        self._speech.set_muted(initial_muted)
         self._slot_announcer = SlotAnnouncer(self._announce_slot_switch)
         self._backchannel = BackchannelPlayer(
-            synthesize=self._speech.synthesize_for_notice,
-            play=self._audio.play_wav,
-            speaker=self._speech.current_speaker_id,
+            voice=BackchannelVoice(
+                synthesize=self._speech.synthesize_for_notice,
+                play=self._audio.play_wav,
+                speaker=self._speech.current_speaker_id,
+            ),
             can_play=self._can_play_backchannel,
             volume=settings.stt.gateway_backchannel_volume,
             skip_rate=settings.stt.gateway_backchannel_skip_rate,
@@ -498,32 +510,38 @@ class ArgosApp:
         # 通知を声でも知らせる。運転中など、画面を見られないときに、気づけるようにする。
         self._notice_speaker = NoticeSpeaker(
             enabled=settings.notice.speak_enabled and not settings.dry_run,
-            synthesize=self._speech.synthesize_for_notice,
-            play=self._play_notice,
-            store=PhraseStore(Path(settings.notice.phrase_dir).expanduser()),
-            speakers=self._speech.known_speaker_ids,
-            current_speaker=self._speech.current_speaker_id,
-            is_muted=self._speech.is_muted,
-            is_busy=self._is_speech_busy,
-            is_conversation_active=self._is_conversation_active,
-            is_completion_pending=self._is_completion_pending,
-            is_locked=self._is_auth_locked,
-            max_chars=settings.notice.speak_max_chars,
-            min_interval=settings.notice.speak_interval_seconds,
+            voice=NoticeVoice(
+                synthesize=self._speech.synthesize_for_notice,
+                play=self._play_notice,
+                store=PhraseStore(Path(settings.notice.phrase_dir).expanduser()),
+                speakers=self._speech.known_speaker_ids,
+                current_speaker=self._speech.current_speaker_id,
+            ),
+            gate=NoticeGate(
+                is_muted=self._speech.is_muted,
+                is_busy=self._is_speech_busy,
+                is_locked=self._is_auth_locked,
+                is_conversation_active=self._is_conversation_active,
+                is_completion_pending=self._is_completion_pending,
+            ),
+            policy=NoticePolicy(
+                max_chars=settings.notice.speak_max_chars,
+                min_interval=settings.notice.speak_interval_seconds,
+            ),
         )
         self._dashboard_state.add_notification_listener(self._notice_speaker.submit)
         self._android_notice = _build_android_notice_watcher(settings, self._post_android_notice)
         self._auth_coord = AuthCoordinator(
             settings=settings,
-            auth=self._auth,
-            face_auth=self._face_auth,
-            security_alert=self._security_alert,
-            status=self._status,
-            dashboard_state=self._dashboard_state,
-            speak_status=lambda text: self._speech.speak_status(text),
-            audio=self._audio,
+            checks=AuthChecks(auth=self._auth, face_auth=self._face_auth, security_alert=self._security_alert),
+            outputs=AuthOutputs(
+                status=self._status,
+                dashboard_state=self._dashboard_state,
+                speak_status=lambda text: self._speech.speak_status(text),
+                audio=self._audio,
+                report_error=self._report_error,
+            ),
             is_recording=lambda: self._recorder.is_recording,
-            report_error=self._report_error,
             shutdown=self._shutdown,
         )
         self._microphone_enabled = True
@@ -649,11 +667,13 @@ class ArgosApp:
             self._bluetooth_chime = BluetoothConnectionChime(self._play_bluetooth_chime, self._shutdown)
             self._bluetooth_media = BluetoothMediaInput(
                 self._settings.ptt.bluetooth_mac,
-                self._bluetooth_button.handle_press,
-                self._bluetooth_button.handle_release,
-                self._on_double_click,
-                self._on_previous_slot,
-                self._bluetooth_button.cancel,
+                MediaButtonHandlers(
+                    on_press=self._bluetooth_button.handle_press,
+                    on_release=self._bluetooth_button.handle_release,
+                    on_next=self._on_double_click,
+                    on_previous=self._on_previous_slot,
+                    on_cancel=self._bluetooth_button.cancel,
+                ),
                 self._shutdown,
                 self._bluetooth_chime.update,
                 should_ignore_device=lambda path: matches_device(path, self._input_profiles),
@@ -1115,12 +1135,14 @@ class ArgosApp:
                 should_record_short_press=self._is_auth_locked,
                 timing=self._settings.ptt.double_click,
             )
-            self._profile_inputs.append(ProfileInput(
+            profile_input = ProfileInput(
                 profile,
                 lambda action, value, amount, identity=identity: self._on_profile_action(identity, action, value, amount),
                 lambda identity=identity: self._profile_disconnected(identity),
                 self._shutdown,
-            ))
+            )
+            profile_input.start()
+            self._profile_inputs.append(profile_input)
 
     def _profile_record(self, identity: str, pressed: bool) -> None:
         """別機器で始めた録音を奪わず、所有する機器だけが停止・送信する。"""
@@ -1198,35 +1220,46 @@ class ArgosApp:
         if not self._settings.wakeword.enabled or self._settings.dry_run:
             return
         try:
+            wakeword = self._settings.wakeword
             self._wakeword_listener = WakeWordListener(
-                devices=self._settings.audio.input_devices or (self._settings.audio.input_device,),
-                model_dir=self._settings.wakeword.model_dir,
-                listen_mode=self._settings.listen_mode,
-                embedding_hef_path=self._settings.wakeword.embedding_hef,
-                threshold=self._settings.wakeword.threshold,
-                audio_source=self._audio_input_stream,
-                should_continue_recording=self._should_continue_wakeword_recording,
-                capture_sample_rate=self._settings.wakeword.capture_sample_rate,
-                interval_seconds=self._settings.wakeword.interval_seconds,
-                chunk_ms=self._settings.wakeword.chunk_ms,
-                record_min_seconds=self._settings.wakeword.record_min_seconds,
-                record_max_seconds=self._settings.wakeword.record_max_seconds,
-                record_silence_seconds=self._settings.wakeword.record_silence_seconds,
-                pre_roll_seconds=self._settings.wakeword.pre_roll_seconds,
-                min_actual_seconds=self._settings.wakeword.min_actual_seconds,
-                silence_rms_threshold=self._settings.silence_rms_threshold,
-                endpoint_mode=self._settings.wakeword.endpoint_mode,
-                vad_model_path=self._settings.wakeword.vad_model_path,
-                vad_threshold=self._settings.wakeword.vad_threshold,
-                vad_start_seconds=self._settings.wakeword.vad_start_seconds,
-                vad_min_silence_seconds=self._settings.wakeword.vad_min_silence_seconds,
-                vad_check_seconds=self._settings.wakeword.vad_check_seconds,
-                score_log_path=self._settings.wakeword.score_log_path,
-                on_detected=self._on_wakeword_detected,
-                on_recording_ready=self._on_wakeword_recording_ready,
-                on_followup_expired=self._on_wakeword_followup_expired,
-                followup_seconds=self._settings.wakeword.followup_seconds,
-                on_recording_audio=self._on_wakeword_recording_audio if self._stt_stream is not None else None,
+                WakeWordInput(
+                    devices=self._settings.audio.input_devices or (self._settings.audio.input_device,),
+                    capture_sample_rate=wakeword.capture_sample_rate,
+                    audio_source=self._audio_input_stream,
+                ),
+                WakeWordDetection(
+                    model_dir=wakeword.model_dir,
+                    threshold=wakeword.threshold,
+                    listen_mode=self._settings.listen_mode,
+                    interval_seconds=wakeword.interval_seconds,
+                    chunk_ms=wakeword.chunk_ms,
+                    min_actual_seconds=wakeword.min_actual_seconds,
+                    score_log_path=wakeword.score_log_path,
+                    embedding_hef_path=wakeword.embedding_hef,
+                ),
+                WakeWordCallbacks(
+                    on_recording_ready=self._on_wakeword_recording_ready,
+                    on_detected=self._on_wakeword_detected,
+                    on_followup_expired=self._on_wakeword_followup_expired,
+                    should_continue_recording=self._should_continue_wakeword_recording,
+                    on_recording_audio=self._on_wakeword_recording_audio if self._stt_stream is not None else None,
+                ),
+                UtteranceRecording(
+                    min_seconds=wakeword.record_min_seconds,
+                    max_seconds=wakeword.record_max_seconds,
+                    silence_seconds=wakeword.record_silence_seconds,
+                    pre_roll_seconds=wakeword.pre_roll_seconds,
+                    silence_rms_threshold=self._settings.silence_rms_threshold,
+                    followup_seconds=wakeword.followup_seconds,
+                ),
+                SpeechEndpoint(
+                    mode=wakeword.endpoint_mode,
+                    vad_model_path=wakeword.vad_model_path,
+                    vad_threshold=wakeword.vad_threshold,
+                    vad_start_seconds=wakeword.vad_start_seconds,
+                    vad_min_silence_seconds=wakeword.vad_min_silence_seconds,
+                    vad_check_seconds=wakeword.vad_check_seconds,
+                ),
             )
             self._wakeword_listener.start()
             label = "VAD常時受付" if self._settings.listen_mode == "vad" else "ウェイクワード監視"
@@ -2608,9 +2641,14 @@ class ArgosApp:
         finally:
             self._status.finish(token)
 
-    def _post_android_notice(self, notice: dict[str, Any]) -> None:
+    def _post_android_notice(self, notice: AndroidNotice) -> None:
         """Androidのアプリ通知を、外部の通知として通知欄へ出す（読み上げは通知の読み上げに任せる）。"""
-        self._dashboard_state.add_notification(**notice)
+        self._dashboard_state.add_notification(
+            notice["title"],
+            notice["text"],
+            notice["source"],
+            speech=NotificationSpeech(title=notice["speech_title"], text=notice["speech_text"]),
+        )
 
     def _is_auth_locked(self) -> bool:
         """本人確認が必要なロック状態ならTrueを返す。"""
@@ -2857,25 +2895,28 @@ class _TerminalGateway:
 
 
 def _build_android_notice_watcher(
-    settings: Settings, post: Callable[[dict[str, Any]], None]
+    settings: Settings, post: Callable[[AndroidNotice], None]
 ) -> AndroidNoticeWatcher:
     """設定から、Androidのアプリ通知の見張りを作る。OllamaのURLがなければ要約しない。"""
     summarizer = None
     if settings.android_notice.ollama_url:
         summarizer = OllamaSummarizer(
-            url=settings.android_notice.ollama_url,
-            model=settings.android_notice.ollama_model,
+            OllamaEndpoint(
+                url=settings.android_notice.ollama_url,
+                model=settings.android_notice.ollama_model,
+                timeout_seconds=settings.android_notice.summary_timeout_seconds,
+            ),
             max_chars=settings.android_notice.summarize_min_chars,
-            timeout=settings.android_notice.summary_timeout_seconds,
         ).summarize
     return AndroidNoticeWatcher(
         enabled=settings.android_notice.enabled and not settings.dry_run,
-        apps=parse_apps(settings.android_notice.apps_json),
-        mute_rules=parse_mute_rules(settings.android_notice.mute_json),
+        selection=NoticeSelection(
+            apps=parse_apps(settings.android_notice.apps_json),
+            mute_rules=parse_mute_rules(settings.android_notice.mute_json),
+        ),
         post=post,
-        summarize=summarizer,
-        summarize_min_chars=settings.android_notice.summarize_min_chars,
-        interval_seconds=settings.android_notice.interval_seconds,
+        polling=NoticePolling(interval_seconds=settings.android_notice.interval_seconds),
+        summary=NoticeSummary(summarize=summarizer, min_chars=settings.android_notice.summarize_min_chars),
     )
 
 

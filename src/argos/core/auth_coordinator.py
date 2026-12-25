@@ -12,12 +12,14 @@ import shutil
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from argos.config import Settings
+from argos.settings_model import Settings
 from argos.core.status_controller import StatusController
 from argos.services.auth import AuthGate
+from argos.services.dashboard.dashboard_models import NotificationLook
 from argos.services.dashboard.state import DashboardState
 from argos.services.face_auth import FaceAuthVerifier
 from argos.services.security_alert import SecurityAlertDispatcher
@@ -31,6 +33,26 @@ log = logging.getLogger(__name__)
 FACE_AUTH_FAILURE_IMAGE_URL = "/camera/latest.jpg"
 
 
+@dataclass(frozen=True)
+class AuthChecks:
+    """本人確認の手段（キーワードの照合・顔認証）と、失敗が続いたときの警報の送り先。"""
+
+    auth: AuthGate
+    face_auth: FaceAuthVerifier
+    security_alert: SecurityAlertDispatcher
+
+
+@dataclass(frozen=True)
+class AuthOutputs:
+    """本人確認の結果を利用者へ伝える先（状態表示・画面の通知・案内の声・警告音・エラー報告）。"""
+
+    status: StatusController
+    dashboard_state: DashboardState
+    speak_status: Callable[[str], None]
+    audio: AudioPlayer
+    report_error: Callable[[str, Exception], None]
+
+
 class AuthCoordinator:
     """本人確認・顔認証・警告音・警戒モードを一元管理する。"""
 
@@ -38,28 +60,22 @@ class AuthCoordinator:
         self,
         *,
         settings: Settings,
-        auth: AuthGate,
-        face_auth: FaceAuthVerifier,
-        security_alert: SecurityAlertDispatcher,
-        status: StatusController,
-        dashboard_state: DashboardState,
-        speak_status: Callable[[str], None],
-        audio: AudioPlayer,
+        checks: AuthChecks,
+        outputs: AuthOutputs,
         is_recording: Callable[[], bool],
-        report_error: Callable[[str, Exception], None],
         shutdown: threading.Event,
     ) -> None:
         """認証に必要なサービスとコールバックを保持する。"""
         self._settings = settings
-        self._auth = auth
-        self._face_auth = face_auth
-        self._security_alert = security_alert
-        self._status = status
-        self._dashboard_state = dashboard_state
-        self._speak_status = speak_status
-        self._audio = audio
+        self._auth = checks.auth
+        self._face_auth = checks.face_auth
+        self._security_alert = checks.security_alert
+        self._status = outputs.status
+        self._dashboard_state = outputs.dashboard_state
+        self._speak_status = outputs.speak_status
+        self._audio = outputs.audio
+        self._report_error = outputs.report_error
         self._is_recording = is_recording
-        self._report_error = report_error
         self._shutdown = shutdown
         self._warning_stop = threading.Event()
         self._warning_thread: threading.Thread | None = None
@@ -89,22 +105,26 @@ class AuthCoordinator:
             # 顔認証で解除できたが、この発話は本人確認のためのものなのでLLMへは渡さない。
             self._speak_status("本人確認しました。")
             return False
-        if not transcript.strip():
+        if transcript.strip():
+            self._verify_keyword(transcript, token)
+        else:
             # 無言（PTT短押し想定）。キーワード照合はせず、失敗カウントも増やさない。
             self._status.set(token, "locked")
-            return False
+        return False
+
+    def _verify_keyword(self, transcript: str, token: int) -> None:
+        """発話を本人確認キーワードと照らし、結果に合わせてロック状態と案内を更新する。"""
         result = self._auth.verify_keyword(transcript)
         log.info("本人確認キーワード照合: transcript=%r authenticated=%s message=%s", transcript, result.authenticated, result.message)
         if result.authenticated:
             self.stop_warning()
             self._status.set(token, "ready")
             self._speak_status(result.message)
-            return False
+            return
         self._status.set(token, "locked")
         self._dashboard_state.add_error_notification("本人確認", result.message)
         if result.alert:
             self._dispatch_security_alert("本人確認", "本人確認に複数回失敗しました。")
-        return False
 
     def try_face_auth(self, source: str, token: int) -> bool:
         """顔認証が有効なら照合し、成功時は認証状態を延長する。"""
@@ -184,8 +204,7 @@ class AuthCoordinator:
                 title=f"{source} エラー",
                 text=detail,
                 source=source,
-                priority="high",
-                image_url=image_url,
+                look=NotificationLook(priority="high", image_url=image_url),
             )
             return
         self._dashboard_state.add_error_notification(source, detail)

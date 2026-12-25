@@ -8,6 +8,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 PCM16_SAMPLE_WIDTH_BYTES = 2
+PCM16_MIN = -32768
+PCM16_MAX = 32767
 
 
 @dataclass(frozen=True)
@@ -36,3 +38,19 @@ def read_pcm16_wav(wav_data: bytes) -> Pcm16Wav | None:
     if params.sampwidth != PCM16_SAMPLE_WIDTH_BYTES:
         return None
     return Pcm16Wav(framerate=params.framerate, nchannels=params.nchannels, frames=frames)
+
+
+def clamp_pcm16(sample: int) -> int:
+    """16bit の範囲に収まるように値を切り詰める。"""
+    return max(PCM16_MIN, min(PCM16_MAX, sample))
+
+
+def encode_mono_pcm16_wav(frames: bytes, sample_rate: int) -> bytes:
+    """モノラル 16bit PCM の音声を WAV にする。"""
+    with io.BytesIO() as buffer:
+        with wave.open(buffer, "wb") as wav_file:
+            wav_file.setnchannels(1)
+            wav_file.setsampwidth(PCM16_SAMPLE_WIDTH_BYTES)
+            wav_file.setframerate(sample_rate)
+            wav_file.writeframes(frames)
+        return buffer.getvalue()

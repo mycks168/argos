@@ -30,3 +30,13 @@ def test_read_pcm16_wav_rejects_other_widths_and_broken_data() -> None:
     """16bit 以外と、WAV として読めないデータは None になる。"""
     assert read_pcm16_wav(_wav_bytes(1, b"\x00\x01")) is None
     assert read_pcm16_wav(b"not a wav") is None
+
+
+def test_encode_mono_pcm16_wav_round_trips_and_clamps() -> None:
+    """作った WAV は読み直せ、範囲外の値は 16bit に収まる。"""
+    from argos.hardware.pcm16_wav import clamp_pcm16, encode_mono_pcm16_wav
+
+    assert (clamp_pcm16(40000), clamp_pcm16(-40000), clamp_pcm16(5)) == (32767, -32768, 5)
+    wav = read_pcm16_wav(encode_mono_pcm16_wav(b"\x01\x00\x02\x00", 8000))
+    assert wav is not None
+    assert (wav.framerate, wav.nchannels, wav.frames) == (8000, 1, b"\x01\x00\x02\x00")

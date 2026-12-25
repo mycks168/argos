@@ -6,6 +6,7 @@ PipeWireのイベント(`pw-dump -m`)から、指定したアプリ名の再生�
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -15,10 +16,10 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass
 from typing import IO, Protocol
 
 from argos.json_types import JsonObject, JsonValue
-import contextlib
 
 log = logging.getLogger(__name__)
 
@@ -119,6 +120,15 @@ def iter_json_elements(buffer: str) -> Iterator[tuple[JsonObject, str]]:
             yield element, rest
 
 
+@dataclass(frozen=True)
+class PriorityTiming:
+    """保留を解く・pw-dump を起動し直すまでの待ち時間と、時刻の取り方。"""
+
+    release_delay: float = 0.6
+    restart_delay: float = 3.0
+    clock: Callable[[], float] = time.monotonic
+
+
 class PriorityStreamWatcher:
     """対象アプリの再生を監視し、開始・終了をコールバックで通知するスレッド。
 
@@ -132,19 +142,18 @@ class PriorityStreamWatcher:
         on_active: Callable[[], None],
         on_idle: Callable[[], None],
         *,
-        release_delay: float = 0.6,
-        restart_delay: float = 3.0,
+        timing: PriorityTiming | None = None,
         popen: StartProcess = subprocess.Popen,
-        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         """監視対象と通知先、時間の設定を保持する。"""
+        timing = timing or PriorityTiming()
         self._tracker = StreamActivityTracker(app_names)
         self._on_active = on_active
         self._on_idle = on_idle
-        self._release_delay = max(0.0, release_delay)
-        self._restart_delay = restart_delay
+        self._release_delay = max(0.0, timing.release_delay)
+        self._restart_delay = timing.restart_delay
         self._popen = popen
-        self._clock = clock
+        self._clock = timing.clock
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._proc: WatchedProcess | None = None

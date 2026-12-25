@@ -127,43 +127,48 @@ class ButtonPtt:
 
     def handle_release(self) -> None:
         """物理ボタン解放イベントを処理する。"""
-        callbacks = []
-        timer_to_start = None
         with self._lock:
             if self._state != PttState.LISTENING:
                 return
             now = time.monotonic()
-            duration = now - self._press_started_at
-            if self._double_click_candidate_without_recording:
-                self._double_click_candidate_without_recording = False
-                self._state = PttState.IDLE
-                self._last_quick_release_at = 0.0
-                if duration < self._timing.max_press_seconds:
-                    callbacks.extend([self._on_cancel, self._on_double_click])
-                else:
-                    callbacks.append(self._on_cancel)
-            elif duration < self._timing.max_press_seconds:
-                if self._should_record_short_press():
-                    self._state = PttState.IDLE
-                    self._last_quick_release_at = now
-                    timer_to_start = Timer(self._timing.max_gap_seconds, self._finish_deferred_short_release)
-                    self._pending_short_release_timer = timer_to_start
-                else:
-                    gap = now - self._last_quick_release_at
-                    self._state = PttState.IDLE
-                    callbacks.append(self._on_cancel)
-                    if gap < self._timing.max_gap_seconds:
-                        self._last_quick_release_at = 0.0
-                        callbacks.append(self._on_double_click)
-                    else:
-                        self._last_quick_release_at = now
-            else:
-                self._state = PttState.BUSY
-                callbacks.append(self._on_release)
+            callbacks, timer_to_start = self._release_actions(now, now - self._press_started_at)
         if timer_to_start:
             timer_to_start.start()
         for callback in callbacks:
             callback()
+
+    def _release_actions(self, now: float, duration: float) -> tuple[list[Callable[[], None]], Timer | None]:
+        """押していた長さから、離したときに呼ぶ処理と、始めるタイマーを決める。ロックの内側で呼ぶ。"""
+        if self._double_click_candidate_without_recording:
+            return self._candidate_release_actions(duration), None
+        if duration >= self._timing.max_press_seconds:
+            self._state = PttState.BUSY
+            return [self._on_release], None
+        self._state = PttState.IDLE
+        if self._should_record_short_press():
+            self._last_quick_release_at = now
+            timer = Timer(self._timing.max_gap_seconds, self._finish_deferred_short_release)
+            self._pending_short_release_timer = timer
+            return [], timer
+        return self._short_release_actions(now), None
+
+    def _candidate_release_actions(self, duration: float) -> list[Callable[[], None]]:
+        """録音せずにダブルクリックを待っていた2回目の押下を離したときの処理を決める。"""
+        self._double_click_candidate_without_recording = False
+        self._state = PttState.IDLE
+        self._last_quick_release_at = 0.0
+        if duration < self._timing.max_press_seconds:
+            return [self._on_cancel, self._on_double_click]
+        return [self._on_cancel]
+
+    def _short_release_actions(self, now: float) -> list[Callable[[], None]]:
+        """短押しを離したときの処理を決める。前の短押しから間がなければダブルクリックにする。"""
+        gap = now - self._last_quick_release_at
+        if gap < self._timing.max_gap_seconds:
+            self._last_quick_release_at = 0.0
+            return [self._on_cancel, self._on_double_click]
+        self._last_quick_release_at = now
+        return [self._on_cancel]
 
     def _finish_deferred_short_release(self) -> None:
         """ダブルクリック猶予後、短押し録音を本人確認処理へ渡す。"""

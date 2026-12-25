@@ -14,21 +14,7 @@ from argos.services.face_auth import FaceAuthVerifier
 def main() -> None:
     """設定に従って撮影し、顔検出結果を標準出力へ出す。"""
     settings = load_settings()
-    verifier = FaceAuthVerifier(
-        True,
-        settings.auth_face_samples_dir,
-        settings.auth_face_capture_command,
-        settings.auth_face_capture_path,
-        settings.auth_face_threshold,
-        settings.auth_face_min_matches,
-        settings.auth_face_detection_enabled,
-        settings.auth_face_min_detected_faces,
-        settings.auth_face_max_detected_faces,
-        settings.auth_face_image_rotation,
-        settings.auth_face_detector_model_path,
-        settings.auth_face_recognizer_model_path,
-        settings.auth_face_sface_threshold,
-    )
+    verifier = FaceAuthVerifier.from_settings(settings.auth, enabled=True)
     image_path = verifier.capture()
     detection = verifier.detect(image_path)
     DEFAULT_CAMERA_SNAPSHOT_PATH.parent.mkdir(parents=True, exist_ok=True)

@@ -1,6 +1,5 @@
 """config.yaml読込と旧.env移行のテスト。"""
 
-import json
 import re
 
 import pytest
@@ -329,3 +328,35 @@ def test_stt_stream_settings_round_trip(tmp_path):
     rewritten = tmp_path / "rewritten.yaml"
     write_yaml_from_environment(values, rewritten)
     assert yaml.safe_load(rewritten.read_text(encoding="utf-8"))["stt"]["backchannel_phrases"] == ["うん", "へえ"]
+
+
+def test_write_yaml_moves_remote_slots_and_usage_commands(tmp_path):
+    """リモートのスロットと利用状況のコマンドを、エージェントの表へ移す。"""
+    path = tmp_path / "config.yaml"
+
+    write_yaml_from_environment(
+        {
+            "ARGOS_REMOTE_ARGOS_SLOTS": '[{"name": "書斎", "url": "http://x"}, "bad"]',
+            "ARGOS_AGENT_USAGE_COMMAND_CODEX": "codex-usage",
+        },
+        path,
+    )
+
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert data["agent"]["slots"] == [{"type": "remote", "name": "書斎", "url": "http://x"}]
+    assert data["agent"]["usage_commands"] == {"codex": "codex-usage"}
+
+
+@pytest.mark.parametrize("name", ["ARGOS_AGENT_SLOTS_JSON", "ARGOS_REMOTE_ARGOS_SLOTS"])
+def test_write_yaml_rejects_slots_that_are_not_json_arrays(tmp_path, name):
+    """スロットの JSON が配列でなければ、変数名を含めて入力エラーにする。"""
+    with pytest.raises(ValueError, match=name):
+        write_yaml_from_environment({name: '{"name": "x"}'}, tmp_path / "config.yaml")
+
+
+def test_load_yaml_environment_treats_empty_file_as_no_settings(tmp_path):
+    """中身が空の config.yaml は、設定なしとして読む。"""
+    path = tmp_path / "config.yaml"
+    path.write_text("", encoding="utf-8")
+
+    assert load_yaml_environment(path) == {}
