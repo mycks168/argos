@@ -316,31 +316,31 @@ def window_missing() -> bool | None:
     判断できない（Noneを返す）のは、ARGOSだけを出す配置、Androidアプリが未設定、
     labwcのセッションが見つからない、地図を出すべきでない状態のとき。
     """
-    from argos.tools import window_layout
+    from argos.tools.window_layout import desktop, layout_settings, waydroid
 
     try:
-        package = window_layout.configured_package()
-        state = window_layout.load_state(STATE_DIR / "window-layout.json")
+        package = layout_settings.configured_package()
+        state = layout_settings.load_state(STATE_DIR / "window-layout.json")
     except (RuntimeError, ValueError, OSError):
         return None
     if not package or state.get("mode") == "argos":
         return None
     try:
-        window_layout.preflight()
+        desktop.preflight()
     except RuntimeError:
         return None
-    found = subprocess.run(["wlrctl", "toplevel", "find", "app_id:" + window_layout.android_id(package)], capture_output=True, check=False, timeout=8)
-    argos = subprocess.run(["wlrctl", "toplevel", "find", window_layout.ARGOS_MATCH], capture_output=True, check=False, timeout=8)
+    found = subprocess.run(["wlrctl", "toplevel", "find", "app_id:" + waydroid.android_id(package)], capture_output=True, check=False, timeout=8)
+    argos = subprocess.run(["wlrctl", "toplevel", "find", desktop.ARGOS_MATCH], capture_output=True, check=False, timeout=8)
     # ARGOSの画面も無いときは、画面全体が準備中か落ちているので、地図だけの問題とは見なさない。
     return found.returncode != 0 if argos.returncode == 0 else None
 
 
 def restore_window() -> None:
     """地図のウィンドウを出し直し、画面配置を戻す。止まっている関連サービス（GPS中継など）も再開する。"""
-    from argos.tools import window_layout
+    from argos.tools.window_layout import layout_settings
 
     subprocess.run([os.environ.get("ARGOS_PYTHON", "python3"), "-m", "argos.tools.window_layout", "show"], check=False, timeout=600)
-    for unit in [name.strip() for name in window_layout.setting(window_layout.RESTART_SERVICES_SETTING).split(",") if name.strip()]:
+    for unit in [name.strip() for name in layout_settings.setting(layout_settings.RESTART_SERVICES_SETTING).split(",") if name.strip()]:
         active = subprocess.run(["systemctl", "--user", "is-active", "--quiet", unit], check=False, timeout=30).returncode == 0
         if not active:
             subprocess.run(["systemctl", "--user", "start", unit], check=False, timeout=30)
@@ -348,12 +348,12 @@ def restore_window() -> None:
 
 def recover() -> None:
     """Waydroidを、今の描画サイズのまま再起動し、画面配置を元に戻す。"""
-    from argos.tools import window_layout
+    from argos.tools.window_layout import waydroid
 
-    size = window_layout.android_size()
+    size = waydroid.android_size()
     if not size:
         raise RuntimeError("Androidの描画サイズを取得できないため、再起動できません")
-    window_layout.restart_android(size)
+    waydroid.restart_android(size)
     subprocess.run(
         [os.environ.get("ARGOS_PYTHON", "python3"), "-m", "argos.tools.window_layout", "show"],
         check=False,

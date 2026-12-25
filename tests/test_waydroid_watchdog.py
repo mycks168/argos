@@ -229,15 +229,15 @@ def test_run_text_handles_failures(monkeypatch):
 
 def test_recover_restarts_with_current_size_then_shows_layout(monkeypatch):
     """復旧は、今の描画サイズのままWaydroidを再起動し、画面配置を戻す。サイズが分からなければ再起動しない。"""
-    from argos.tools import window_layout
+    from argos.tools.window_layout import waydroid
 
     calls = []
-    monkeypatch.setattr(window_layout, "android_size", lambda: [1004, 416])
-    monkeypatch.setattr(window_layout, "restart_android", lambda size: calls.append(("restart", size)))
+    monkeypatch.setattr(waydroid, "android_size", lambda: [1004, 416])
+    monkeypatch.setattr(waydroid, "restart_android", lambda size: calls.append(("restart", size)))
     monkeypatch.setattr(wd.subprocess, "run", lambda command, **kwargs: calls.append(("run", command[-1])))
     wd.recover()
     assert calls == [("restart", [1004, 416]), ("run", "show")]
-    monkeypatch.setattr(window_layout, "android_size", lambda: None)
+    monkeypatch.setattr(waydroid, "android_size", lambda: None)
     with pytest.raises(RuntimeError):
         wd.recover()
 
@@ -361,12 +361,12 @@ def test_window_check_waits_for_audio_health(tmp_path):
 
 def _layout_env(monkeypatch, tmp_path, *, mode="split", package="pkg", found=0, argos=0, preflight_ok=True):
     """配置ツールと外部コマンドを偽物にして、ウィンドウ判定の環境を作る。"""
-    from argos.tools import window_layout
+    from argos.tools.window_layout import desktop, layout_settings, waydroid
 
     monkeypatch.setattr(wd, "STATE_DIR", tmp_path)
-    monkeypatch.setattr(window_layout, "configured_package", lambda: package)
-    monkeypatch.setattr(window_layout, "load_state", lambda path: {"mode": mode})
-    monkeypatch.setattr(window_layout, "android_id", lambda pkg: f"waydroid.{pkg}")
+    monkeypatch.setattr(layout_settings, "configured_package", lambda: package)
+    monkeypatch.setattr(layout_settings, "load_state", lambda path: {"mode": mode})
+    monkeypatch.setattr(waydroid, "android_id", lambda pkg: f"waydroid.{pkg}")
 
     def fake_preflight():
         """labwcのセッションが無い状態を模擬する。"""
@@ -374,7 +374,7 @@ def _layout_env(monkeypatch, tmp_path, *, mode="split", package="pkg", found=0, 
             raise RuntimeError("labwcなし")
         return {}
 
-    monkeypatch.setattr(window_layout, "preflight", fake_preflight)
+    monkeypatch.setattr(desktop, "preflight", fake_preflight)
 
     class Result:
         """コマンドの結果を模した代役。"""
@@ -385,7 +385,7 @@ def _layout_env(monkeypatch, tmp_path, *, mode="split", package="pkg", found=0, 
 
     def run(command, **kwargs):
         """ARGOSの画面か、地図のウィンドウかで結果を分ける。"""
-        return Result(argos if command[-1] == window_layout.ARGOS_MATCH else found)
+        return Result(argos if command[-1] == desktop.ARGOS_MATCH else found)
 
     monkeypatch.setattr(wd.subprocess, "run", run)
 
@@ -409,17 +409,17 @@ def test_window_missing_detection(monkeypatch, tmp_path, kwargs, expected):
 
 def test_window_missing_returns_none_on_config_errors(monkeypatch, tmp_path):
     """設定が不正・状態ファイルを読めないときは、判断しない。"""
-    from argos.tools import window_layout
+    from argos.tools.window_layout import layout_settings
 
-    monkeypatch.setattr(window_layout, "configured_package", lambda: (_ for _ in ()).throw(RuntimeError("未対応")))
+    monkeypatch.setattr(layout_settings, "configured_package", lambda: (_ for _ in ()).throw(RuntimeError("未対応")))
     assert wd.window_missing() is None
 
 
 def test_restore_window_shows_layout_and_restarts_only_stopped_services(monkeypatch):
     """出し直しは、配置を戻し、止まっている関連サービス（GPS中継など）だけ再開する。動いているものには触れない。"""
-    from argos.tools import window_layout
+    from argos.tools.window_layout import layout_settings
 
-    monkeypatch.setattr(window_layout, "setting", lambda name: "gps.service, running.service")
+    monkeypatch.setattr(layout_settings, "setting", lambda name: "gps.service, running.service")
     calls = []
 
     class Result:

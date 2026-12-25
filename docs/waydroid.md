@@ -32,6 +32,18 @@ Waydroidはラズパイ専用ではなく、Waylandを使う一般のLinuxでも
 
 `argos.tools.window_layout` は、labwc上の地図（Androidアプリ。この実機ではGoogleマップ）と、タイトルが `ARGOS Dashboard` のChromiumウィンドウの配置を切り替えるコマンドです。ARGOS本体の設定画面や音声操作にはまだ接続していません（ダッシュボードのAPIは、会話欄の入れ替えとレイアウトの切り替えにだけ使います）。labwc専用なので、他のLinuxデスクトップでは使用しないでください。Waydroidは1つの画面に1つのAndroidしか出せないため、Androidの別アプリを二つ同時に並べる機能ではありません。
 
+コマンドの部品は `src/argos/tools/window_layout/` にまとまっています。使うのは、このコマンドと地図の見張り（`waydroid_watchdog`）だけなので、ARGOS本体の部品には入れていません。
+
+| ファイル | 受け持ち |
+|---|---|
+| `__main__.py`・`apply.py` | コマンドの入口と、配置を適用する流れ（モードの更新・Androidの窓・パネル・専用キー・結果の報告） |
+| `geometry.py` | 中央ペイン・左右分割・Androidの窓の矩形の計算（純粋な関数） |
+| `layout_settings.py` | `config.yaml` の `window_layout` の読み取りと、保存する配置の状態 |
+| `desktop.py` | labwcのセッションの確認、画面の大きさ、パネルの表示と非表示 |
+| `waydroid.py` | Androidの窓の表示、描画サイズの取得と、サイズを変えての再起動 |
+| `labwc_binding.py` | 専用キーへの、窓を並べる操作の割り当て（`rc.xml` の組み立て） |
+| `dashboard_layout.py` | ダッシュボードのレイアウトの切り替えと、会話欄の入れ替え |
+
 必要なパッケージは `labwc`、`wtype`、`wlrctl` です。デスクトップへログインしているユーザーのWaylandセッションから、リポジトリ内で実行します。サービスやSSH経由では、そのセッションの `XDG_RUNTIME_DIR` と `WAYLAND_DISPLAY` を明示してください。rootとしては実行しません。
 
 ```bash

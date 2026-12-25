@@ -8,9 +8,35 @@ from types import SimpleNamespace
 
 import pytest
 
-from argos.tools import window_layout as layout
+from argos.tools.window_layout import (
+    apply,
+    dashboard_layout,
+    desktop,
+    geometry,
+    labwc_binding,
+    layout_settings,
+    waydroid,
+)
+
+# 部品は互いの名前を `from ... import` で取り込むので、差し替えは名前を持つすべての部品に行う。
+LAYOUT_MODULES = (layout_settings, geometry, desktop, waydroid, labwc_binding, dashboard_layout, apply)
+layout = SimpleNamespace(**{name: value for module in LAYOUT_MODULES for name, value in vars(module).items() if not name.startswith("__")})
+
+
+def patch_layout(monkeypatch, name, value):
+    """名前 name を持つ画面配置の部品すべてで、その値を value に差し替える。"""
+    owners = [module for module in LAYOUT_MODULES if hasattr(module, name)]
+    assert owners, name
+    for module in owners:
+        monkeypatch.setattr(module, name, value)
 
 PACKAGE = "com.google.android.apps.maps"
+
+
+def _arrangement(state, package, *, fullscreen=(), top=0):
+    """テスト用の配置を、1920x440の画面で組み立てる。stateにない項目は既定値で補う。"""
+    full_state = {"ratio": 50, "side": "left", "mode": "split", "pane": None, "panel_hidden": False, "return_mode": None, **state}
+    return labwc_binding.Arrangement(full_state, package, labwc_binding.Screen(1920, 440, top), fullscreen)
 
 
 @pytest.fixture(autouse=True)
@@ -45,7 +71,7 @@ def test_binding(mode, namespace):
     """既存キーを保持し、対象アプリを限定する。"""
     ns = f' xmlns="{namespace}"' if namespace else ""
     root = ET.fromstring(f'<openbox_config{ns}><keyboard><keybind key="W-x"/><keybind key="W-C-A-F12"/></keyboard></openbox_config>')
-    result = layout.build_binding(root, {"mode": mode, "ratio": 40, "side": "left", "android_app": "com.google.android.apps.maps"}, 1920, 440, ("android",))
+    result = layout.build_binding(root, _arrangement({"mode": mode, "ratio": 40, "side": "left"}, "com.google.android.apps.maps", fullscreen=("android",)))
     assert sum(node.get("key") == "W-C-A-F12" for node in result.iter()) == 1
     assert any(node.get("key") == "W-x" for node in result.iter())
     queries = [node.attrib for node in result.iter() if str(node.tag).endswith("query")]
@@ -71,10 +97,10 @@ def desktop(tmp_path, monkeypatch):
     monkeypatch.setattr(layout.subprocess, "check_output", lambda *args, **kwargs: "123\n")
     monkeypatch.setattr(layout.time, "sleep", lambda seconds: None)
     # 実機の画面・Androidの状態には依存させない。個別のテストで必要に応じて上書きする。
-    monkeypatch.setattr(layout, "detect_display", lambda: (1920, 440))
-    monkeypatch.setattr(layout, "android_size", lambda: None)
+    patch_layout(monkeypatch, "detect_display", lambda: (1920, 440))
+    patch_layout(monkeypatch, "android_size", lambda: None)
     # 実機のダッシュボードへは接続しない。会話欄は既に右にある状態を返す。
-    monkeypatch.setattr(layout, "dashboard_call", lambda path, payload=None: {"slot_stacks": {"center": [{"type": "notifications"}], "right": [{"type": "conversation"}]}})
+    patch_layout(monkeypatch, "dashboard_call", lambda path, payload=None: {"slot_stacks": {"center": [{"type": "notifications"}], "right": [{"type": "conversation"}]}})
     calls = []
 
     def run(command, **kwargs):
@@ -402,8 +428,8 @@ def test_layer_sequences_focus_target_first(sequence):
 def test_pane_binding_pins_android_on_top_and_fullscreens_argos():
     """paneモードはARGOSを全画面にし、Androidを最前面へ固定して指定位置へ置く。"""
     root = ET.fromstring("<openbox_config><keyboard/></openbox_config>")
-    state = {"mode": "pane", "ratio": 50, "side": "left", "android_app": PACKAGE, "pane": [435, 0, 960, 440]}
-    result = layout.build_binding(root, state, 1920, 440, ())
+    state = {"mode": "pane", "ratio": 50, "side": "left", "pane": [435, 0, 960, 440]}
+    result = layout.build_binding(root, _arrangement(state, PACKAGE))
     foreach = [node for node in result.iter() if node.get("name") == "ForEach"]
     argos, android = ([child.get("name") for child in node.find("then")] for node in foreach)
     assert argos == ["ToggleFullscreen", "Raise"]
@@ -416,8 +442,8 @@ def test_pane_binding_pins_android_on_top_and_fullscreens_argos():
 def test_pane_binding_keeps_fullscreen_argos():
     """既に全画面のARGOSは全画面を切り替えない。"""
     root = ET.fromstring("<openbox_config><keyboard/></openbox_config>")
-    state = {"mode": "pane", "ratio": 50, "side": "left", "android_app": PACKAGE, "pane": [0, 0, 960, 440]}
-    result = layout.build_binding(root, state, 1920, 440, ("argos",))
+    state = {"mode": "pane", "ratio": 50, "side": "left", "pane": [0, 0, 960, 440]}
+    result = layout.build_binding(root, _arrangement(state, PACKAGE, fullscreen=("argos",)))
     argos = [child.get("name") for child in next(node for node in result.iter() if node.get("name") == "ForEach").find("then")]
     assert argos == ["Raise"]
 
@@ -508,7 +534,7 @@ def test_pane_mode_hides_panel_and_fits_android(desktop, panel, monkeypatch, cap
     """paneモードはパネルを止め、Androidの実サイズをペインの中央に置く。"""
     home, config, _ = desktop
     original = config.read_bytes()
-    monkeypatch.setattr(layout, "android_size", lambda: [960, 416])
+    patch_layout(monkeypatch, "android_size", lambda: [960, 416])
     monkeypatch.setattr(sys, "argv", ["layout", "pane"])
     layout.main()
     report = json.loads(capsys.readouterr().out)
@@ -521,7 +547,7 @@ def test_pane_mode_hides_panel_and_fits_android(desktop, panel, monkeypatch, cap
 
 def test_pane_mode_fits_exactly_when_android_matches(desktop, panel, monkeypatch, capsys):
     """Androidの解像度がペインと同じなら、ペインいっぱいに置く。"""
-    monkeypatch.setattr(layout, "android_size", lambda: [1004, 416])
+    patch_layout(monkeypatch, "android_size", lambda: [1004, 416])
     monkeypatch.setattr(sys, "argv", ["layout", "pane"])
     layout.main()
     assert json.loads(capsys.readouterr().out)["android_fit"] is True
@@ -529,7 +555,7 @@ def test_pane_mode_fits_exactly_when_android_matches(desktop, panel, monkeypatch
 
 def test_pane_mode_reports_mismatch_when_android_is_taller(desktop, panel, monkeypatch, capsys):
     """Androidがペインより大きいと窓は縮まずはみ出すため、ぴったりではないと知らせる。"""
-    monkeypatch.setattr(layout, "android_size", lambda: [1004, 440])
+    patch_layout(monkeypatch, "android_size", lambda: [1004, 440])
     monkeypatch.setattr(sys, "argv", ["layout", "pane"])
     layout.main()
     report = json.loads(capsys.readouterr().out)
@@ -546,7 +572,7 @@ def test_center_pane_rejects_too_short_screen():
 def test_leaving_pane_mode_restores_panel(desktop, panel, monkeypatch):
     """paneモードで止めたパネルは、通常の配置へ戻すときに再開する。"""
     home, _, _ = desktop
-    monkeypatch.setattr(layout, "android_size", lambda: None)
+    patch_layout(monkeypatch, "android_size", lambda: None)
     monkeypatch.setattr(sys, "argv", ["layout", "pane"])
     layout.main()
     assert panel["started"] == 0
@@ -567,7 +593,7 @@ def test_panel_left_alone_when_not_hidden_by_tool(desktop, panel, monkeypatch):
 def test_pane_mode_without_panel_binary(desktop, panel, monkeypatch):
     """パネルのない端末では、パネル操作をせずに配置する。"""
     monkeypatch.setattr(layout.shutil, "which", lambda tool: None if tool == "wf-panel-pi" else f"/usr/bin/{tool}")
-    monkeypatch.setattr(layout, "android_size", lambda: None)
+    patch_layout(monkeypatch, "android_size", lambda: None)
     monkeypatch.setattr(sys, "argv", ["layout", "pane", "--pane", "10,0,500,440"])
     layout.main()
     assert panel["killed"] == []
@@ -576,9 +602,10 @@ def test_pane_mode_without_panel_binary(desktop, panel, monkeypatch):
 def test_boot_recovers_android_even_if_argos_is_late(desktop, android, monkeypatch):
     """ARGOSのウィンドウが出なくても、Androidの解凍・起動は先に済ませて失敗を返す。"""
     android.update(frozen=True, window=False, appear_after=1, argos=False)
-    monkeypatch.setattr(layout, "BOOT_WAIT_SECONDS", 2)
+    patch_layout(monkeypatch, "BOOT_WAIT_SECONDS", 2)
+    patch_layout(monkeypatch, "apply_dashboard_layout", lambda mode: False)
     monkeypatch.setattr(sys, "argv", ["layout", "boot"])
-    with pytest.raises(RuntimeError, match="ARGOS"):
+    with pytest.raises(RuntimeError, match="^ARGOSのウィンドウが現れませんでした$"):
         layout.main()
     assert android["launches"] == 1 and not android["frozen"]
 
@@ -592,7 +619,7 @@ def _run(monkeypatch, *argv):
 
 def test_hide_and_show_return_to_previous_layout(desktop, panel, monkeypatch):
     """隠す前の配置を覚え、showでその配置へ戻る。二重にhideしても覚えたまま。"""
-    monkeypatch.setattr(layout, "android_size", lambda: None)
+    patch_layout(monkeypatch, "android_size", lambda: None)
     assert _run(monkeypatch, "pane")["mode"] == "pane"
     state = _run(monkeypatch, "hide")
     assert (state["mode"], state["return_mode"]) == ("argos", "pane")
@@ -677,7 +704,7 @@ def test_detect_display_invalid_json(monkeypatch):
 
 def test_resolve_display(monkeypatch):
     """幅と高さの両方の指定が優先され、片方だけは拒否し、無指定なら自動取得する。"""
-    monkeypatch.setattr(layout, "detect_display", lambda: (800, 600))
+    patch_layout(monkeypatch, "detect_display", lambda: (800, 600))
     assert layout.resolve_display(SimpleNamespace(width=1024, height=768)) == (1024, 768)
     assert layout.resolve_display(SimpleNamespace(width=None, height=None)) == (800, 600)
     with pytest.raises(RuntimeError):
@@ -687,7 +714,7 @@ def test_resolve_display(monkeypatch):
 def test_geometry_leaves_room_for_panel():
     """上部のパネルの分だけ、左右の窓の上端と高さを詰める。"""
     android, argos = layout.geometry(1920, 440, 50, "left", top=36)
-    assert android == (0, 36, 960, 404) and argos == (960, 36, 960, 404)
+    assert android == [0, 36, 960, 404] and argos == [960, 36, 960, 404]
 
 
 @pytest.mark.parametrize("width, height", [(1280, 720), (1366, 768)])
@@ -776,8 +803,8 @@ def test_plan_android_third_on_right_side():
 def test_split_binding_starts_below_panel():
     """分割の窓は、パネルの下から始まり、パネルの分だけ高さを詰める。"""
     root = ET.fromstring("<openbox_config><keyboard/></openbox_config>")
-    state = {"mode": "split", "ratio": 50, "side": "left", "android_app": PACKAGE}
-    result = layout.build_binding(root, state, 1920, 440, (), top=36)
+    state = {"mode": "split", "ratio": 50, "side": "left"}
+    result = layout.build_binding(root, _arrangement(state, PACKAGE, top=36))
     moves = [(node.get("x"), node.get("y")) for node in result.iter() if node.get("name") == "MoveTo"]
     resizes = [(node.get("width"), node.get("height")) for node in result.iter() if node.get("name") == "ResizeTo"]
     assert moves == [("0", "36"), ("960", "36")] and resizes == [("960", "404"), ("960", "404")]
@@ -785,9 +812,9 @@ def test_split_binding_starts_below_panel():
 
 def test_split_reports_restart_required_when_size_differs(desktop, monkeypatch, capsys):
     """Androidの描画サイズが必要なサイズと違えば、再起動が必要と知らせるだけで再起動しない。"""
-    monkeypatch.setattr(layout, "android_size", lambda: [1004, 416])
+    patch_layout(monkeypatch, "android_size", lambda: [1004, 416])
     called = []
-    monkeypatch.setattr(layout, "restart_android", lambda size: called.append(size))
+    patch_layout(monkeypatch, "restart_android", lambda size: called.append(size))
     monkeypatch.setattr(sys, "argv", ["layout", "split"])
     layout.main()
     report = json.loads(capsys.readouterr().out)
@@ -798,9 +825,9 @@ def test_split_reports_restart_required_when_size_differs(desktop, monkeypatch, 
 
 def test_restart_android_flag_restarts_then_lays_out(desktop, monkeypatch, capsys):
     """--restart-androidなら、必要なサイズへ再起動してから配置し、ぴったりだと知らせる。"""
-    monkeypatch.setattr(layout, "android_size", lambda: [1004, 416])
+    patch_layout(monkeypatch, "android_size", lambda: [1004, 416])
     called = []
-    monkeypatch.setattr(layout, "restart_android", lambda size: called.append(size))
+    patch_layout(monkeypatch, "restart_android", lambda size: called.append(size))
     monkeypatch.setattr(sys, "argv", ["layout", "split", "--restart-android"])
     layout.main()
     report = json.loads(capsys.readouterr().out)
@@ -811,9 +838,9 @@ def test_restart_android_flag_restarts_then_lays_out(desktop, monkeypatch, capsy
 def test_no_restart_when_size_matches_or_unknown(desktop, monkeypatch):
     """サイズが合っている、または取得できないときは、フラグがあっても再起動しない。"""
     called = []
-    monkeypatch.setattr(layout, "restart_android", lambda size: called.append(size))
+    patch_layout(monkeypatch, "restart_android", lambda size: called.append(size))
     for size in ([960, 404], None):
-        monkeypatch.setattr(layout, "android_size", lambda size=size: size)
+        patch_layout(monkeypatch, "android_size", lambda size=size: size)
         monkeypatch.setattr(sys, "argv", ["layout", "split", "--restart-android"])
         layout.main()
     assert called == []
@@ -821,7 +848,7 @@ def test_no_restart_when_size_matches_or_unknown(desktop, monkeypatch):
 
 def test_display_flags_override_detection(desktop, monkeypatch, capsys):
     """--widthと--heightを指定すると、自動取得より優先する。"""
-    monkeypatch.setattr(layout, "detect_display", lambda: pytest.fail("自動取得しないはず"))
+    patch_layout(monkeypatch, "detect_display", lambda: pytest.fail("自動取得しないはず"))
     monkeypatch.setattr(sys, "argv", ["layout", "split", "--width", "1280", "--height", "720"])
     layout.main()
     assert json.loads(capsys.readouterr().out)["display"] == [1280, 720]
@@ -992,8 +1019,8 @@ def test_hide_keeps_dashboard_layout(desktop, monkeypatch, capsys):
 
 def test_layout_fails_if_argos_window_missing_after_kiosk_restart(desktop, monkeypatch):
     """キオスクを再起動したのにARGOSの窓が出なければ、成功扱いにしない。"""
-    monkeypatch.setattr(layout, "apply_dashboard_layout", lambda mode: True)
-    monkeypatch.setattr(layout, "wait_window", lambda match, seconds: False)
+    patch_layout(monkeypatch, "apply_dashboard_layout", lambda mode: True)
+    patch_layout(monkeypatch, "wait_window", lambda match, seconds: False)
     monkeypatch.setattr(sys, "argv", ["layout", "split"])
     with pytest.raises(RuntimeError, match="レイアウト切り替え後"):
         layout.main()
@@ -1005,7 +1032,7 @@ def test_lock_waits_for_other_operation(desktop, monkeypatch):
     lock_path = home / ".local/state/argos/window-layout.lock"
     lock_path.parent.mkdir(parents=True)
     original = config.read_bytes()
-    monkeypatch.setattr(layout, "LOCK_WAIT_SECONDS", 2)
+    patch_layout(monkeypatch, "LOCK_WAIT_SECONDS", 2)
     with lock_path.open("w") as other:
         layout.fcntl.flock(other, layout.fcntl.LOCK_EX)
         monkeypatch.setattr(sys, "argv", ["layout", "split"])
@@ -1031,7 +1058,7 @@ def dashboard(desktop, monkeypatch):
         right = "notifications" if world["center"] == "conversation" else "conversation"
         return {"slot_stacks": {"center": [{"type": "notifications"}, {"type": world["center"]}], "right": [{"type": right}]}}
 
-    monkeypatch.setattr(layout, "dashboard_call", call)
+    patch_layout(monkeypatch, "dashboard_call", call)
     return world
 
 
@@ -1182,7 +1209,7 @@ def test_binding_targets_the_full_ui_window(monkeypatch):
     """full表示のときは、labwcの操作の対象も、Android全体のウィンドウになる。"""
     monkeypatch.setenv(layout.VIEW_SETTING, "full")
     root = ET.fromstring("<openbox_config><keyboard/></openbox_config>")
-    result = layout.build_binding(root, {"mode": "split", "ratio": 53, "side": "right", "android_app": PACKAGE}, 1920, 440, (), top=36)
+    result = layout.build_binding(root, _arrangement({"mode": "split", "ratio": 53, "side": "right"}, PACKAGE, top=36))
     identifiers = [node.get("identifier") for node in result.iter() if str(node.tag).endswith("query")]
     assert "Waydroid" in identifiers and f"waydroid.{PACKAGE}" not in identifiers
 
@@ -1217,3 +1244,35 @@ def test_ensure_android_full_view_skips_when_window_is_shown(android, monkeypatc
     monkeypatch.setenv(layout.VIEW_SETTING, "full")
     layout.ensure_android(PACKAGE)
     assert android["launches"] == 0
+
+
+def test_conversation_swap_is_skipped_when_dashboard_state_has_no_center(dashboard, monkeypatch, capsys):
+    """ダッシュボードの状態に中央ペインの表示がなければ、入れ替えを見送ったと知らせる。"""
+    patch_layout(monkeypatch, "dashboard_call", lambda path, payload=None: {"slot_stacks": {"center": []}})
+    monkeypatch.setattr(sys, "argv", ["layout", "pane"])
+    layout.main()
+    assert json.loads(capsys.readouterr().out)["conversation"].startswith("skipped")
+
+
+@pytest.mark.parametrize(
+    "state, package, message",
+    [
+        ({"mode": "pane", "pane": [0, 0, 960, 440]}, None, "Androidアプリが未設定"),
+        ({"mode": "pane", "pane": None}, PACKAGE, "重ねる範囲"),
+    ],
+)
+def test_pane_binding_requires_android_app_and_rect(state, package, message):
+    """重ねる表示は、Androidアプリと重ねる範囲が決まっていなければ組み立てない。"""
+    root = ET.fromstring("<openbox_config><keyboard/></openbox_config>")
+    with pytest.raises(RuntimeError, match=message):
+        layout.build_binding(root, _arrangement(state, package))
+
+
+def test_module_entry_runs_main(monkeypatch):
+    """`python -m argos.tools.window_layout` で、配置ツールの入口が動く。"""
+    import runpy
+
+    called = []
+    monkeypatch.setattr(apply, "main", lambda: called.append(True))
+    runpy.run_module("argos.tools.window_layout", run_name="__main__")
+    assert called == [True]
