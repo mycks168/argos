@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from argos.extensions import personal_skills_dir
-from argos.settings_model import Settings
+from argos.config.extensions import personal_skills_dir
+from argos.config.settings import Settings
 
 
 def build_agent_prompt(user_prompt: str, settings: Settings) -> str:

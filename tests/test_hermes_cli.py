@@ -1,14 +1,14 @@
 import json
 from pathlib import Path
 
-from argos.agent_slot import AgentSlot
-from argos.services.hermes.cli import (
+from argos.config.agent_slot import AgentSlot
+from argos.config.settings import Settings
+from argos.services.agent.providers.hermes.cli import (
     HermesCliClient,
     _extract_resume_session_id,
     _extract_session_id,
     _strip_session_info,
 )
-from argos.settings_model import Settings
 
 
 def _settings(tmp_path: Path) -> Settings:
@@ -95,8 +95,8 @@ def test_hermes_ask_stream_saves_session_id(monkeypatch, tmp_path):
 
         return Result()
 
-    monkeypatch.setattr("argos.services.hermes.cli.subprocess.Popen", fake_popen)
-    monkeypatch.setattr("argos.services.hermes.cli.subprocess.run", fake_run)
+    monkeypatch.setattr("argos.services.agent.providers.hermes.cli.subprocess.Popen", fake_popen)
+    monkeypatch.setattr("argos.services.agent.providers.hermes.cli.subprocess.run", fake_run)
     client = HermesCliClient(settings)
 
     assert client.ask("依頼") == "こんにちは"
@@ -159,7 +159,7 @@ def test_hermes_uses_saved_session(monkeypatch, tmp_path):
     settings = _settings(tmp_path)
     client = HermesCliClient(settings)
     Path(settings.agent_state_path).parent.mkdir(parents=True, exist_ok=True)
-    from argos.services.hermes.cli import _slot_key
+    from argos.services.agent.providers.hermes.cli import _slot_key
 
     Path(settings.agent_state_path).write_text(
         json.dumps({_slot_key(settings.agent_slots[0]): "20260607_102005_eb28d3"}),
@@ -184,8 +184,8 @@ def test_hermes_uses_saved_session(monkeypatch, tmp_path):
 
         return Result()
 
-    monkeypatch.setattr("argos.services.hermes.cli.subprocess.Popen", fake_popen)
-    monkeypatch.setattr("argos.services.hermes.cli.subprocess.run", fake_run)
+    monkeypatch.setattr("argos.services.agent.providers.hermes.cli.subprocess.Popen", fake_popen)
+    monkeypatch.setattr("argos.services.agent.providers.hermes.cli.subprocess.run", fake_run)
 
     client = HermesCliClient(settings)
     assert client.ask("続き") == "続きの応答"

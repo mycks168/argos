@@ -12,7 +12,7 @@ from argos.services.wakeword.onnx_session import create_cpu_session
 from argos.services.wakeword.streaming_scorer import StreamingWakeWordScorer
 
 if TYPE_CHECKING:
-    from argos.array_types import FloatArray
+    from argos.value_types.array_types import FloatArray
 
 log = logging.getLogger(__name__)
 

@@ -11,7 +11,7 @@ from collections import deque
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from argos.array_types import FloatArray
+from argos.value_types.array_types import FloatArray
 
 if TYPE_CHECKING:
     import numpy.typing as npt

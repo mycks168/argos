@@ -12,7 +12,7 @@ import json
 import logging
 from pathlib import Path
 
-from argos.agent_slot import AgentSlot
+from argos.config.agent_slot import AgentSlot
 
 log = logging.getLogger(__name__)
 

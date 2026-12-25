@@ -4,17 +4,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from argos.agent_slot import AgentSlot, AgentUsageCommand
-from argos.hardware.button import DoubleClickTiming
-from argos.hardware.input_profiles import InputProfile
-from argos.services.wakeword.verification import WakewordVerifyMode
-from argos.setting_defaults import (
+from argos.config.agent_slot import AgentSlot, AgentUsageCommand
+from argos.config.defaults import (
     DEFAULT_AGENT_PROGRESS_START_PHRASES,
     DEFAULT_AGENT_PROGRESS_WAIT_PHRASES,
     DEFAULT_STT_BACKCHANNEL_PHRASES,
     DEFAULT_WAKEWORD_ALIASES,
 )
-from argos.settings_groups_view import SettingsGroupsView
+from argos.config.double_click import DoubleClickTiming
+from argos.config.groups_view import SettingsGroupsView
+from argos.config.input_profiles import InputProfile
+from argos.config.wakeword_verify import WakewordVerifyMode
 
 
 @dataclass(frozen=True)

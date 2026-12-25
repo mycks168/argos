@@ -8,7 +8,8 @@ from dataclasses import replace as dataclasses_replace
 
 import pytest
 
-from argos.agent_slot import AgentSlot
+from argos.config.agent_slot import AgentSlot
+from argos.config.settings import Settings
 from argos.core.app import ArgosApp, CodexProgressAnnouncer
 from argos.services.auth import hash_keyword
 from argos.services.wakeword.addressing import (
@@ -16,7 +17,6 @@ from argos.services.wakeword.addressing import (
     ConversationTurn,
     OllamaAddressingJudge,
 )
-from argos.settings_model import Settings
 
 
 class FakeTimer:
@@ -3030,7 +3030,7 @@ def test_notice_speaker_is_wired_with_conversation_and_echo_aware_playback(monke
 
 def test_profiles_override_legacy_knob_and_preserve_other_id(monkeypatch):
     """旧ノブ設定は共通設定へ移し、明示設定と重複させない。"""
-    from argos.hardware.input_profiles import parse_profiles
+    from argos.config.input_profiles import parse_profiles
 
     _patch_app(monkeypatch)
     explicit = parse_profiles('[{"id":"1:2","preset":"media_ptt"}]')
@@ -3041,7 +3041,7 @@ def test_profiles_override_legacy_knob_and_preserve_other_id(monkeypatch):
 
 def test_profile_callbacks_and_recording_ownership(monkeypatch):
     """全操作を共通処理へ渡し、他の機器が始めた録音は止めない。"""
-    from argos.hardware.input_profiles import parse_profiles
+    from argos.config.input_profiles import parse_profiles
 
     _patch_app(monkeypatch)
     profiles = parse_profiles('[{"id":"1:2","preset":"media_knob"},{"id":"3:4","preset":"media_ptt"}]')

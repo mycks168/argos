@@ -11,9 +11,9 @@ import re
 
 import requests
 
-from argos.http_types import PostJson
-from argos.json_types import JsonObject
-from argos.ollama_endpoint import OllamaEndpoint
+from argos.config.ollama_endpoint import OllamaEndpoint
+from argos.value_types.http_types import PostJson
+from argos.value_types.json_types import JsonObject
 
 log = logging.getLogger(__name__)
 

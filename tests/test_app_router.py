@@ -8,7 +8,7 @@ import threading
 
 from test_app import _patch_app, _settings
 
-from argos.config import load_settings
+from argos.config.loading import load_settings
 from argos.core.app import ArgosApp, _format_local_turns, _relative_time
 from argos.router.fast_router import RouteDecision
 from argos.router.tool_spec import ToolError, ToolResult, ToolSpec

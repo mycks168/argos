@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-from argos.services.codex.events import extract_session_id, extract_text_delta, load_event
+from argos.services.agent.providers.codex.events import (
+    extract_session_id,
+    extract_text_delta,
+    load_event,
+)
 
 
 def test_load_event_ignores_broken_and_non_table_lines() -> None:

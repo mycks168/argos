@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 from argos.services.wakeword.listener_settings import SAMPLE_RATE
 
 if TYPE_CHECKING:
-    from argos.array_types import FloatArray
+    from argos.value_types.array_types import FloatArray
 
 
 def pcm16_samples(data: bytes) -> tuple[int, ...]:

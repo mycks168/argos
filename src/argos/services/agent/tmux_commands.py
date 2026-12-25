@@ -5,8 +5,13 @@ import shlex
 import sys
 from pathlib import Path
 
-from argos.settings_model import Settings, resolve_agent_slot_command, resolve_agent_slot_extra_args, resolve_agent_slot_model
-from argos.agent_slot import AgentSlot
+from argos.config.agent_slot import AgentSlot
+from argos.config.settings import (
+    Settings,
+    resolve_agent_slot_command,
+    resolve_agent_slot_extra_args,
+    resolve_agent_slot_model,
+)
 
 
 def interactive_command(settings: Settings, slot: AgentSlot) -> tuple[str, ...]:

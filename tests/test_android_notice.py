@@ -5,6 +5,7 @@ import subprocess
 import pytest
 import requests
 
+from argos.config.ollama_endpoint import OllamaEndpoint
 from argos.core import android_notice_watcher as watcher_module
 from argos.core.android_notice_watcher import (
     AndroidNoticeWatcher,
@@ -14,7 +15,6 @@ from argos.core.android_notice_watcher import (
     clean_text,
     fetch_dumpsys,
 )
-from argos.ollama_endpoint import OllamaEndpoint
 from argos.services.android_notice.parser import (
     AndroidMessage,
     AndroidNotification,

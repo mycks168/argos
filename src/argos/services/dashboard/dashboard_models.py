@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import NotRequired, TypedDict
 
-from argos.json_types import JsonObject
+from argos.value_types.json_types import JsonObject
 
 
 class Message(TypedDict):

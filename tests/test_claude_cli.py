@@ -1,9 +1,9 @@
 import json
 from pathlib import Path
 
-from argos.agent_slot import AgentSlot
-from argos.services.claude.cli import ClaudeCliClient, _slot_key
-from argos.settings_model import Settings
+from argos.config.agent_slot import AgentSlot
+from argos.config.settings import Settings
+from argos.services.agent.providers.claude.cli import ClaudeCliClient, _slot_key
 
 
 def _settings(tmp_path: Path) -> Settings:
@@ -94,7 +94,7 @@ def test_claude_ask_stream_generates_and_saves_session_id(monkeypatch, tmp_path)
         calls.append((command, cwd))
         return FakeProc()
 
-    monkeypatch.setattr("argos.services.claude.cli.subprocess.Popen", fake_popen)
+    monkeypatch.setattr("argos.services.agent.providers.claude.cli.subprocess.Popen", fake_popen)
     client = ClaudeCliClient(settings)
 
     # 1. 応答確認
@@ -146,8 +146,8 @@ def test_claude_uses_slot_command_and_extra_args(monkeypatch, tmp_path):
         calls.append(command)
         return FakeProc()
 
-    monkeypatch.setattr("argos.services.claude.cli.shutil.which", lambda _command: None)
-    monkeypatch.setattr("argos.services.claude.cli.subprocess.Popen", fake_popen)
+    monkeypatch.setattr("argos.services.agent.providers.claude.cli.shutil.which", lambda _command: None)
+    monkeypatch.setattr("argos.services.agent.providers.claude.cli.subprocess.Popen", fake_popen)
 
     assert ClaudeCliClient(settings).ask("確認") == "完了"
     assert calls[0][0] == "claude-ollama"
@@ -179,7 +179,7 @@ def test_claude_uses_result_when_stream_has_no_text(monkeypatch, tmp_path):
             return None
 
     monkeypatch.setattr(
-        "argos.services.claude.cli.subprocess.Popen",
+        "argos.services.agent.providers.claude.cli.subprocess.Popen",
         lambda *args, **kwargs: FakeProc(),
     )
 
@@ -219,7 +219,7 @@ def test_claude_uses_saved_session(monkeypatch, tmp_path):
         calls.append(command)
         return FakeProc()
 
-    monkeypatch.setattr("argos.services.claude.cli.subprocess.Popen", fake_popen)
+    monkeypatch.setattr("argos.services.agent.providers.claude.cli.subprocess.Popen", fake_popen)
     client = ClaudeCliClient(settings)
 
     assert client.ask("続き") == "続きです"
@@ -246,7 +246,7 @@ def test_claude_reset_current(monkeypatch, tmp_path):
 
 def test_stream_output_skips_lines_that_are_not_text_deltas():
     """壊れた行・JSON の配列・本文の差分でないイベントは、差分として扱わない。"""
-    from argos.services.claude.cli import _StreamOutput
+    from argos.services.agent.providers.claude.cli import _StreamOutput
 
     output = _StreamOutput()
 
@@ -271,7 +271,7 @@ def test_claude_ask_stream_failure_resets_session_and_raises(monkeypatch, tmp_pa
         def wait(self):
             return 1
 
-    monkeypatch.setattr("argos.services.claude.cli.subprocess.Popen", lambda *a, **k: FakeProc())
+    monkeypatch.setattr("argos.services.agent.providers.claude.cli.subprocess.Popen", lambda *a, **k: FakeProc())
     client = ClaudeCliClient(_settings(tmp_path))
 
     with pytest.raises(RuntimeError, match="claude-cli エラー 1") as error:

@@ -1,14 +1,14 @@
 import json
 from pathlib import Path
 
-from argos.agent_slot import AgentSlot
-from argos.services.antigravity.cli import (
+from argos.config.agent_slot import AgentSlot
+from argos.config.settings import Settings
+from argos.services.agent.providers.antigravity.cli import (
     AntigravityCliClient,
     _count_lines,
     _extract_latest_done_planner_response,
     _slot_key,
 )
-from argos.settings_model import Settings
 
 
 def _settings(tmp_path: Path) -> Settings:
@@ -146,7 +146,7 @@ def test_antigravity_ask_stream_saves_conversation(monkeypatch, tmp_path):
     def fake_popen(command, stdout, stderr, text, cwd, env, bufsize):
         return FakeProc(command, cwd)
 
-    monkeypatch.setattr("argos.services.antigravity.cli.subprocess.Popen", fake_popen)
+    monkeypatch.setattr("argos.services.agent.providers.antigravity.cli.subprocess.Popen", fake_popen)
 
     client = AntigravityCliClient(settings)
 
@@ -202,7 +202,7 @@ def test_antigravity_json_output_without_cache_or_transcript_and_reset(monkeypat
         commands.append(command)
         return FakeProc()
 
-    monkeypatch.setattr("argos.services.antigravity.cli.subprocess.Popen", fake_popen)
+    monkeypatch.setattr("argos.services.agent.providers.antigravity.cli.subprocess.Popen", fake_popen)
 
     client = AntigravityCliClient(settings)
     assert client.ask("初回") == "1回目の回答"
@@ -278,7 +278,7 @@ def test_antigravity_uses_cached_conversation(monkeypatch, tmp_path):
         calls.append(command)
         return FakeProc()
 
-    monkeypatch.setattr("argos.services.antigravity.cli.subprocess.Popen", fake_popen)
+    monkeypatch.setattr("argos.services.agent.providers.antigravity.cli.subprocess.Popen", fake_popen)
 
     client = AntigravityCliClient(settings)
     assert client.ask("続き") == "応答"
@@ -315,7 +315,7 @@ def test_antigravity_does_not_continue_by_default(monkeypatch, tmp_path):
         calls.append(command)
         return FakeProc()
 
-    monkeypatch.setattr("argos.services.antigravity.cli.subprocess.Popen", fake_popen)
+    monkeypatch.setattr("argos.services.agent.providers.antigravity.cli.subprocess.Popen", fake_popen)
 
     client = AntigravityCliClient(settings)
     assert client.ask("新しい質問") == "応答"

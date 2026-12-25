@@ -12,10 +12,10 @@ from typing import TYPE_CHECKING, TypeVar
 if TYPE_CHECKING:
     from _typeshed import DataclassInstance
 
-    from argos.agent_slot import AgentSlot, AgentUsageCommand
-    from argos.hardware.button import DoubleClickTiming
-    from argos.hardware.input_profiles import InputProfile
-    from argos.services.wakeword.verification import WakewordVerifyMode
+    from argos.config.agent_slot import AgentSlot, AgentUsageCommand
+    from argos.config.double_click import DoubleClickTiming
+    from argos.config.input_profiles import InputProfile
+    from argos.config.wakeword_verify import WakewordVerifyMode
 
 T = TypeVar("T", bound="DataclassInstance")
 

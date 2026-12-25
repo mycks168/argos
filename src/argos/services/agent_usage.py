@@ -7,9 +7,9 @@ import subprocess
 from dataclasses import dataclass
 from datetime import datetime
 
-from argos.agent_slot import AgentUsageCommand
-from argos.json_types import JsonObject
-from argos.json_values import to_float
+from argos.config.agent_slot import AgentUsageCommand
+from argos.value_types.json_types import JsonObject
+from argos.value_types.json_values import to_float
 
 # 失敗したときに残すエラー出力の長さの上限
 MAX_ERROR_CHARS = 300

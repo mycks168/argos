@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from argos.json_types import JsonObject
+from argos.value_types.json_types import JsonObject
 
 HARD_NEGATIVE_DIR_NAME = "hard_negative"
 POSITIVE_DIR_NAME = "positive"

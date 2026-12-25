@@ -6,7 +6,7 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-from argos.config import load_settings
+from argos.config.loading import load_settings
 from argos.services.dashboard.server import DEFAULT_CAMERA_SNAPSHOT_PATH
 from argos.services.face_auth import FaceAuthVerifier
 

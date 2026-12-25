@@ -9,7 +9,7 @@ from typing import Protocol
 
 import requests
 
-from argos.json_types import JsonObject
+from argos.value_types.json_types import JsonObject
 
 
 class PostJson(Protocol):

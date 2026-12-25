@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import argparse
 
-from argos.config import load_settings
+from argos.config.loading import load_settings
 from argos.services.face_auth import FaceAuthVerifier
 
 

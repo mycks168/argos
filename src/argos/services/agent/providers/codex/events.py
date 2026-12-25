@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from argos.json_types import JsonObject, JsonValue
+from argos.value_types.json_types import JsonObject, JsonValue
 
 
 def load_event(line: str) -> JsonObject:

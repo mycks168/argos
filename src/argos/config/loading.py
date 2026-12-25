@@ -5,8 +5,15 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from argos.agent_slot_loading import load_agent_slots, load_agent_usage_commands
-from argos.env_values import (
+from argos.config.agent_slot_loading import load_agent_slots, load_agent_usage_commands
+from argos.config.defaults import (
+    DEFAULT_AGENT_PROGRESS_START_PHRASES,
+    DEFAULT_AGENT_PROGRESS_WAIT_PHRASES,
+    DEFAULT_STT_BACKCHANNEL_PHRASES,
+    DEFAULT_WAKEWORD_ALIASES,
+)
+from argos.config.double_click import DoubleClickTiming
+from argos.config.env_values import (
     bool_env,
     bool_env_with_fallback,
     float_env_with_fallback,
@@ -15,17 +22,10 @@ from argos.env_values import (
     split_device_env,
     split_phrases,
 )
-from argos.extensions import tool_overrides
-from argos.hardware.button import DoubleClickTiming
-from argos.hardware.input_profiles import parse_profiles
-from argos.services.wakeword.verification import parse_verify_mode
-from argos.setting_defaults import (
-    DEFAULT_AGENT_PROGRESS_START_PHRASES,
-    DEFAULT_AGENT_PROGRESS_WAIT_PHRASES,
-    DEFAULT_STT_BACKCHANNEL_PHRASES,
-    DEFAULT_WAKEWORD_ALIASES,
-)
-from argos.settings_model import Settings
+from argos.config.extensions import tool_overrides
+from argos.config.input_profiles import parse_profiles
+from argos.config.settings import Settings
+from argos.config.wakeword_verify import parse_verify_mode
 from argos.yaml_config import apply_yaml_environment
 
 _PROCESS_ENVIRONMENT = set(os.environ)

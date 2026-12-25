@@ -11,7 +11,7 @@ import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from argos.agent_slot import AgentSlot
+from argos.config.agent_slot import AgentSlot
 from argos.services.agent.background_answers import BackgroundAnswer
 from argos.services.agent.background_text import background_text
 from argos.services.agent.claude_tmux_session import write_private_json

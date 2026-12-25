@@ -3,11 +3,11 @@ from pathlib import Path
 
 import pytest
 
-from argos.agent_slot import AgentSlot
-from argos.config import load_settings
-from argos.config_groups import GreetingSettings, StartupSettings, group_from_flat
-from argos.hardware.button import DoubleClickTiming
-from argos.settings_model import (
+from argos.config.agent_slot import AgentSlot
+from argos.config.double_click import DoubleClickTiming
+from argos.config.groups import GreetingSettings, StartupSettings, group_from_flat
+from argos.config.loading import load_settings
+from argos.config.settings import (
     resolve_agent_slot_command,
     resolve_agent_slot_extra_args,
     resolve_agent_slot_model,
@@ -953,7 +953,7 @@ def test_settings_groups_match_flat_fields(prop, prefix):
 
 def test_audio_input_devices_empty_when_unset(monkeypatch):
     """録音デバイスの環境変数がどれもなければ、候補は空になる。"""
-    from argos.config import _load_audio_input_devices
+    from argos.config.loading import _load_audio_input_devices
 
     for name in ("AUDIO_INPUT_DEVICES", "ARGOS_AUDIO_INPUT_DEVICES", "ARGOS_INPUT_DEVICES", "ARGOS_INPUT_DEVICE"):
         monkeypatch.delenv(name, raising=False)
@@ -962,7 +962,7 @@ def test_audio_input_devices_empty_when_unset(monkeypatch):
 
 def test_ensure_runtime_dirs_creates_tmp_dir():
     """実行時の一時フォルダを作る。すでにあっても失敗しない。"""
-    from argos.config import ensure_runtime_dirs
+    from argos.config.loading import ensure_runtime_dirs
 
     ensure_runtime_dirs()
     ensure_runtime_dirs()
@@ -971,7 +971,7 @@ def test_ensure_runtime_dirs_creates_tmp_dir():
 
 def test_router_mode_rejects_unknown(monkeypatch):
     """振り分けの動かし方は shadow か active だけを受け付ける。"""
-    from argos.config import _router_mode
+    from argos.config.loading import _router_mode
 
     monkeypatch.setenv("ARGOS_ROUTER_MODE", "turbo")
     with pytest.raises(ValueError, match="shadowかactive"):

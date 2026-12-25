@@ -12,11 +12,16 @@ from pathlib import Path
 
 from typing_extensions import override
 
-from argos.settings_model import Settings, resolve_agent_slot_command, resolve_agent_slot_extra_args, resolve_agent_slot_model
-from argos.agent_slot import AgentSlot
-from argos.json_types import JsonObject
+from argos.config.agent_slot import AgentSlot
+from argos.config.settings import (
+    Settings,
+    resolve_agent_slot_command,
+    resolve_agent_slot_extra_args,
+    resolve_agent_slot_model,
+)
 from argos.services.agent.session_store import SlotSessionStore, slot_key
 from argos.services.agent.slot_conversations import SlotConversationClient
+from argos.value_types.json_types import JsonObject
 
 log = logging.getLogger(__name__)
 

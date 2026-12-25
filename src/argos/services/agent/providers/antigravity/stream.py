@@ -21,9 +21,14 @@ from collections.abc import Generator
 from pathlib import Path
 from typing import IO, Protocol
 
-from argos.settings_model import Settings, resolve_agent_slot_command, resolve_agent_slot_extra_args, resolve_agent_slot_model
-from argos.agent_slot import AgentSlot
-from argos.services.antigravity.cli import AntigravitySessionStore, _slot_key
+from argos.config.agent_slot import AgentSlot
+from argos.config.settings import (
+    Settings,
+    resolve_agent_slot_command,
+    resolve_agent_slot_extra_args,
+    resolve_agent_slot_model,
+)
+from argos.services.agent.providers.antigravity.cli import AntigravitySessionStore, _slot_key
 
 log = logging.getLogger(__name__)
 

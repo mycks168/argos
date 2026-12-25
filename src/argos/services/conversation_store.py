@@ -7,7 +7,7 @@ import threading
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from argos.json_types import JsonObject
+from argos.value_types.json_types import JsonObject
 
 
 class ConversationStore:

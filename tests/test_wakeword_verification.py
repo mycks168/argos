@@ -1,15 +1,15 @@
 import pytest
 
+from argos.config.defaults import DEFAULT_WAKEWORD_ALIASES
+from argos.config.wakeword_verify import parse_verify_mode
 from argos.services.wakeword.verification import (
     AcceptedUtterance,
     RejectedUtterance,
     WakewordLocation,
     check_wakeword_utterance,
     find_wakeword,
-    parse_verify_mode,
     remove_wakeword,
 )
-from argos.setting_defaults import DEFAULT_WAKEWORD_ALIASES
 
 
 @pytest.mark.parametrize(

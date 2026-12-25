@@ -35,7 +35,12 @@ from argos.services.dashboard.dashboard_models import (
     OverlayContent,
 )
 from argos.services.dashboard.location import DEFAULT_GPS_DEVICE_PATH, read_location
-from argos.services.dashboard.settings_config import changed_setting_keys, load_settings_form, needs_runner_restart, save_settings_form
+from argos.services.dashboard.settings_config import (
+    changed_setting_keys,
+    load_settings_form,
+    needs_runner_restart,
+    save_settings_form,
+)
 from argos.services.dashboard.state import DashboardState
 from argos.services.dashboard.status_labels import STATUS_LABELS
 from argos.services.dashboard.terminal_stream_endpoint import (

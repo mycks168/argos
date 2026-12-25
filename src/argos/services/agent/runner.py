@@ -7,10 +7,10 @@ import threading
 from pathlib import Path
 from typing import Callable
 
-from argos.agent_slot import AgentSlot
+from argos.config.agent_slot import AgentSlot
+from argos.config.settings import Settings, resolve_agent_slot_model
 from argos.services.agent.client import ProviderClient, create_provider_client
 from argos.services.agent.job_store import AgentJob, AgentJobStore
-from argos.settings_model import Settings, resolve_agent_slot_model
 
 log = logging.getLogger(__name__)
 

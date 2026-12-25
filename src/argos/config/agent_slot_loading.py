@@ -5,9 +5,9 @@ from __future__ import annotations
 import json
 import os
 
-from argos.agent_slot import AgentSlot, AgentUsageCommand
-from argos.agent_slot_options import slot_execution_mode, slot_tmux_timeout
-from argos.env_values import (
+from argos.config.agent_slot import AgentSlot, AgentUsageCommand
+from argos.config.agent_slot_options import slot_execution_mode, slot_tmux_timeout
+from argos.config.env_values import (
     optional_int,
 )
 

@@ -9,7 +9,7 @@ import threading
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from argos.json_types import JsonObject
+from argos.value_types.json_types import JsonObject
 
 if TYPE_CHECKING:
     pass

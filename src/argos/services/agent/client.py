@@ -8,17 +8,17 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Protocol
 
-from argos.agent_slot import AgentSlot
-from argos.agent_slot_options import is_tmux_provider
+from argos.config.agent_slot import AgentSlot
+from argos.config.agent_slot_options import is_tmux_provider
+from argos.config.settings import Settings, resolve_agent_slot_model
 from argos.services.agent.prompt_state import SystemPromptStateStore
 from argos.services.agent.slot_selection import find_slot_index, next_cycle_index
 from argos.services.agent.system_prompt import build_agent_prompt
-from argos.services.antigravity import AntigravityCliClient
-from argos.services.claude.cli import ClaudeCliClient
-from argos.services.codex.cli import CodexCliClient
+from argos.services.agent.providers.antigravity import AntigravityCliClient
+from argos.services.agent.providers.claude.cli import ClaudeCliClient
+from argos.services.agent.providers.codex.cli import CodexCliClient
 from argos.services.conversation_store import ConversationStore
-from argos.services.hermes import HermesCliClient
-from argos.settings_model import Settings, resolve_agent_slot_model
+from argos.services.agent.providers.hermes import HermesCliClient
 
 
 class ProviderClient(Protocol):
@@ -334,7 +334,7 @@ def create_provider_client(settings: Settings, slot: AgentSlot) -> ProviderClien
             raise ValueError("tmux試験はローカルのClaude・Codex・antigravityのみ対応しています")
         client = ClaudeTmuxClient(settings, slot)
     elif slot.execution_mode == "stream":
-        from argos.services.antigravity.stream import AntigravityStreamClient
+        from argos.services.agent.providers.antigravity.stream import AntigravityStreamClient
 
         if provider != "antigravity" or slot.slot_type != "local":
             raise ValueError("stream方式はローカルのantigravityのみ対応しています")

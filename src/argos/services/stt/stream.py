@@ -15,8 +15,8 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from argos.json_types import JsonObject
-from argos.json_values import to_float, to_optional_text
+from argos.value_types.json_types import JsonObject
+from argos.value_types.json_values import to_float, to_optional_text
 
 if TYPE_CHECKING:
     pass

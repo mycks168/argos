@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from argos.settings_model import Settings
+from argos.config.settings import Settings
 from argos.core.status_controller import StatusController
 from argos.services.auth import AuthGate
 from argos.services.dashboard.dashboard_models import NotificationLook

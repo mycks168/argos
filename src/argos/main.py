@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import sys
 
-from argos.config import ensure_runtime_dirs, load_settings
+from argos.config.loading import ensure_runtime_dirs, load_settings
 from argos.core.app import ArgosApp
 
 # ダッシュボードから再起動を求められて止まったときの終了コード。

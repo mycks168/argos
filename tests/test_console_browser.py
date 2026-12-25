@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 import pytest
 from test_app import _patch_app, _settings
 
-from argos.agent_slot import AgentSlot
+from argos.config.agent_slot import AgentSlot
 from argos.core.app import ArgosApp, _TerminalGateway
 from argos.services.agent.claude_tmux_client import ClaudeTmuxClient
 from argos.services.agent.claude_tmux_session import run_tmux

@@ -6,12 +6,13 @@ from pathlib import Path
 
 import pytest
 
+from argos.config import input_profiles as profile_config
 from argos.hardware import input_profiles as m
 
 
 def profile(**changes):
     """既定ノブの設定を必要な項目だけ変えて作る。"""
-    return m.parse_profiles(json.dumps([{"id": "514C:8850", "preset": "media_knob", **changes}]))[0]
+    return profile_config.parse_profiles(json.dumps([{"id": "514C:8850", "preset": "media_knob", **changes}]))[0]
 
 
 def reader(config=None):
@@ -35,10 +36,10 @@ def test_defaults_and_overrides():
     p = profile(bindings={"115": {"action": "volume_up", "amount": 3}, "KEY_NEXTSONG": "none"})
     assert p.id == "514c:8850" and not p.exclusive
     assert p.bindings[115].amount == 3 and p.bindings[163].action == "none"
-    assert m.product_id(" 1:2 ") == "0001:0002"
-    assert m.key_code("KEY_F13") == 183 and m.key_code("KEY_F24") == 194
-    assert m.key_code("KEY_F1") == 59 and m.key_code(30) == 30
-    assert m.parse_profiles("[]") == ()
+    assert profile_config.product_id(" 1:2 ") == "0001:0002"
+    assert profile_config.key_code("KEY_F13") == 183 and profile_config.key_code("KEY_F24") == 194
+    assert profile_config.key_code("KEY_F1") == 59 and profile_config.key_code(30) == 30
+    assert profile_config.parse_profiles("[]") == ()
 
 
 @pytest.mark.parametrize("raw", [
@@ -61,7 +62,7 @@ def test_defaults_and_overrides():
 def test_invalid_config(raw):
     """不正なID、操作、型、重複を黙って使わない。"""
     with pytest.raises(ValueError):
-        m.parse_profiles(raw)
+        profile_config.parse_profiles(raw)
 
 
 def test_hold_repeat_and_combined_nodes():

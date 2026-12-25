@@ -10,10 +10,10 @@ from contextlib import contextmanager
 
 import requests
 
-from argos.settings_model import Settings, resolve_agent_slot_model
-from argos.agent_slot import AgentSlot
-from argos.json_types import JsonObject
+from argos.config.agent_slot import AgentSlot
+from argos.config.settings import Settings, resolve_agent_slot_model
 from argos.services.agent.slot_selection import find_slot_index, next_cycle_index
+from argos.value_types.json_types import JsonObject
 
 # ジョブの状態を問い合わせる間隔と、失敗したときに問い合わせ直すまでの秒数
 JOB_POLL_INTERVAL_SECONDS = 0.2

@@ -9,7 +9,7 @@ from dataclasses import asdict
 
 import requests
 
-from argos.agent_slot import AgentSlot
+from argos.config.agent_slot import AgentSlot
 from argos.services.agent.console_protocol import ConsoleRead
 from argos.services.agent.terminal_pty import IDLE_TIMEOUT_SECONDS
 from argos.services.agent.tmux_transport import TerminalSize

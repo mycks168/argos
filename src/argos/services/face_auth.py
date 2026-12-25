@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, TypedDict
 
 if TYPE_CHECKING:
 
-    from argos.config_groups import AuthSettings
+    from argos.config.groups import AuthSettings
 from argos.services.face_detection import (
     FaceDetectionResult,
     cv2_face_array,

@@ -11,9 +11,9 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import Protocol
 
-from argos.agent_slot_options import is_tmux_provider
-from argos.settings_model import Settings
-from argos.agent_slot import AgentSlot
+from argos.config.agent_slot import AgentSlot
+from argos.config.agent_slot_options import is_tmux_provider
+from argos.config.settings import Settings
 from argos.services.agent.claude_tmux_client import ClaudeTmuxClient
 from argos.services.agent.claude_tmux_session import run_tmux
 from argos.services.agent.console_protocol import (

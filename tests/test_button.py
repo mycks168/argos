@@ -1,6 +1,7 @@
 import pytest
 
-from argos.hardware.button import ButtonPtt, DoubleClickTiming, PttHandlers, PttState
+from argos.config.double_click import DoubleClickTiming
+from argos.hardware.button import ButtonPtt, PttHandlers, PttState
 
 
 class FakeTimer:

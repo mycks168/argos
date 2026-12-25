@@ -21,7 +21,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, cast
 
-from argos.agent_slot import AgentSlot
+from argos.config.agent_slot import AgentSlot
+from argos.config.defaults import (
+    DEFAULT_AGENT_PROGRESS_START_PHRASES,
+    DEFAULT_AGENT_PROGRESS_WAIT_PHRASES,
+)
+from argos.config.input_profiles import parse_profiles, product_id
+from argos.config.ollama_endpoint import OllamaEndpoint
+from argos.config.settings import Settings, resolve_agent_slot_model
 from argos.core.android_notice_watcher import (
     AndroidNotice,
     AndroidNoticeWatcher,
@@ -57,12 +64,7 @@ from argos.hardware.audio_priority import PriorityStreamWatcher, PriorityTiming
 from argos.hardware.bluetooth_media import BluetoothMediaInput, MediaButtonHandlers
 from argos.hardware.button import ButtonPtt, PttHandlers
 from argos.hardware.gpio import GpioPttInput
-from argos.hardware.input_profiles import (
-    ProfileInput,
-    matches_device,
-    parse_profiles,
-    product_id,
-)
+from argos.hardware.input_profiles import ProfileInput, matches_device
 from argos.hardware.lcd import St7789TextDisplay
 from argos.hardware.recording import (
     STT_LEADING_SILENCE_SECONDS,
@@ -71,7 +73,6 @@ from argos.hardware.recording import (
     check_audio_level,
     cleanup_stale_recordings,
 )
-from argos.ollama_endpoint import OllamaEndpoint
 from argos.router.fast_router import FastRouter
 from argos.router.registry import ToolRegistry
 from argos.router.tool_spec import ToolError
@@ -138,11 +139,6 @@ from argos.services.wakeword.verification import (
     RejectedUtterance,
     check_wakeword_utterance,
 )
-from argos.setting_defaults import (
-    DEFAULT_AGENT_PROGRESS_START_PHRASES,
-    DEFAULT_AGENT_PROGRESS_WAIT_PHRASES,
-)
-from argos.settings_model import Settings, resolve_agent_slot_model
 from argos.yaml_config import default_config_path
 
 log = logging.getLogger(__name__)

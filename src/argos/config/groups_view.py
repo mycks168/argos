@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from argos.config_groups import (
+from argos.config.groups import (
     AgentProgressSettings,
     AgentRunnerSettings,
     AgentSettings,

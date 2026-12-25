@@ -19,7 +19,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from typing import IO, Protocol
 
-from argos.json_types import JsonObject, JsonValue
+from argos.value_types.json_types import JsonObject, JsonValue
 
 log = logging.getLogger(__name__)
 

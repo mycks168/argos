@@ -6,8 +6,8 @@ from abc import ABC, abstractmethod
 from collections.abc import Generator
 from typing import Generic, Protocol, TypeVar
 
-from argos.settings_model import Settings, resolve_agent_slot_model
-from argos.agent_slot import AgentSlot
+from argos.config.agent_slot import AgentSlot
+from argos.config.settings import Settings, resolve_agent_slot_model
 
 
 class SlotConversation(Protocol):

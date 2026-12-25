@@ -1,9 +1,9 @@
 import json
 from pathlib import Path
 
-from argos.agent_slot import AgentSlot
-from argos.services.codex.cli import CodexCliClient, _slot_key
-from argos.settings_model import Settings
+from argos.config.agent_slot import AgentSlot
+from argos.config.settings import Settings
+from argos.services.agent.providers.codex.cli import CodexCliClient, _slot_key
 
 
 def _settings(tmp_path, stream_mode="stream"):
@@ -109,7 +109,7 @@ def test_ask_starts_and_resumes(monkeypatch, tmp_path):
     def fake_popen(command, stdin, stdout, stderr, text, cwd, env):
         return FakeProc(command, cwd, env)
 
-    monkeypatch.setattr("argos.services.codex.cli.subprocess.Popen", fake_popen)
+    monkeypatch.setattr("argos.services.agent.providers.codex.cli.subprocess.Popen", fake_popen)
     client = CodexCliClient(_settings(tmp_path))
 
     assert client.ask("こんにちは") == "応答です"
@@ -182,7 +182,7 @@ def test_ask_resumes_persisted_session_after_restart(monkeypatch, tmp_path):
     def fake_popen(command, stdin, stdout, stderr, text, cwd, env):
         return FakeProc(command, cwd, env)
 
-    monkeypatch.setattr("argos.services.codex.cli.subprocess.Popen", fake_popen)
+    monkeypatch.setattr("argos.services.agent.providers.codex.cli.subprocess.Popen", fake_popen)
     settings = _settings(tmp_path)
 
     assert CodexCliClient(settings).ask("初回") == "応答です"
@@ -259,7 +259,7 @@ def test_ask_saves_session_id_from_session_file(monkeypatch, tmp_path):
     def fake_popen(command, stdin, stdout, stderr, text, cwd, env):
         return FakeProc(command, cwd, env)
 
-    monkeypatch.setattr("argos.services.codex.cli.subprocess.Popen", fake_popen)
+    monkeypatch.setattr("argos.services.agent.providers.codex.cli.subprocess.Popen", fake_popen)
     settings = _settings(tmp_path)
 
     assert CodexCliClient(settings).ask("初回") == "応答です"
@@ -304,7 +304,7 @@ def test_stream_mode_does_not_repeat_final_summary(monkeypatch, tmp_path):
     def fake_popen(command, stdin, stdout, stderr, text, cwd, env):
         return FakeProc(command)
 
-    monkeypatch.setattr("argos.services.codex.cli.subprocess.Popen", fake_popen)
+    monkeypatch.setattr("argos.services.agent.providers.codex.cli.subprocess.Popen", fake_popen)
     client = CodexCliClient(_settings(tmp_path, stream_mode="stream"))
 
     assert client.ask("やって") == "こんにちは"
@@ -343,7 +343,7 @@ def test_final_mode_skips_partial_and_yields_summary_once(monkeypatch, tmp_path)
     def fake_popen(command, stdin, stdout, stderr, text, cwd, env):
         return FakeProc(command)
 
-    monkeypatch.setattr("argos.services.codex.cli.subprocess.Popen", fake_popen)
+    monkeypatch.setattr("argos.services.agent.providers.codex.cli.subprocess.Popen", fake_popen)
     client = CodexCliClient(_settings(tmp_path, stream_mode="final"))
 
     assert client.ask("やって") == "まとめ: こんにちはと挨拶しました"
@@ -369,7 +369,7 @@ def test_ask_raises_on_codex_error(monkeypatch, tmp_path):
         def wait(self, timeout=None):
             return 2
 
-    monkeypatch.setattr("argos.services.codex.cli.subprocess.Popen", lambda *args, **kwargs: FakeProc())
+    monkeypatch.setattr("argos.services.agent.providers.codex.cli.subprocess.Popen", lambda *args, **kwargs: FakeProc())
     client = CodexCliClient(_settings(tmp_path))
 
     try:
@@ -446,7 +446,7 @@ def test_slot_command_and_extra_args_override_codex_defaults(tmp_path):
 
 def test_extract_text_reads_each_event_format():
     """Codex の各イベント形式から、読み上げる本文だけを取り出す。"""
-    from argos.services.codex.events import extract_text
+    from argos.services.agent.providers.codex.events import extract_text
 
     assert extract_text({"type": "item.completed", "item": {"type": "agent_message", "text": "完了"}}) == "完了"
     assert extract_text({"type": "item.completed", "item": {"type": "command_execution"}}) == ""

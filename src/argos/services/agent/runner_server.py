@@ -10,10 +10,10 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import urlparse
 
-from argos.json_types import JsonObject
 from argos.services.agent.job_store import AgentJob
 from argos.services.agent.runner import AgentRunner, AgentSlotBusyError
 from argos.services.http_base import JsonRequestHandler, bearer_header_matches
+from argos.value_types.json_types import JsonObject
 
 log = logging.getLogger(__name__)
 

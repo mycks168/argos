@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
-from argos.json_types import JsonObject
+from argos.value_types.json_types import JsonObject
 
 if TYPE_CHECKING:
     pass

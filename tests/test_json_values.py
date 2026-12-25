@@ -1,6 +1,6 @@
 """JSON の値を使う側の型へ直す関数のテスト。"""
 
-from argos.json_values import to_float, to_optional_text
+from argos.value_types.json_values import to_float, to_optional_text
 
 
 def test_to_float_converts_numbers_and_numeric_text() -> None:

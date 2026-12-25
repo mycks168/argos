@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler
 
-from argos.json_types import JsonObject
+from argos.value_types.json_types import JsonObject
 
 log = logging.getLogger(__name__)
 
