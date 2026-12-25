@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 
-from argos.services.response_text import SOURCE_SECTION_PREFIX
+from argos.services.agent.response_text import SOURCE_SECTION_PREFIX
 
 log = logging.getLogger(__name__)
 

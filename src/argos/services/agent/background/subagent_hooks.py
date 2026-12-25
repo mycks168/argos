@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from argos.services.agent.background_answers import BackgroundAnswers
+from argos.services.agent.background.answers import BackgroundAnswers
 
 
 def record_subagent(directory: Path, generation: str, payload: object) -> None:

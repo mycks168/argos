@@ -11,10 +11,10 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlparse
 
-from argos.services.agent.background_answers import BackgroundAnswers
-from argos.services.agent.claude_tmux_events import MAX_EVENT_BYTES
-from argos.services.agent.claude_tmux_session import write_private_json
-from argos.services.agent.tmux_native_events import (
+from argos.services.agent.background.answers import BackgroundAnswers
+from argos.services.agent.tmux.claude_events import MAX_EVENT_BYTES
+from argos.services.agent.tmux.claude_session import write_private_json
+from argos.services.agent.tmux.native_events import (
     MAX_TRANSCRIPT_BYTES,
     _read_agy_answer,
 )

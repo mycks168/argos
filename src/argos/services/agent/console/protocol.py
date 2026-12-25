@@ -7,7 +7,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import NewType
 
-from argos.services.agent.tmux_transport import TerminalSize
+from argos.services.agent.tmux.transport import TerminalSize
 
 ConnectionId = NewType("ConnectionId", str)
 MAX_KEY_BYTES = 64 * 1024

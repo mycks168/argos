@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, TypedDict
 if TYPE_CHECKING:
 
     from argos.config.groups import AuthSettings
-from argos.services.face_detection import (
+from argos.services.auth.face_detection import (
     FaceDetectionResult,
     cv2_face_array,
     detect_faces,
@@ -20,7 +20,7 @@ from argos.services.face_detection import (
     load_cv2,
     rotate_saved_image,
 )
-from argos.services.face_features import (
+from argos.services.auth.face_features import (
     cosine_similarity,
     hamming_distance,
     image_fingerprint,

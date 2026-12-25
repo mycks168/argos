@@ -9,7 +9,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from argos.services.agent.hook_text import optional_hook_text
+from argos.services.agent.tmux.hook_text import optional_hook_text
 
 MAX_EVENT_BYTES = 1024 * 1024
 MAX_JOURNAL_BYTES = 16 * MAX_EVENT_BYTES

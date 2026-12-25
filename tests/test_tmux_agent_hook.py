@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from argos.services.agent.claude_tmux_events import MAX_EVENT_BYTES
+from argos.services.agent.tmux.claude_events import MAX_EVENT_BYTES
 
 
 def test_hook_entrypoint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

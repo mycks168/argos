@@ -19,18 +19,18 @@ from argos.config.settings import (
     resolve_agent_slot_command,
     resolve_agent_slot_model,
 )
-from argos.services.agent.background_answers import BackgroundAnswers
-from argos.services.agent.background_text import background_text
-from argos.services.agent.claude_tmux_events import completed_answer, read_events
-from argos.services.agent.claude_tmux_session import (
+from argos.services.agent.background.answers import BackgroundAnswers
+from argos.services.agent.background.parent_replies import ParentReplies
+from argos.services.agent.background.text import background_text
+from argos.services.agent.tmux.claude_events import completed_answer, read_events
+from argos.services.agent.tmux.claude_session import (
     ClaudeTmuxSession,
     ClaudeTmuxSpec,
     ClaudeTmuxState,
     write_private_json,
 )
-from argos.services.agent.parent_replies import ParentReplies
-from argos.services.agent.tmux_commands import interactive_command
-from argos.services.agent.tmux_input import encode_terminal_text
+from argos.services.agent.tmux.commands import interactive_command
+from argos.services.agent.tmux.input_text import encode_terminal_text
 
 POLL_INTERVAL_SECONDS = 0.2
 STARTUP_TIMEOUT_SECONDS = 60.0
@@ -127,7 +127,9 @@ class ClaudeTmuxClient:
         """子の完了照会で親CLIを起動したりターンロックを奪ったりしない。"""
         state = self._session.saved_state()
         if state and self._slot.provider == "antigravity":
-            from argos.services.agent.agy_subagents import refresh_agy_children
+            from argos.services.agent.background.agy_subagents import (
+                refresh_agy_children,
+            )
 
             refresh_agy_children(self._session.directory, state.session_id)
         return BackgroundAnswers(self._session.directory).pending(state.session_id) if state else ()

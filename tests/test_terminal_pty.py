@@ -6,8 +6,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from argos.services.agent.terminal_pty import TerminalPty
-from argos.services.agent.tmux_transport import TerminalSize
+from argos.services.agent.console.terminal_pty import TerminalPty
+from argos.services.agent.tmux.transport import TerminalSize
 
 
 def test_pty_roundtrip_and_resize(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -35,7 +35,7 @@ def test_pty_roundtrip_and_resize(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_pty_buffer_limits(monkeypatch: pytest.MonkeyPatch) -> None:
     """遅延したブラウザへ出力の欠落を黙って隠さない。"""
-    monkeypatch.setattr("argos.services.agent.terminal_pty.MAX_BUFFER_BYTES", 8)
+    monkeypatch.setattr("argos.services.agent.console.terminal_pty.MAX_BUFFER_BYTES", 8)
     terminal = TerminalPty(("/bin/cat",), TerminalSize(80, 24))
     try:
         terminal._append(b"abcdefghijkl")
@@ -58,7 +58,7 @@ def test_pty_eof_and_lease(monkeypatch: pytest.MonkeyPatch) -> None:
     terminal._thread.join(timeout=3)
     assert terminal.read(0).is_closed
     terminal.close()
-    monkeypatch.setattr("argos.services.agent.terminal_pty.IDLE_TIMEOUT_SECONDS", 0)
+    monkeypatch.setattr("argos.services.agent.console.terminal_pty.IDLE_TIMEOUT_SECONDS", 0)
     terminal = TerminalPty(("/bin/cat",), TerminalSize(80, 24))
     terminal._thread.join(timeout=3)
     assert terminal.is_closed
@@ -82,8 +82,8 @@ def test_pty_zero_read(monkeypatch: pytest.MonkeyPatch) -> None:
     terminal.close()
     terminal._stop.clear()
     terminal._master, slave = os.openpty()
-    monkeypatch.setattr("argos.services.agent.terminal_pty.select.select", lambda *_args: ([terminal._master], [], []))
-    monkeypatch.setattr("argos.services.agent.terminal_pty.os.read", lambda *_args: b"")
+    monkeypatch.setattr("argos.services.agent.console.terminal_pty.select.select", lambda *_args: ([terminal._master], [], []))
+    monkeypatch.setattr("argos.services.agent.console.terminal_pty.os.read", lambda *_args: b"")
     try:
         terminal._pump()
     finally:

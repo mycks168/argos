@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import getpass
 
-from argos.services.auth import hash_keyword
+from argos.services.auth.access_gate import hash_keyword
 
 
 def main() -> None:

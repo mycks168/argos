@@ -4,9 +4,9 @@ import hashlib
 import json
 from pathlib import Path
 
-from argos.services.agent.background_answers import BackgroundAnswers
-from argos.services.agent.claude_tmux_events import read_events
-from argos.services.agent.claude_tmux_session import write_private_json
+from argos.services.agent.background.answers import BackgroundAnswers
+from argos.services.agent.tmux.claude_events import read_events
+from argos.services.agent.tmux.claude_session import write_private_json
 
 
 class ParentReplies:

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from argos.config.agent_slot import AgentSlot
 from argos.config.loading import load_settings
-from argos.services.agent.claude_tmux_client import ClaudeTmuxClient
+from argos.services.agent.tmux.claude_client import ClaudeTmuxClient
 
 
 def converse(client: ClaudeTmuxClient) -> None:

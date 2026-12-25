@@ -2,7 +2,7 @@
 
 import subprocess
 
-from argos.services.bluetooth_devices import (
+from argos.services.bluetooth.devices import (
     classify_bluetooth_icon,
     read_connected_bluetooth_types,
 )
@@ -31,7 +31,7 @@ def test_read_connected_bluetooth_types(monkeypatch):
             return subprocess.CompletedProcess(command, 0, "\tIcon: audio-card\n", "")
         return subprocess.CompletedProcess(command, 0, "\tIcon: input-keyboard\n", "")
 
-    monkeypatch.setattr("argos.services.bluetooth_devices.subprocess.run", fake_run)
+    monkeypatch.setattr("argos.services.bluetooth.devices.subprocess.run", fake_run)
     assert read_connected_bluetooth_types() == ["keyboard", "speaker"]
     assert len(commands) == 4
 
@@ -42,7 +42,7 @@ def test_read_connected_bluetooth_types_handles_unavailable_bluez(monkeypatch):
         """起動できないbluetoothctlを模擬する。"""
         raise FileNotFoundError
 
-    monkeypatch.setattr("argos.services.bluetooth_devices.subprocess.run", unavailable)
+    monkeypatch.setattr("argos.services.bluetooth.devices.subprocess.run", unavailable)
     assert read_connected_bluetooth_types() == []
 
 

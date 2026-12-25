@@ -14,9 +14,7 @@ from typing import Protocol
 from argos.config.agent_slot import AgentSlot
 from argos.config.agent_slot_options import is_tmux_provider
 from argos.config.settings import Settings
-from argos.services.agent.claude_tmux_client import ClaudeTmuxClient
-from argos.services.agent.claude_tmux_session import run_tmux
-from argos.services.agent.console_protocol import (
+from argos.services.agent.console.protocol import (
     CloseConsole,
     ConnectionId,
     ConsoleAck,
@@ -29,10 +27,12 @@ from argos.services.agent.console_protocol import (
     ResizeConsole,
     WriteConsole,
 )
+from argos.services.agent.console.remote import RemoteConsole, remote_execution_mode
+from argos.services.agent.console.terminal_pty import TerminalPty
 from argos.services.agent.remote_argos import RemoteArgosClient
-from argos.services.agent.remote_console import RemoteConsole, remote_execution_mode
-from argos.services.agent.terminal_pty import TerminalPty
-from argos.services.agent.tmux_transport import TerminalSize
+from argos.services.agent.tmux.claude_client import ClaudeTmuxClient
+from argos.services.agent.tmux.claude_session import run_tmux
+from argos.services.agent.tmux.transport import TerminalSize
 
 MAX_CONNECTIONS = 16
 REMOTE_MODE_CACHE_SECONDS = 60

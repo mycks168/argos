@@ -12,9 +12,9 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from argos.config.agent_slot import AgentSlot
-from argos.services.agent.background_answers import BackgroundAnswer
-from argos.services.agent.background_text import background_text
-from argos.services.agent.claude_tmux_session import write_private_json
+from argos.services.agent.background.answers import BackgroundAnswer
+from argos.services.agent.background.text import background_text
+from argos.services.agent.tmux.claude_session import write_private_json
 
 log = logging.getLogger(__name__)
 

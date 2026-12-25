@@ -6,7 +6,7 @@ from __future__ import annotations
 import argparse
 
 from argos.config.loading import load_settings
-from argos.services.face_auth import FaceAuthVerifier
+from argos.services.auth.face_auth import FaceAuthVerifier
 
 
 def main() -> None:

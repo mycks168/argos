@@ -11,7 +11,7 @@ from PIL import Image
 if TYPE_CHECKING:
 
     pass
-from argos.services.face_detection import (
+from argos.services.auth.face_detection import (
     crop_box_with_margin,
     rotate_image_for_detection,
 )

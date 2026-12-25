@@ -14,8 +14,8 @@ import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from argos.services.agent.tmux_commands import agy_environment, codex_hooks
-from argos.services.agent.tmux_transport import (
+from argos.services.agent.tmux.commands import agy_environment, codex_hooks
+from argos.services.agent.tmux.transport import (
     COMMAND_TIMEOUT_SECONDS,
     TmuxSlotIdentity,
     TmuxTransport,

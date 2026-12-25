@@ -10,7 +10,7 @@ from typing import Callable
 from argos.config.agent_slot import AgentSlot
 from argos.config.settings import Settings, resolve_agent_slot_model
 from argos.services.agent.client import ProviderClient, create_provider_client
-from argos.services.agent.job_store import AgentJob, AgentJobStore
+from argos.services.agent.runner.job_store import AgentJob, AgentJobStore
 
 log = logging.getLogger(__name__)
 
@@ -55,7 +55,7 @@ class AgentRunner:
 
     def start_reply_collection(self, stop: threading.Event | None = None) -> threading.Thread:
         """既存の未配信APIで届ける回答を、フック台帳から定期回収する。"""
-        from argos.services.agent.tmux_reply_collector import TmuxReplyCollector
+        from argos.services.agent.tmux.reply_collector import TmuxReplyCollector
 
         return TmuxReplyCollector(self._settings, self._store).start(stop)
 
@@ -143,7 +143,7 @@ class AgentRunner:
         slot_settings = _settings_for_slot(self._settings, slot)
         try:
             client = self._client_factory(slot_settings, slot)
-            from argos.services.agent.claude_tmux_client import ClaudeTmuxClient
+            from argos.services.agent.tmux.claude_client import ClaudeTmuxClient
 
             if isinstance(client, ClaudeTmuxClient):
                 client.set_response_target(job.response_target)

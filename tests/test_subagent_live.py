@@ -9,8 +9,8 @@ import pytest
 
 from argos.config.agent_slot import AgentSlot
 from argos.config.loading import load_settings
-from argos.services.agent.claude_tmux_client import ClaudeTmuxClient
-from argos.services.agent.claude_tmux_session import run_tmux
+from argos.services.agent.tmux.claude_client import ClaudeTmuxClient
+from argos.services.agent.tmux.claude_session import run_tmux
 
 
 @pytest.mark.skipif(

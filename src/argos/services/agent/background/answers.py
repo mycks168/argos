@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from argos.services.agent.claude_tmux_session import write_private_json
+from argos.services.agent.tmux.claude_session import write_private_json
 
 MAX_BACKGROUND_RECORDS = 512
 MAX_BACKGROUND_TEXT_BYTES = 256 * 1024

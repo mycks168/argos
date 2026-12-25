@@ -1,7 +1,7 @@
 """応答本文の引用除去と読み上げ整形を確認する。"""
 
 from argos.services.dashboard.state import DashboardState
-from argos.services.response_text import (
+from argos.services.agent.response_text import (
     CitationStreamFilter,
     SpeechStreamFilter,
     strip_citations,

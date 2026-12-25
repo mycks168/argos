@@ -10,10 +10,10 @@ from test_tmux_wakeup_live import PROMPT
 
 from argos.config.agent_slot import AgentSlot
 from argos.config.loading import load_settings
-from argos.services.agent.claude_tmux_client import ClaudeTmuxClient
-from argos.services.agent.claude_tmux_session import run_tmux
-from argos.services.agent.job_store import AgentJobStore
-from argos.services.agent.tmux_reply_collector import TmuxReplyCollector
+from argos.services.agent.tmux.claude_client import ClaudeTmuxClient
+from argos.services.agent.tmux.claude_session import run_tmux
+from argos.services.agent.runner.job_store import AgentJobStore
+from argos.services.agent.tmux.reply_collector import TmuxReplyCollector
 
 COLLECTION_TIMEOUT_SECONDS = 90
 POLL_INTERVAL_SECONDS = 0.5

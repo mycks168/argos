@@ -10,15 +10,15 @@ from typing import Protocol
 
 from argos.config.agent_slot import AgentSlot
 from argos.config.settings import Settings
-from argos.services.agent.background_answers import (
+from argos.services.agent.background.answers import (
     BackgroundAnswer,
     BackgroundAnswers,
     BackgroundBusyError,
     BackgroundUnavailableError,
 )
-from argos.services.agent.claude_tmux_client import ClaudeTmuxClient
-from argos.services.agent.claude_tmux_session import write_private_json
-from argos.services.agent.parent_replies import ParentReplies
+from argos.services.agent.background.parent_replies import ParentReplies
+from argos.services.agent.tmux.claude_client import ClaudeTmuxClient
+from argos.services.agent.tmux.claude_session import write_private_json
 
 log = logging.getLogger(__name__)
 REPLY_POLL_INTERVAL_SECONDS = 1.0

@@ -9,9 +9,9 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from argos.services.agent.claude_tmux_events import MAX_EVENT_BYTES, record_event
-from argos.services.agent.claude_tmux_session import write_private_json
-from argos.services.agent.hook_text import optional_hook_text
+from argos.services.agent.tmux.claude_events import MAX_EVENT_BYTES, record_event
+from argos.services.agent.tmux.claude_session import write_private_json
+from argos.services.agent.tmux.hook_text import optional_hook_text
 
 MAX_TRANSCRIPT_BYTES = 64 * MAX_EVENT_BYTES
 TRANSCRIPT_RETRY_COUNT = 20

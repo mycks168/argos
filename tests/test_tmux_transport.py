@@ -5,8 +5,8 @@ from unittest.mock import patch
 
 import pytest
 
-from argos.services.agent.tmux_input import MAX_INPUT_BYTES
-from argos.services.agent.tmux_transport import (
+from argos.services.agent.tmux.input_text import MAX_INPUT_BYTES
+from argos.services.agent.tmux.transport import (
     TerminalSize,
     TmuxSlotIdentity,
     TmuxTransport,

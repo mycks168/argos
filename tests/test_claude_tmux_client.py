@@ -11,10 +11,10 @@ import pytest
 from argos.config.agent_slot import AgentSlot
 from argos.config.loading import load_settings
 from argos.config.settings import Settings
-from argos.services.agent.background_answers import BackgroundAnswers
-from argos.services.agent.claude_tmux_client import ClaudeTmuxClient, claude_command
-from argos.services.agent.claude_tmux_events import record_event
-from argos.services.agent.claude_tmux_session import ClaudeTmuxState
+from argos.services.agent.background.answers import BackgroundAnswers
+from argos.services.agent.tmux.claude_client import ClaudeTmuxClient, claude_command
+from argos.services.agent.tmux.claude_events import record_event
+from argos.services.agent.tmux.claude_session import ClaudeTmuxState
 from argos.services.agent.client import create_provider_client
 
 
@@ -31,7 +31,7 @@ def client_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Claud
     session.open.return_value = (state, False)
     client._session = session
     client._console_ready_session_id = state.session_id
-    monkeypatch.setattr("argos.services.agent.claude_tmux_client.time.sleep", Mock())
+    monkeypatch.setattr("argos.services.agent.tmux.claude_client.time.sleep", Mock())
     return client, session, state
 
 
@@ -46,7 +46,7 @@ def test_background_read_without_start(client_setup: tuple[ClaudeTmuxClient, Moc
     client, session, state = client_setup
     client._slot = replace(client._slot, provider=provider)
     refresh = Mock()
-    monkeypatch.setattr("argos.services.agent.agy_subagents.refresh_agy_children", refresh)
+    monkeypatch.setattr("argos.services.agent.background.agy_subagents.refresh_agy_children", refresh)
     session.saved_state.return_value = None
     assert client.background_ids() == ()
     with pytest.raises(ValueError, match="親セッション"), client.background_answer("a" * 64):
@@ -116,7 +116,7 @@ def test_observation_waits_for_enter_lock(client_setup: tuple[ClaudeTmuxClient, 
     client._acquire_turn_lock(27, True)
     assert acquire.call_count == 2
     monkeypatch.setattr(fcntl, "flock", Mock(side_effect=BlockingIOError))
-    monkeypatch.setattr("argos.services.agent.claude_tmux_client.time.monotonic", Mock(side_effect=[0, 2]))
+    monkeypatch.setattr("argos.services.agent.tmux.claude_client.time.monotonic", Mock(side_effect=[0, 2]))
     with pytest.raises(RuntimeError, match="応答処理中"):
         client._acquire_turn_lock(27, True)
 
@@ -170,10 +170,10 @@ def test_wait_timeouts(client_setup: tuple[ClaudeTmuxClient, Mock, ClaudeTmuxSta
     """起動待ちと応答待ちの期限を別々に処理する。"""
     client, _session, state = client_setup
     clock = Mock(side_effect=[0, 0, 61])
-    monkeypatch.setattr("argos.services.agent.claude_tmux_client.time.monotonic", clock)
+    monkeypatch.setattr("argos.services.agent.tmux.claude_client.time.monotonic", clock)
     with pytest.raises(RuntimeError, match="起動を確認"):
         client._wait_ready(state)
-    monkeypatch.setattr("argos.services.agent.claude_tmux_client.time.monotonic", Mock(side_effect=[0, 0, 2]))
+    monkeypatch.setattr("argos.services.agent.tmux.claude_client.time.monotonic", Mock(side_effect=[0, 0, 2]))
     with pytest.raises(RuntimeError, match="設定時間"):
         client._wait_answer(state, 0)
 

@@ -6,7 +6,7 @@ import wave
 
 import pytest
 
-from argos.services.opus_codec import (
+from argos.services.audio.opus_codec import (
     OpusCodecError,
     decode_audio_to_wav,
     decode_opus_to_wav,

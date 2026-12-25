@@ -22,8 +22,6 @@ from argos.config.settings import (
     resolve_agent_slot_extra_args,
     resolve_agent_slot_model,
 )
-from argos.services.agent.session_store import SlotSessionStore, slot_key
-from argos.services.agent.slot_conversations import SlotConversationClient
 from argos.services.agent.providers.codex.citations import (
     format_citation_sources,
     load_citation_sources,
@@ -33,7 +31,9 @@ from argos.services.agent.providers.codex.events import (
     extract_text_delta,
     load_event,
 )
-from argos.services.response_text import CitationStreamFilter, strip_citations
+from argos.services.agent.response_text import CitationStreamFilter, strip_citations
+from argos.services.agent.session_store import SlotSessionStore, slot_key
+from argos.services.agent.slot_conversations import SlotConversationClient
 from argos.value_types.json_types import JsonObject
 
 log = logging.getLogger(__name__)

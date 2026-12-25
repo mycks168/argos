@@ -13,7 +13,7 @@ import requests
 
 from argos.config.agent_slot import AgentSlot
 from argos.config.loading import load_settings
-from argos.services.agent.console_protocol import (
+from argos.services.agent.console.protocol import (
     CloseConsole,
     ConnectionId,
     ConsoleAck,
@@ -26,10 +26,10 @@ from argos.services.agent.console_protocol import (
     ResizeConsole,
     WriteConsole,
 )
-from argos.services.agent.console_registry import ConsoleRegistry
-from argos.services.agent.remote_console import RemoteConsole, remote_execution_mode
-from argos.services.agent.terminal_pty import TerminalChunk
-from argos.services.agent.tmux_transport import TerminalSize
+from argos.services.agent.console.registry import ConsoleRegistry
+from argos.services.agent.console.remote import RemoteConsole, remote_execution_mode
+from argos.services.agent.console.terminal_pty import TerminalChunk
+from argos.services.agent.tmux.transport import TerminalSize
 from argos.services.dashboard.server import DashboardServer
 from argos.services.dashboard.state import DashboardState
 
@@ -51,9 +51,9 @@ def test_registry_local(registry: ConsoleRegistry, monkeypatch: pytest.MonkeyPat
     client.has_pending_manual_turn.return_value = False
     client.background_ids.return_value = ()
     client.background_answer.return_value = nullcontext("子の結果")
-    monkeypatch.setattr("argos.services.agent.console_registry.ClaudeTmuxClient", Mock(return_value=client))
-    monkeypatch.setattr("argos.services.agent.console_registry.TerminalPty", Mock(return_value=terminal))
-    monkeypatch.setattr("argos.services.agent.console_registry.run_tmux", Mock())
+    monkeypatch.setattr("argos.services.agent.console.registry.ClaudeTmuxClient", Mock(return_value=client))
+    monkeypatch.setattr("argos.services.agent.console.registry.TerminalPty", Mock(return_value=terminal))
+    monkeypatch.setattr("argos.services.agent.console.registry.run_tmux", Mock())
     opened = registry.execute(OpenConsole("試験", "claude", TerminalSize(90, 30)))
     assert isinstance(opened, ConsoleOpened)
     assert ConsoleAck().is_ok
@@ -80,9 +80,9 @@ def test_registry_single_observer_hides_pending_turn(registry: ConsoleRegistry, 
     terminal.read.return_value = TerminalChunk(b"", 0, False)
     client.has_pending_manual_turn.return_value = True
     client.background_ids.return_value = ()
-    monkeypatch.setattr("argos.services.agent.console_registry.ClaudeTmuxClient", Mock(return_value=client))
-    monkeypatch.setattr("argos.services.agent.console_registry.TerminalPty", Mock(return_value=terminal))
-    monkeypatch.setattr("argos.services.agent.console_registry.run_tmux", Mock())
+    monkeypatch.setattr("argos.services.agent.console.registry.ClaudeTmuxClient", Mock(return_value=client))
+    monkeypatch.setattr("argos.services.agent.console.registry.TerminalPty", Mock(return_value=terminal))
+    monkeypatch.setattr("argos.services.agent.console.registry.run_tmux", Mock())
     opened = registry.execute(OpenConsole("試験", "claude", TerminalSize(90, 30)))
     assert isinstance(opened, ConsoleOpened)
     read = ReadConsole(opened.connection_id, 0)
@@ -112,7 +112,7 @@ def test_registry_limits_and_modes(registry: ConsoleRegistry, monkeypatch: pytes
     with pytest.raises(ValueError):
         with registry.background("試験", "claude", "a" * 64):
             pytest.fail("従来方式へ子回答を送ってはいけない")
-    monkeypatch.setattr("argos.services.agent.console_registry.MAX_CONNECTIONS", 0)
+    monkeypatch.setattr("argos.services.agent.console.registry.MAX_CONNECTIONS", 0)
     with pytest.raises(RuntimeError, match="上限"):
         registry.execute(OpenConsole("試験", "claude", TerminalSize(80, 24)))
 
@@ -128,12 +128,12 @@ def test_remote_registry(registry: ConsoleRegistry, monkeypatch: pytest.MonkeyPa
     registry._settings = replace(registry._settings, agent_slots=(_remote_slot(),))
     lookup = Mock(return_value="tmux")
     connection = Mock(is_closed=False)
-    monkeypatch.setattr("argos.services.agent.console_registry.remote_execution_mode", lookup)
-    monkeypatch.setattr("argos.services.agent.console_registry.RemoteConsole", Mock(return_value=connection))
+    monkeypatch.setattr("argos.services.agent.console.registry.remote_execution_mode", lookup)
+    monkeypatch.setattr("argos.services.agent.console.registry.RemoteConsole", Mock(return_value=connection))
     client = Mock()
     client.observe_stream.return_value = iter(["遠隔回答"])
     client.background_stream.return_value = iter(["遠隔の子回答"])
-    monkeypatch.setattr("argos.services.agent.console_registry.RemoteArgosClient", Mock(return_value=client))
+    monkeypatch.setattr("argos.services.agent.console.registry.RemoteArgosClient", Mock(return_value=client))
     assert registry.execution_mode("遠隔", "remote") == "tmux"
     assert registry.execution_mode("遠隔", "remote") == "tmux"
     lookup.assert_called_once()
@@ -150,13 +150,13 @@ def test_remote_console(monkeypatch: pytest.MonkeyPatch) -> None:
     response = Mock()
     response.json.return_value = {"connection_id": "remote-id"}
     post = Mock(return_value=response)
-    monkeypatch.setattr("argos.services.agent.remote_console.requests.post", post)
+    monkeypatch.setattr("argos.services.agent.console.remote.requests.post", post)
     console = RemoteConsole(_remote_slot(), TerminalSize(110, 30))
     assert post.call_args.kwargs["headers"]["Authorization"] == "Bearer server-only-token"
     console.write("日本語".encode())
     console.resize(TerminalSize(90, 24))
     response.json.return_value = {"offset": 3, "data": "YWJj", "is_closed": True}
-    monkeypatch.setattr("argos.services.agent.remote_console.requests.get", Mock(return_value=response))
+    monkeypatch.setattr("argos.services.agent.console.remote.requests.get", Mock(return_value=response))
     assert console.read(0) == ConsoleRead(3, "YWJj", True)
     response.json.return_value["background_ids"] = ["a" * 64]
     assert console.read(0).background_ids == ("a" * 64,)
@@ -177,7 +177,7 @@ def test_remote_console(monkeypatch: pytest.MonkeyPatch) -> None:
     response.json.return_value = {}
     with pytest.raises(RuntimeError, match="端末応答"):
         RemoteConsole(_remote_slot(), TerminalSize(80, 24))
-    monkeypatch.setattr("argos.services.agent.remote_console.requests.post", Mock(side_effect=requests.ConnectionError()))
+    monkeypatch.setattr("argos.services.agent.console.remote.requests.post", Mock(side_effect=requests.ConnectionError()))
     console.close()
 
 
@@ -185,11 +185,11 @@ def test_remote_lease(monkeypatch: pytest.MonkeyPatch) -> None:
     """遠隔接続もブラウザ消失後に登録簿の上限を占有し続けない。"""
     response = Mock()
     response.json.return_value = {"connection_id": "remote-id"}
-    monkeypatch.setattr("argos.services.agent.remote_console.requests.post", Mock(return_value=response))
-    monkeypatch.setattr("argos.services.agent.remote_console.time.monotonic", Mock(return_value=0))
+    monkeypatch.setattr("argos.services.agent.console.remote.requests.post", Mock(return_value=response))
+    monkeypatch.setattr("argos.services.agent.console.remote.time.monotonic", Mock(return_value=0))
     console = RemoteConsole(_remote_slot(), TerminalSize(80, 24))
     assert not console.is_closed
-    monkeypatch.setattr("argos.services.agent.remote_console.time.monotonic", Mock(return_value=100))
+    monkeypatch.setattr("argos.services.agent.console.remote.time.monotonic", Mock(return_value=100))
     assert console.is_closed
 
 
@@ -197,12 +197,12 @@ def test_remote_capability(monkeypatch: pytest.MonkeyPatch) -> None:
     """旧版・通信失敗の能力照会ではcliへ戻す。"""
     response = Mock()
     getter = Mock(return_value=response)
-    monkeypatch.setattr("argos.services.agent.remote_console.requests.get", getter)
+    monkeypatch.setattr("argos.services.agent.console.remote.requests.get", getter)
     response.json.return_value = {"slots": [{"name": "先", "provider": "claude", "execution_mode": "tmux"}]}
     assert remote_execution_mode(_remote_slot()) == "tmux"
     response.json.return_value = {}
     assert remote_execution_mode(_remote_slot()) == "cli"
-    monkeypatch.setattr("argos.services.agent.remote_console.requests.get", Mock(side_effect=requests.ConnectionError()))
+    monkeypatch.setattr("argos.services.agent.console.remote.requests.get", Mock(side_effect=requests.ConnectionError()))
     assert remote_execution_mode(_remote_slot()) == "cli"
 
 

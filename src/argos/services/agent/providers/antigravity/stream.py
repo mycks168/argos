@@ -28,7 +28,10 @@ from argos.config.settings import (
     resolve_agent_slot_extra_args,
     resolve_agent_slot_model,
 )
-from argos.services.agent.providers.antigravity.cli import AntigravitySessionStore, _slot_key
+from argos.services.agent.providers.antigravity.cli import (
+    AntigravitySessionStore,
+    _slot_key,
+)
 
 log = logging.getLogger(__name__)
 

@@ -1,5 +1,23 @@
 # 基本設計
 
+## ソースの構成と依存の向き
+
+`src/argos` は、次のフォルダに分ける。依存は上から下への一方向だけにし、下のフォルダから上のフォルダを import しない。
+
+| フォルダ | 受け持ち | import してよい先 |
+|---|---|---|
+| 直下の `main`・`agent_runner_main`・`installer` | 起動の入口。systemd とコマンドが名前で呼ぶ | すべて |
+| `core/` | 会話の流れ（1ターンの処理・スロット・読み上げ・通知・本人確認の進め方） | `router`・`services`・`hardware`・`config`・`value_types` |
+| `tools/` | エージェントとスキルが使うコマンド（`argos-tool`・画面配置など） | `router`・`services`・`config`・`value_types` |
+| `router/` | ツールの振り分けと実行 | `config`・`value_types` |
+| `services/` | 外の仕組みとのやり取り（エージェント・STT・TTS・ウェイクワード・ダッシュボード・本人確認・Bluetooth・通知） | `hardware`・`config`・`value_types` |
+| `hardware/` | 機器の読み書き（音声の入出力・ボタン・入力機器・LCD・GPIO） | `config`・`value_types` |
+| `config/` | 設定の読み取りと、設定の値の型 | `yaml_config`・`value_types` |
+| `value_types/` | 層をまたいで使う値の型（JSON・HTTP・numpy の配列） | なし |
+
+- `yaml_config.py` は、スキルのスクリプトが `argos.yaml_config.project_environment()` として名前で読むため、直下に置く。
+- `services/agent/` は、共通の土台（スロット・セッション・システム指示・応答の整形）を直下に置き、CLI ごとの呼び出しを `providers/`、Runner を `runner/`、tmux の常駐を `tmux/`、端末の中継を `console/`、子エージェントの回答を `background/` に分ける。`providers/` は直下の共通の土台だけを使う。
+
 ## スロット切替の音声案内
 
 PTTダブルクリック・メディアキー・製品別入力の次/前スロット操作は、選択と画面更新を同期的に行い、音声完了を待たず入力元へ戻す。`SlotAnnouncer` の単一ワーカーが最後の操作から200ms後に案内する。連打は最新1件へ集約し、次の切替で前の案内の再生を停止する。合成が進行中なら通信終了後の音声を破棄し、古い案内を再生し直さない（合成HTTP要求そのものは強制中断しない）。案内後の未読応答は取り消されていない場合のみ開始する。PTT録音・キャンセル・端末からのスロット変更・停止でも古い案内予約を無効化する。Runnerで実行中のジョブは停止しない。

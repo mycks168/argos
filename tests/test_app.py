@@ -11,7 +11,7 @@ import pytest
 from argos.config.agent_slot import AgentSlot
 from argos.config.settings import Settings
 from argos.core.app import ArgosApp, CodexProgressAnnouncer
-from argos.services.auth import hash_keyword
+from argos.services.auth.access_gate import hash_keyword
 from argos.services.wakeword.addressing import (
     AddressingDecision,
     ConversationTurn,

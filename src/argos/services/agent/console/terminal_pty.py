@@ -14,7 +14,7 @@ import threading
 import time
 from dataclasses import dataclass
 
-from argos.services.agent.tmux_transport import TerminalSize
+from argos.services.agent.tmux.transport import TerminalSize
 
 MAX_BUFFER_BYTES = 1024 * 1024
 READ_CHUNK_BYTES = 32768

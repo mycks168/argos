@@ -46,7 +46,7 @@ CLI再起動結果は`~/.local/state/argos/subagent-cli-apply-status.json`に保
 
 ## 試験と品質ゲート
 
-`uv run pytest tests/test_tmux_transport.py tests/test_remote_argos.py tests/test_agent_runner.py tests/test_ttyd_overlay.py --override-ini addopts='' --cov=argos.services.agent.tmux_transport --cov-fail-under=100 --cov-report=term-missing`
+`uv run pytest tests/test_tmux_transport.py tests/test_remote_argos.py tests/test_agent_runner.py tests/test_ttyd_overlay.py --override-ini addopts='' --cov=argos.services.agent.tmux.transport --cov-fail-under=100 --cov-report=term-missing`
 
 - 54件成功。うち追加15件。追加モジュールの行カバレッジ100%。実tmux・ブラウザ・音声の結合試験は未実施。
 - 大きさ・複雑度: 追加2ファイルは400行未満。ruffの品質ゲート項目は違反を修正後に成功。

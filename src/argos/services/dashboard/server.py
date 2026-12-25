@@ -23,7 +23,12 @@ from urllib.parse import parse_qs, urlparse
 
 from requests import RequestException
 
-from argos.services.agent.console_protocol import parse_console_command
+from argos.services.agent.console.protocol import parse_console_command
+from argos.services.audio.opus_codec import (
+    OpusCodecError,
+    decode_audio_to_wav,
+    encode_wav_to_opus,
+)
 from argos.services.dashboard.audio_devices import (
     list_audio_devices,
     measure_microphone,
@@ -50,11 +55,6 @@ from argos.services.dashboard.terminal_stream_endpoint import (
 from argos.services.dashboard.tls import ensure_self_signed_certificate
 from argos.services.dashboard.websocket_channel import ServerWebSocket
 from argos.services.http_base import JsonRequestHandler, bearer_header_matches
-from argos.services.opus_codec import (
-    OpusCodecError,
-    decode_audio_to_wav,
-    encode_wav_to_opus,
-)
 
 log = logging.getLogger(__name__)
 

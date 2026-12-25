@@ -8,7 +8,7 @@ from pathlib import Path
 
 from argos.config.loading import load_settings
 from argos.services.dashboard.server import DEFAULT_CAMERA_SNAPSHOT_PATH
-from argos.services.face_auth import FaceAuthVerifier
+from argos.services.auth.face_auth import FaceAuthVerifier
 
 
 def main() -> None:

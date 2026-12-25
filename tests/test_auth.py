@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
-from argos.services.auth import (
+from argos.services.auth.access_gate import (
     AuthGate,
     hash_keyword,
     verify_keyword_hash,

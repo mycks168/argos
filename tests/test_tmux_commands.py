@@ -9,8 +9,8 @@ import pytest
 
 from argos.config.agent_slot import AgentSlot
 from argos.config.loading import load_settings
-from argos.services.agent.claude_tmux_client import ClaudeTmuxClient
-from argos.services.agent.tmux_commands import (
+from argos.services.agent.tmux.claude_client import ClaudeTmuxClient
+from argos.services.agent.tmux.commands import (
     agy_environment,
     codex_hooks,
     interactive_command,

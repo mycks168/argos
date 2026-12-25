@@ -3,14 +3,14 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from argos.services.face_auth import (
+from argos.services.auth.face_auth import (
     FaceAuthVerifier,
     FaceCapture,
     FaceDetectionRule,
     FaceMatchRule,
 )
-from argos.services.face_detection import detect_faces, rotate_saved_image
-from argos.services.face_features import (
+from argos.services.auth.face_detection import detect_faces, rotate_saved_image
+from argos.services.auth.face_features import (
     cosine_similarity,
     hamming_distance,
     image_fingerprint,
@@ -237,7 +237,7 @@ def _verifier(tmp_path, image_path, **detection):
 
 def test_verify_rejects_wrong_face_count_and_capture_failure(tmp_path, monkeypatch):
     """顔が足りない・多すぎる・撮影に失敗したときは、理由を付けて認証しない。"""
-    from argos.services.face_detection import FaceDetectionResult
+    from argos.services.auth.face_detection import FaceDetectionResult
 
     image_path = tmp_path / "capture.jpg"
     _write_image(image_path, (20, 20, 20))

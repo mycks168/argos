@@ -1192,7 +1192,7 @@ def _make_test_wav(seconds: float = 0.2) -> bytes:
 
 def test_terminal_turn_accepts_opus_upload():
     """Content-TypeがOgg Opusの音声はWAVへデコードしてから処理する。"""
-    from argos.services.opus_codec import encode_wav_to_opus
+    from argos.services.audio.opus_codec import encode_wav_to_opus
 
     wav = _make_test_wav()
     opus = encode_wav_to_opus(wav)
@@ -1240,7 +1240,7 @@ def test_terminal_turn_rejects_broken_opus():
 
 def test_terminal_turn_returns_opus_audio_when_requested():
     """X-Argos-Audio: opus のとき応答音声チャンクをOpusで返す。"""
-    from argos.services.opus_codec import decode_opus_to_wav
+    from argos.services.audio.opus_codec import decode_opus_to_wav
 
     wav = _make_test_wav()
     turn_events = [

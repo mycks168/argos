@@ -8,8 +8,8 @@ import pytest
 
 from argos.config.agent_slot import AgentSlot
 from argos.config.loading import load_settings
-from argos.services.agent.claude_tmux_client import ClaudeTmuxClient
-from argos.services.agent.claude_tmux_session import run_tmux
+from argos.services.agent.tmux.claude_client import ClaudeTmuxClient
+from argos.services.agent.tmux.claude_session import run_tmux
 
 
 @pytest.mark.skipif(os.environ.get("ARGOS_TEST_TMUX_AGENTS") != "1", reason="実CLIは明示時だけ実行する")

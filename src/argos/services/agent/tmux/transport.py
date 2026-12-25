@@ -7,7 +7,7 @@ import re
 import subprocess
 from dataclasses import dataclass
 
-from argos.services.agent.tmux_input import encode_terminal_text
+from argos.services.agent.tmux.input_text import encode_terminal_text
 
 COMMAND_TIMEOUT_SECONDS = 5
 MIN_TERMINAL_SIZE = 2

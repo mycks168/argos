@@ -32,7 +32,7 @@ def test_conversation_error(monkeypatch: pytest.MonkeyPatch, error: BaseExceptio
 def test_probe_main(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """利用中のARGOSではなく隔離された試験クライアントを作る。"""
     factory = Mock()
-    monkeypatch.setattr("argos.services.agent.claude_tmux_client.ClaudeTmuxClient", factory)
+    monkeypatch.setattr("argos.services.agent.tmux.claude_client.ClaudeTmuxClient", factory)
     monkeypatch.setattr("builtins.input", Mock(return_value="/quit"))
     monkeypatch.setattr(sys, "argv", ["probe", "--state-dir", str(tmp_path)])
     runpy.run_path(str(claude_tmux_probe.__file__), run_name="__main__")
