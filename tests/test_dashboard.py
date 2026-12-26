@@ -606,8 +606,8 @@ def test_dashboard_event_api_calls_handler():
     """外部イベントAPIは状態更新後にイベントハンドラーを呼ぶ。"""
     calls = []
 
-    def handle_event(payload, response):
-        calls.append((payload, response))
+    def handle_event(payload):
+        calls.append(payload)
 
     server = DashboardServer(DashboardState(), DashboardServerConfig("127.0.0.1", 0, "secret"), DashboardHandlers(event=handle_event))
     server.start()
@@ -619,7 +619,7 @@ def test_dashboard_event_api_calls_handler():
 
     assert status == 201
     assert body["id"]
-    assert calls == [({"type": "notification", "title": "予定", "speak": True}, body)]
+    assert calls == [{"type": "notification", "title": "予定", "speak": True}]
 
 
 def test_dashboard_server_rejects_invalid_token():

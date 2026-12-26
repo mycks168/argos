@@ -696,7 +696,7 @@ def test_dashboard_control_restart_stops_app_and_marks_restart(monkeypatch):
     monkeypatch.setattr("argos.core.app.RESTART_DELAY_SECONDS", 0)
     assert app.restart_requested is False
 
-    assert app._handle_dashboard_control({"action": "restart_argos"}) == {"restarting": True}
+    assert app._dashboard_control.handle({"action": "restart_argos"}) == {"restarting": True}
     assert app.restart_requested is True
     assert app._shutdown.wait(2)
 
@@ -706,7 +706,7 @@ def test_dashboard_control_restart_is_rejected_in_dry_run(monkeypatch):
     _patch_app(monkeypatch)
     app = ArgosApp(_settings())
     with pytest.raises(ValueError, match="dry-run"):
-        app._handle_dashboard_control({"action": "restart_argos"})
+        app._dashboard_control.handle({"action": "restart_argos"})
     assert app.restart_requested is False
 
 
@@ -715,13 +715,13 @@ def test_dashboard_control_updates_mute_state(monkeypatch):
     _patch_app(monkeypatch)
     app = ArgosApp(_settings())
 
-    assert app._handle_dashboard_control({"action": "mute"}) == {"muted": True, "volume": 90, "microphone_enabled": True}
+    assert app._dashboard_control.handle({"action": "mute"}) == {"muted": True, "volume": 90, "microphone_enabled": True}
     snapshot = app._dashboard_state.snapshot()
     assert app._audio.cancelled is True
     assert snapshot["audio"]["muted"] is True
     assert snapshot["status"]["code"] == "ready"
 
-    assert app._handle_dashboard_control({"action": "unmute"}) == {"muted": False, "volume": 90, "microphone_enabled": True}
+    assert app._dashboard_control.handle({"action": "unmute"}) == {"muted": False, "volume": 90, "microphone_enabled": True}
     snapshot = app._dashboard_state.snapshot()
     assert snapshot["audio"]["muted"] is False
     assert snapshot["status"]["code"] == "ready"
@@ -732,7 +732,7 @@ def test_dashboard_control_updates_audio_volume(monkeypatch):
     _patch_app(monkeypatch)
     app = ArgosApp(_settings())
 
-    assert app._handle_dashboard_control({"action": "set_volume", "volume": 42}) == {
+    assert app._dashboard_control.handle({"action": "set_volume", "volume": 42}) == {
         "muted": False,
         "volume": 42,
         "microphone_enabled": True,
@@ -748,7 +748,7 @@ def test_dashboard_control_resets_current_agent_session(monkeypatch):
     _patch_app(monkeypatch)
     app = ArgosApp(_settings())
 
-    result = app._handle_dashboard_control({"action": "reset_agent_session"})
+    result = app._dashboard_control.handle({"action": "reset_agent_session"})
     snapshot = app._dashboard_state.snapshot()
 
     assert result == {
@@ -767,7 +767,7 @@ def test_dashboard_control_updates_microphone_state(monkeypatch):
     _patch_app(monkeypatch)
     app = ArgosApp(_settings())
 
-    assert app._handle_dashboard_control({"action": "disable_microphone"}) == {
+    assert app._dashboard_control.handle({"action": "disable_microphone"}) == {
         "muted": False,
         "volume": 90,
         "microphone_enabled": False,
@@ -780,7 +780,7 @@ def test_dashboard_control_updates_microphone_state(monkeypatch):
 
     assert app._wakeword.on_detected() is False
 
-    assert app._handle_dashboard_control({"action": "enable_microphone"}) == {
+    assert app._dashboard_control.handle({"action": "enable_microphone"}) == {
         "muted": False,
         "volume": 90,
         "microphone_enabled": True,
@@ -793,7 +793,7 @@ def test_dashboard_notification_event_can_speak(monkeypatch, capsys):
     _patch_app(monkeypatch)
     app = ArgosApp(_settings())
 
-    app._announce_dashboard_notification({"type": "notification", "title": "予定", "text": "旅費申請", "speak": True})
+    app._notification_announcer.announce({"type": "notification", "title": "予定", "text": "旅費申請", "speak": True})
 
     snapshot = app._dashboard_state.snapshot()
     assert snapshot["display_activity"]["sequence"] == 1
@@ -807,10 +807,10 @@ def test_dashboard_notification_sound_alarm_or_chime(monkeypatch):
     app = ArgosApp(dataclasses_replace(_settings(), dry_run=False))
     played = []
     monkeypatch.setattr(app._audio, "play_wav", lambda wav: played.append(wav) or True)
-    monkeypatch.setattr("argos.core.app.build_alarm_sound", lambda rate: b"ALARM")
-    monkeypatch.setattr("argos.core.app.build_startup_chime", lambda rate: b"CHIME")
-    app._announce_dashboard_notification({"type": "notification", "title": "x", "sound": "alarm"})
-    app._announce_dashboard_notification({"type": "notification", "title": "x", "sound": True})
+    monkeypatch.setattr("argos.core.notification_announcer.build_alarm_sound", lambda rate: b"ALARM")
+    monkeypatch.setattr("argos.core.notification_announcer.build_startup_chime", lambda rate: b"CHIME")
+    app._notification_announcer.announce({"type": "notification", "title": "x", "sound": "alarm"})
+    app._notification_announcer.announce({"type": "notification", "title": "x", "sound": True})
     assert played == [b"ALARM", b"CHIME"]
 
 
@@ -831,7 +831,7 @@ def test_dashboard_notification_with_speak_is_read_once(monkeypatch, speak):
     assert any(item["title"] == "終わったよ" for item in app._dashboard_state.snapshot()["notifications"])
     spoken = []
     monkeypatch.setattr(app._speech, "speak_status", spoken.append)
-    app._announce_dashboard_notification({"title": "終わったよ", "speak": speak})
+    app._notification_announcer.announce({"title": "終わったよ", "speak": speak})
     assert spoken == (["終わったよ"] if speak else [])
 
 
@@ -858,8 +858,8 @@ def test_dashboard_audio_controls_persist_state(monkeypatch, tmp_path):
     settings = Settings(**{**_settings().__dict__, "audio_state_path": str(state_path)})
     app = ArgosApp(settings)
 
-    app._handle_dashboard_control({"action": "set_volume", "volume": 42})
-    app._handle_dashboard_control({"action": "mute"})
+    app._dashboard_control.handle({"action": "set_volume", "volume": 42})
+    app._dashboard_control.handle({"action": "mute"})
 
     assert json.loads(state_path.read_text(encoding="utf-8")) == {"volume": 42, "muted": True}
 
@@ -870,7 +870,7 @@ def test_mute_does_not_override_listening_status(monkeypatch):
     app = ArgosApp(_settings())
     app._dashboard_state.set_status("listening", "録音中")
 
-    app._set_muted(True)
+    app._dashboard_control.set_muted(True)
 
     snapshot = app._dashboard_state.snapshot()
     assert snapshot["audio"]["muted"] is True
@@ -1418,7 +1418,7 @@ def test_mic_off_ptt_press_wakes_display_only(monkeypatch):
     """マイクOFF中のPTT押下は録音しないが、スクリーンセーバーだけは解除する。"""
     _patch_app(monkeypatch)
     app = ArgosApp(_settings())
-    app._set_microphone_enabled(False)
+    app._dashboard_control.set_microphone_enabled(False)
     before = app._dashboard_state.snapshot()["display_activity"]["sequence"]
 
     app._on_ptt_press()
@@ -1643,7 +1643,7 @@ def test_dashboard_cancel_audio_action_invalidates_tts(monkeypatch):
     _patch_app(monkeypatch)
     app = ArgosApp(_settings())
 
-    result = app._handle_dashboard_control({"action": "cancel_audio"})
+    result = app._dashboard_control.handle({"action": "cancel_audio"})
 
     assert result["microphone_enabled"] is True
     assert app._audio.cancelled
@@ -2416,10 +2416,10 @@ def test_stream_response_skips_speech_while_muted(monkeypatch):
     _patch_app(monkeypatch)
     settings = Settings(**{**_settings().__dict__, "dry_run": False})
     app = ArgosApp(settings)
-    app._set_muted(True)
+    app._dashboard_control.set_muted(True)
 
     assert app._speech.speak_response_stream(["一文目。", "二文目。"]) == "一文目。二文目。"
-    app._set_muted(False)
+    app._dashboard_control.set_muted(False)
 
     assert app._audio.played == []
 
@@ -3073,7 +3073,7 @@ def test_profile_callbacks_and_recording_ownership(monkeypatch):
     first[1]("record_toggle", 1, 5)
     assert calls == ["release"]
     app._recorder.cancel()
-    app._set_microphone_enabled(False)
+    app._dashboard_control.set_microphone_enabled(False)
     app._profile_inputs.record("0001:0002", is_pressed=True)
     assert app._profile_inputs.recording_owner is None
     monkeypatch.setattr(app._profile_inputs, "_actions", dataclasses_replace(

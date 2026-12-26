@@ -6,7 +6,7 @@ import logging
 import signal
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from pathlib import Path
 
 from argos.config.ollama_endpoint import OllamaEndpoint
@@ -45,6 +45,7 @@ from argos.core.app_components import (
 from argos.core.auth_coordinator import AuthChecks, AuthCoordinator, AuthOutputs
 from argos.core.backchannel_gate import BackchannelGate, prewarm_backchannel
 from argos.core.backchannel_player import BackchannelPlayer, BackchannelVoice
+from argos.core.dashboard_control import ControlHooks, ControlParts, DashboardControl
 from argos.core.fast_route import FastRoute, FastRouteParts, LocalTurns
 from argos.core.input_handlers import InputActions, ProfileInputs, VolumeSaveDebouncer
 from argos.core.notice_speaker import (
@@ -55,6 +56,7 @@ from argos.core.notice_speaker import (
     NoticeSpeaker,
     NoticeVoice,
 )
+from argos.core.notification_announcer import AnnouncementOutputs, NotificationAnnouncer
 from argos.core.pending_responses import PendingResponseParts, PendingResponses
 from argos.core.pending_speech import PendingSlotSpeech
 from argos.core.periodic_monitor import PeriodicMonitor
@@ -65,6 +67,7 @@ from argos.core.runner_delivery import (
     RunnerResultDelivery,
     matches_reply_generation,
 )
+from argos.core.session_compaction import SessionCompaction
 from argos.core.slot_announcer import SlotAnnouncer
 from argos.core.slot_lookup import previous_cycle_slot, slot_model, usage_provider
 from argos.core.speech_controller import SpeechController, SpeechOutputs
@@ -114,7 +117,7 @@ from argos.services.dashboard.server_config import (
 from argos.services.dashboard.state import DashboardState
 from argos.services.greeting import GreetingManager
 from argos.services.notice_speech import PhraseStore
-from argos.services.startup import build_alarm_sound, build_startup_chime
+from argos.services.startup import build_startup_chime
 from argos.services.stt.debug_recording import save_debug_recording
 from argos.services.stt.stream import SttStreamUtterance
 from argos.services.tts.filter import TtsFilterClient
@@ -143,6 +146,7 @@ class ArgosApp:
         self._init_responses(settings)
         self._init_notices(settings)
         self._init_voice_turn(settings)
+        self._init_dashboard_control(settings)
         self._init_runtime_state(settings)
         self._init_terminal(settings)
 
@@ -371,9 +375,38 @@ class ArgosApp:
             ),
         )
 
+    def _init_dashboard_control(self, settings: Settings) -> None:
+        """ダッシュボードからの操作と、外部から届いた通知の知らせ方を作る。"""
+        self._session_compaction = SessionCompaction(self._agent, self._dashboard_state, self._report_error)
+        self._dashboard_control = DashboardControl(
+            ControlParts(
+                settings=settings,
+                agent=self._agent,
+                speech=self._speech,
+                audio=self._audio,
+                dashboard=self._dashboard_state,
+                audio_state=self._audio_state,
+                recorder=self._recorder,
+                utterance_streams=self._utterance_streams,
+                flags=self._flags,
+            ),
+            ControlHooks(
+                set_ready_or_locked=self._set_ready_or_locked,
+                cancel_active_audio=self._cancel_active_audio,
+                request_restart=self._request_restart,
+                start_session_compaction=self._session_compaction.start,
+                report_error=self._report_error,
+            ),
+        )
+        self._notification_announcer = NotificationAnnouncer(
+            settings,
+            AnnouncementOutputs(self._dashboard_state, self._audio, self._speech),
+            self._shutdown,
+            self._report_error,
+        )
+
     def _init_runtime_state(self, settings: Settings) -> None:
         """動いている間に変わる状態（スレッド・ウェイクワードの印・入力機器）を初期値にする。"""
-        self._microphone_enabled = True
         self._monitors: list[PeriodicMonitor] = []
         self._worker: threading.Thread | None = None
         self._gpio: GpioPttInput | None = None
@@ -393,7 +426,7 @@ class ArgosApp:
             settings.ptt.double_click,
         )
         # ノブで回した音量は、回し終わってからまとめて保存し、書き込み回数を減らす。
-        self._volume_saver = VolumeSaveDebouncer(self._save_audio_state)
+        self._volume_saver = VolumeSaveDebouncer(self._dashboard_control.save_audio_state)
         self._wakeword = self._create_wakeword_flow(settings)
 
     def _create_wakeword_flow(self, settings: Settings) -> WakewordFlow:
@@ -409,7 +442,7 @@ class ArgosApp:
             judge=self._addressing_judge,
         )
         hooks = WakewordHooks(
-            is_microphone_enabled=self._is_microphone_enabled,
+            is_microphone_enabled=self._dashboard_control.is_microphone_enabled,
             is_auth_locked=self._is_auth_locked,
             cancel_active_audio=self._cancel_active_audio,
             open_utterance_stream=self._utterance_streams.open,
@@ -491,8 +524,8 @@ class ArgosApp:
         if not settings.dashboard.enabled:
             return None
         handlers = DashboardHandlers(
-            control=self._handle_dashboard_control,
-            event=self._handle_dashboard_event,
+            control=self._dashboard_control.handle,
+            event=self._notification_announcer.on_event,
             terminal=self._terminal_gateway,
         )
         return DashboardServer(self._dashboard_state, build_dashboard_server_config(settings), handlers)
@@ -652,7 +685,7 @@ class ArgosApp:
         """PTT 押下時に録音を開始する。"""
         self._speech_route.use_mothership()
         self._profile_inputs.recording_owner = None
-        if not self._is_microphone_enabled():
+        if not self._dashboard_control.is_microphone_enabled():
             # マイクOFFでも録音・認証はしないが、スクリーンセーバーだけは解除する。
             log.info("マイクOFFのためPTT押下を無視します（画面のみ起こす）")
             self._dashboard_state.wake_display()
@@ -685,7 +718,7 @@ class ArgosApp:
 
     def _on_ptt_release(self) -> None:
         """PTT 解放時に録音を停止し、処理スレッドを開始する。"""
-        if not self._is_microphone_enabled():
+        if not self._dashboard_control.is_microphone_enabled():
             log.info("マイクOFFのためPTT解放を無視します")
             return
         log.info("PTT OFF: 録音停止と処理開始")
@@ -765,108 +798,6 @@ class ArgosApp:
         """現在の世代トークンを返す。"""
         return self._status.current_generation()
 
-    def _handle_dashboard_control(self, payload: Mapping[str, object]) -> dict[str, object]:
-        """ダッシュボードからの操作をARGOS本体へ反映する。"""
-        action = str(payload.get("action", ""))
-        if self._handle_dashboard_audio_control(action, payload):
-            return self._dashboard_audio_control_state()
-        if action == "enable_microphone":
-            self._set_microphone_enabled(True)
-        elif action == "disable_microphone":
-            self._set_microphone_enabled(False)
-        elif action == "toggle_microphone":
-            self._set_microphone_enabled(not self._is_microphone_enabled())
-        elif action == "reset_agent_session":
-            slot_name = self._agent.current_name
-            slot_provider = self._agent.current_provider
-            self._agent.reset_current()
-            self._dashboard_state.add_notification(
-                "セッションリセット",
-                f"{slot_name} の次回エージェント呼び出しを新規セッションにします。",
-                source="ARGOS",
-            )
-            return {
-                "muted": self._speech.is_muted(),
-                "volume": self._audio.volume,
-                "session_reset": True,
-                "slot": {"name": slot_name, "provider": slot_provider},
-            }
-        elif action == "restart_argos":
-            return self._request_restart()
-        elif action == "compact_agent_session":
-            if not self._settings.conversation_memory.enabled:
-                raise ValueError("会話履歴の引き継ぎが無効です")
-            self._start_session_compaction()
-            return {
-                "muted": self._speech.is_muted(),
-                "volume": self._audio.volume,
-                "session_compaction_started": True,
-            }
-        else:
-            raise ValueError(f"未対応の操作です: {action}")
-        return self._dashboard_audio_control_state()
-
-    def _handle_dashboard_audio_control(self, action: str, payload: Mapping[str, object]) -> bool:
-        """音声関連のダッシュボード操作を反映し、処理済みか返す。"""
-        if action == "mute":
-            self._set_muted(True)
-        elif action == "unmute":
-            self._set_muted(False)
-        elif action == "toggle_mute":
-            self._set_muted(not self._speech.is_muted())
-        elif action == "cancel_audio":
-            self._cancel_active_audio()
-        elif action == "set_volume":
-            volume = self._audio.set_volume(_volume_from(payload, self._audio.volume))
-            self._dashboard_state.set_audio_volume(volume)
-            self._save_audio_state()
-        else:
-            return False
-        return True
-
-    def _dashboard_audio_control_state(self) -> dict[str, object]:
-        """ダッシュボードの音声操作後に共通で返す状態を作る。"""
-        return {
-            "muted": self._speech.is_muted(),
-            "volume": self._audio.volume,
-            "microphone_enabled": self._is_microphone_enabled(),
-        }
-
-    def _handle_dashboard_event(self, payload: Mapping[str, object], response: Mapping[str, object]) -> None:
-        """外部表示イベントに応じて通知音や読み上げを行う。"""
-        if payload.get("type") != "notification":
-            return
-        if not payload.get("sound") and not payload.get("speak"):
-            return
-        thread = threading.Thread(target=self._announce_dashboard_notification, args=(payload,), daemon=True)
-        thread.start()
-
-    def _announce_dashboard_notification(self, payload: dict[str, object]) -> None:
-        """外部通知を音と音声で知らせる。"""
-        self._dashboard_state.wake_display()
-        self._wait_for_notification_audio_slot()
-        if payload.get("sound") and not self._settings.dry_run:
-            try:
-                # sound: "alarm" はタイマーなど、気づいてほしい通知のアラーム音。それ以外の真値は通知のジングル。
-                rate = self._settings.voicevox.sample_rate
-                sound = build_alarm_sound(rate) if payload.get("sound") == "alarm" else build_startup_chime(rate)
-                self._audio.play_wav(sound)
-            except Exception as exc:
-                log.exception("通知音の再生に失敗しました")
-                self._report_error("通知音", exc)
-        if payload.get("speak"):
-            title = str(payload.get("title", "")).strip()
-            text = str(payload.get("text", "")).strip()
-            phrase = "。".join(part for part in (title, text) if part)
-            if phrase:
-                self._wait_for_notification_audio_slot()
-                self._speech.speak_status(phrase)
-
-    def _wait_for_notification_audio_slot(self) -> None:
-        """通知音声が他の読み上げと重ならないよう、再生中なら待つ。"""
-        while not self._shutdown.is_set() and getattr(self._audio, "is_playing", False):
-            time.sleep(0.2)
-
     def _mark_inputs_idle(self) -> None:
         """発話の処理が終わったので、PTT ボタンと製品別の入力を待機に戻す。"""
         self._button.mark_idle()
@@ -899,94 +830,11 @@ class ArgosApp:
         except OSError:
             log.exception("会話表示履歴を保存できませんでした")
 
-    def _start_session_compaction(self) -> None:
-        """現在スロットの履歴要約と新規セッション準備をバックグラウンドで始める。"""
-        slot_name = self._agent.current_name
-        slot_provider = self._agent.current_provider
-        messages = self._dashboard_state.slot_messages(slot_name, slot_provider)
-        if not messages:
-            raise ValueError("引き継ぐ会話履歴がありません")
-
-        def compact() -> None:
-            """現在履歴を要約し、次回だけ注入する状態でセッションをリセットする。"""
-            self._dashboard_state.set_slot_busy(slot_name, slot_provider, True)
-            try:
-                history = "\n".join(
-                    f"{'ユーザー' if item.get('role') == 'user' else 'アシスタント'}: {item.get('text', '')}"
-                    for item in messages
-                )
-                prompt = (
-                    "次の会話履歴を、新しいセッションへ引き継ぐために簡潔に要約してください。"
-                    "確定事項、未完了の作業、重要な固有名詞やパスを優先し、推測は加えないでください。"
-                    "要約本文だけを返してください。\n\n"
-                    f"{history}"
-                )
-                summary = self._agent.ask(prompt).strip()
-                save_memory = getattr(self._agent, "save_resume_memory", None)
-                if not summary or not callable(save_memory):
-                    raise RuntimeError("引き継ぎ要約を保存できませんでした")
-                save_memory(summary)
-                self._agent.reset_current()
-                self._dashboard_state.add_notification(
-                    "会話を引き継ぎ",
-                    f"{slot_name} の要約を保存し、新しいセッションを準備しました。",
-                    source="ARGOS",
-                )
-            except Exception as exc:
-                log.exception("会話履歴の引き継ぎに失敗しました")
-                self._report_error("会話引き継ぎ", exc)
-            finally:
-                self._dashboard_state.set_slot_busy(slot_name, slot_provider, False)
-
-        threading.Thread(target=compact, name="conversation-compaction", daemon=True).start()
-
     def _report_error(self, source: str, exc: Exception) -> None:
         """内部エラーをダッシュボードへ短い通知として表示する。"""
         text = str(exc).strip() or exc.__class__.__name__
         self._status.set_display("error")
         self._dashboard_state.add_error_notification(source, text[:300])
-
-    def _set_muted(self, muted: bool) -> None:
-        """ダッシュボード操作による読み上げミュート状態を更新する。"""
-        changed = self._speech.set_muted(muted)
-        self._dashboard_state.set_audio_muted(muted)
-        self._save_audio_state()
-        if muted:
-            if self._dashboard_state.status_code() == "speaking":
-                self._set_ready_or_locked()
-            if changed:
-                self._dashboard_state.add_notification("ミュート", "読み上げを一時停止しました。", source="ARGOS")
-            return
-        if changed:
-            self._dashboard_state.add_notification("ミュート解除", "読み上げを再開します。", source="ARGOS")
-
-    def _set_microphone_enabled(self, enabled: bool) -> None:
-        """ダッシュボード操作によるマイク受付状態を更新する。"""
-        changed = self._microphone_enabled != enabled
-        self._microphone_enabled = enabled
-        if not enabled:
-            self._recorder.cancel()
-            self._utterance_streams.discard()
-            self._flags.wakeword_recording.clear()
-            self._flags.ptt_hold.clear()
-            self._set_ready_or_locked()
-        self._dashboard_state.set_microphone_enabled(enabled)
-        if changed:
-            title = "マイクON" if enabled else "マイクOFF"
-            message = "マイク入力を受け付けます。" if enabled else "マイク入力を停止しました。"
-            self._dashboard_state.add_notification(title, message, source="ARGOS")
-
-    def _is_microphone_enabled(self) -> bool:
-        """マイク入力を受け付ける状態ならTrueを返す。"""
-        return self._microphone_enabled
-
-    def _save_audio_state(self) -> None:
-        """現在の読み上げ音量とミュート状態を保存する。"""
-        try:
-            self._audio_state.save(self._audio.volume, self._speech.is_muted())
-        except OSError as exc:
-            log.exception("音声状態の保存に失敗しました")
-            self._report_error("音声状態保存", exc)
 
     def _is_current_slot_key(self, slot_key: str) -> bool:
         """指定スロットが現在表示中ならTrueを返す。"""
@@ -1073,13 +921,6 @@ class ArgosApp:
             self._dashboard_server.stop()
 
 
-
-def _volume_from(payload: Mapping[str, object], current: int) -> int:
-    """ダッシュボードの操作から音量を読む。無ければ今の音量、数として読めなければ ValueError。"""
-    raw = payload.get("volume", current)
-    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
-        raise ValueError(f"音量は数値で指定してください: {raw!r}")
-    return int(raw)
 
 
 def _build_android_notice_watcher(

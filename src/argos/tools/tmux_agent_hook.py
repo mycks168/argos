@@ -6,9 +6,9 @@ import sys
 from pathlib import Path
 
 from argos.services.agent.background.agy_subagents import record_agy_child_event
+from argos.services.agent.background.subagent_hooks import record_subagent
 from argos.services.agent.tmux.claude_events import MAX_EVENT_BYTES
 from argos.services.agent.tmux.claude_session import QUESTION_INSTRUCTION
-from argos.services.agent.background.subagent_hooks import record_subagent
 from argos.services.agent.tmux.native_events import parse_native_event, record_native
 
 

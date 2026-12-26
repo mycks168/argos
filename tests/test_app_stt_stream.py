@@ -212,7 +212,7 @@ def test_cancel_discards_stream(monkeypatch):
     assert first.closed
 
     app._on_ptt_press()
-    app._set_microphone_enabled(False)
+    app._dashboard_control.set_microphone_enabled(False)
     assert second.closed
 
 
@@ -276,7 +276,7 @@ def test_wakeword_recording_ready_closes_stream_when_mic_off(monkeypatch, tmp_pa
     utterance = FakeUtterance()
     app = _app(monkeypatch, utterance)
     app._utterance_streams.open(16000)
-    app._microphone_enabled = False
+    app._dashboard_control.set_microphone_enabled(False)
 
     app._wakeword.on_recording_ready(str(tmp_path / "w.wav"))
 
