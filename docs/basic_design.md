@@ -17,6 +17,14 @@
 | `value_types/` | 層をまたいで使う値の型（JSON・HTTP・numpy の配列） | なし |
 
 - `yaml_config.py` は、スキルのスクリプトが `argos.yaml_config.project_environment()` として名前で読むため、直下に置く。
+- `core/` は、`app.py` の `ArgosApp` に部品の組み立て・起動と停止・部品どうしの接続だけを置き、中身は受け持ちごとのファイルに分ける。分けた部品は `ArgosApp` を呼び返さず、使う操作は関数かデータクラスで受け取る。
+  - 組み立て: `app_components.py`（設定から部品を作る）
+  - 入力: `input_handlers.py`（製品別の入力・ノブの音量）、`wakeword_flow.py`・`wakeword_acceptance.py`（ウェイクワードの検知から会話へ渡すまで）、`utterance_stream.py`（録音しながら stt-gateway へ送る発話）、`utterance_flags.py`
+  - 会話の1ターン: `voice_turn.py`（母艦の録音・文字の入力からエージェントの応答の読み上げまで）、`transcription.py`（stt-gateway と手元の Whisper）、`fast_route.py`（高速振り分けと、ARGOS だけで済ませた会話）、`backchannel_gate.py`（相槌を鳴らしてよいか）、`agent_progress.py`・`agent_prompt.py`
+  - 端末 API: `terminal_gateway.py`（ダッシュボードのサーバーへ渡す本体の口）、`terminal_turn.py`（端末からの1ターン）、`terminal_slots.py`（端末からのスロット操作）、`terminal_agent_stream.py`
+  - 後から届く応答: `runner_delivery.py`（Runner の結果の配信）、`pending_responses.py`（未読応答と通知の音を鳴らす1か所）、`pending_speech.py`
+  - ダッシュボードの操作: `dashboard_control.py`（ミュート・音量・マイク・セッション）、`notification_announcer.py`（外部通知の音と読み上げ）、`session_compaction.py`（会話の引き継ぎ）
+  - 見張り: `status_monitors.py`（利用枠・Wi-Fi・Bluetooth）
 - `services/agent/` は、共通の土台（スロット・セッション・システム指示・応答の整形）を直下に置き、CLI ごとの呼び出しを `providers/`、Runner を `runner/`、tmux の常駐を `tmux/`、端末の中継を `console/`、子エージェントの回答を `background/` に分ける。`providers/` は直下の共通の土台だけを使う。
 
 ## スロット切替の音声案内
