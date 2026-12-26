@@ -9,7 +9,11 @@ from pathlib import Path
 
 import pytest
 
-from argos.services.dashboard.server import DashboardServer, DashboardTlsConfig
+from argos.services.dashboard.server import DashboardServer
+from argos.services.dashboard.server_config import (
+    DashboardServerConfig,
+    DashboardTlsConfig,
+)
 from argos.services.dashboard.state import DashboardState
 from argos.services.dashboard.tls import ensure_self_signed_certificate
 
@@ -169,17 +173,11 @@ def test_self_signed_certificate_normalizes_host_san(
 
 def test_dashboard_serves_health_over_https(tmp_path: Path) -> None:
     """HTTPS有効時はTLS経由でダッシュボードへ接続できる。"""
-    server = DashboardServer(
-        DashboardState(),
-        "127.0.0.1",
-        0,
-        "secret",
-        tls=DashboardTlsConfig(
+    server = DashboardServer(DashboardState(), DashboardServerConfig("127.0.0.1", 0, "secret", tls=DashboardTlsConfig(
             is_enabled=True,
             certificate_path=tmp_path / "dashboard.crt",
             key_path=tmp_path / "dashboard.key",
-        ),
-    )
+        )))
     server.start()
     try:
         host, port = server.address

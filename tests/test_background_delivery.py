@@ -2,7 +2,6 @@
 
 from contextlib import nullcontext
 from unittest.mock import Mock
-from urllib.error import HTTPError
 
 import pytest
 from test_app import _patch_app, _settings
@@ -60,19 +59,16 @@ def test_background_auth_and_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-def test_background_http_and_old_peer(monkeypatch: pytest.MonkeyPatch) -> None:
-    """既存の認証付きturn経路を使い、旧版では安全に拒否する。"""
+def test_background_http_uses_turn_route(monkeypatch: pytest.MonkeyPatch) -> None:
+    """認証付きの turn の経路で子の回答を受け取り、通常のプロンプトとしては送らない。"""
     handler = FakeTerminalHandler([])
     server, base = _start_server(handler)
     try:
         url = (
             base + "/api/terminal/turn?input_mode=background&name=test&provider=claude"
         )
-        with pytest.raises(HTTPError) as error:
-            _request(url, method="POST", body=b"event", content_type="text/plain")
-        assert error.value.code == 503
         background = Mock(return_value=iter([{"event": "done", "text": "子の結果"}]))
-        monkeypatch.setattr(handler, "background_turn", background, raising=False)
+        monkeypatch.setattr(handler, "background_turn", background)
         with _request(
             url, method="POST", body=b"event", content_type="text/plain"
         ) as response:

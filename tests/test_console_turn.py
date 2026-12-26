@@ -77,14 +77,14 @@ def test_observe_http_handler(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_observe_http_no_fallback() -> None:
-    """未対応先で観測要求を通常のプロンプトとして誤送信しない。"""
+    """知らない入力方式や、文字でない観測要求を、通常のプロンプトとして誤送信しない。"""
     handler = FakeTerminalHandler([])
     server, base = _start_server(handler)
     try:
-        for query, status in [("observe", 503), ("unknown", 400)]:
+        for query, content_type in [("unknown", "text/plain"), ("observe", "audio/wav")]:
             with pytest.raises(HTTPError) as error:
-                _request(base + f"/api/terminal/turn?input_mode={query}", method="POST", body=b"sent", content_type="text/plain")
-            assert error.value.code == status
+                _request(base + f"/api/terminal/turn?input_mode={query}", method="POST", body=b"sent", content_type=content_type)
+            assert error.value.code == 400
         assert handler.received_text is None
     finally:
         server.stop()

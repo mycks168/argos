@@ -17,6 +17,10 @@ from argos.core.app import ArgosApp, _TerminalGateway
 from argos.services.agent.tmux.claude_client import ClaudeTmuxClient
 from argos.services.agent.tmux.claude_session import run_tmux
 from argos.services.dashboard.server import DashboardServer
+from argos.services.dashboard.server_config import (
+    DashboardHandlers,
+    DashboardServerConfig,
+)
 
 if TYPE_CHECKING:
     from playwright.sync_api import Page, Route
@@ -133,7 +137,7 @@ def test_browser_console(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, provid
     monkeypatch.setattr(app._speech, "synthesize_response_stream", lambda deltas, _key: (
         event for delta in deltas for event in [("text", delta), ("audio", audio)]))
     gateway = _TerminalGateway(app)
-    server = DashboardServer(app._dashboard_state, "127.0.0.1", 0, "browser-test-token", terminal_handler=gateway)
+    server = DashboardServer(app._dashboard_state, DashboardServerConfig("127.0.0.1", 0, "browser-test-token"), DashboardHandlers(terminal=gateway))
     server.start()
     base_url = f"http://127.0.0.1:{server.address[1]}"
     errors: list[str] = []

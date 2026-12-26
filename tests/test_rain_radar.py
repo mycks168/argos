@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from argos.services.dashboard.server import DashboardServer
+from argos.services.dashboard.server_config import DashboardServerConfig
 from argos.services.dashboard.state import DashboardState
 
 
@@ -27,7 +28,7 @@ def _load_rain_radar_module():
 def test_rain_radar_html_is_served():
     """ダッシュボードサーバーが /static/rain_radar.html を配信できることを確認する。"""
     state = DashboardState()
-    server = DashboardServer(state, "127.0.0.1", 0, "secret")
+    server = DashboardServer(state, DashboardServerConfig("127.0.0.1", 0, "secret"))
     server.start()
     base_url = f"http://{server.address[0]}:{server.address[1]}"
     try:

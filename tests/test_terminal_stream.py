@@ -101,7 +101,7 @@ def test_stream_relays_packets_and_returns_turn_events(monkeypatch):
         encoded.append(wav)
         return b"ogg"
 
-    monkeypatch.setattr("argos.services.dashboard.server.encode_wav_to_opus", fake_encode)
+    monkeypatch.setattr("argos.services.dashboard.terminal_events.encode_wav_to_opus", fake_encode)
     handler = StreamHandler()
     server, base_url = _start_server(handler)
     try:
@@ -158,8 +158,8 @@ def test_stream_reports_stt_unavailable_and_bad_start():
 
 
 def test_stream_requires_token_and_handler():
-    """トークンが違えば切り替えずに 401、ストリーミングに答えないハンドラなら 503 を返す。"""
-    for handler, token, status in ((StreamHandler(), "wrong", 401), (FakeTerminalHandler([]), "secret", 503)):
+    """トークンが違えば切り替えずに 401、端末 API の口がなければ 503 を返す。"""
+    for handler, token, status in ((StreamHandler(), "wrong", 401), (None, "secret", 503)):
         server, base_url = _start_server(handler)
         try:
             with pytest.raises(HTTPError) as exc:
@@ -378,16 +378,16 @@ def test_turn_ids_remember_recent_ids():
 
 def test_only_wav_audio_events_are_encoded_to_opus(monkeypatch):
     """音声を持たないイベントは ffmpeg に渡さず、そのまま返す。"""
-    from argos.services.dashboard.server import _encode_audio_event_to_opus
+    from argos.services.dashboard.terminal_events import encode_audio_event_to_opus
 
     def must_not_encode(wav: bytes) -> bytes:
         raise AssertionError("音声のないイベントを変換しようとしました")
 
-    monkeypatch.setattr("argos.services.dashboard.server.encode_wav_to_opus", must_not_encode)
+    monkeypatch.setattr("argos.services.dashboard.terminal_events.encode_wav_to_opus", must_not_encode)
     for event in (
         {"event": "text", "delta": "やあ"},
         {"event": "progress", "text": "見てみるね", "format": "wav", "url": "/api/terminal/progress-audio/x.wav"},
         {"event": "audio", "format": "opus", "data": "b2dn"},
         {"event": "done", "text": "どうも"},
     ):
-        assert _encode_audio_event_to_opus(event) is event
+        assert encode_audio_event_to_opus(event) is event
