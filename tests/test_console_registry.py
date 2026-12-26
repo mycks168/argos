@@ -31,6 +31,10 @@ from argos.services.agent.console.remote import RemoteConsole, remote_execution_
 from argos.services.agent.console.terminal_pty import TerminalChunk
 from argos.services.agent.tmux.transport import TerminalSize
 from argos.services.dashboard.server import DashboardServer
+from argos.services.dashboard.server_config import (
+    DashboardHandlers,
+    DashboardServerConfig,
+)
 from argos.services.dashboard.state import DashboardState
 
 
@@ -238,7 +242,7 @@ class ConsoleHandler:
 def test_console_http() -> None:
     """Bearer・Origin・JSON検証とエラーのHTTP対応を実サーバーで確認する。"""
     handler = ConsoleHandler()
-    server = DashboardServer(DashboardState(), "127.0.0.1", 0, "secret", terminal_handler=handler)
+    server = DashboardServer(DashboardState(), DashboardServerConfig("127.0.0.1", 0, "secret"), DashboardHandlers(terminal=handler))
     server.start()
     url = f"http://127.0.0.1:{server.address[1]}/api/terminal/console"
     payload = {"action": "open", "name": "試験", "provider": "claude", "columns": 80, "rows": 24}
@@ -268,7 +272,7 @@ def test_console_http() -> None:
 def test_remote_console_loopback() -> None:
     """モックHTTPではなく接続先ARGOSの同じAPIで全端末操作を往復する。"""
     handler = ConsoleHandler()
-    server = DashboardServer(DashboardState(), "127.0.0.1", 0, "server-only-token", terminal_handler=handler)
+    server = DashboardServer(DashboardState(), DashboardServerConfig("127.0.0.1", 0, "server-only-token"), DashboardHandlers(terminal=handler))
     server.start()
     slot = replace(_remote_slot(), remote_url=f"http://127.0.0.1:{server.address[1]}")
     try:

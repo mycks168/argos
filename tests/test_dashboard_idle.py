@@ -10,6 +10,7 @@ from urllib.request import urlopen
 import pytest
 
 from argos.services.dashboard.server import DashboardServer
+from argos.services.dashboard.server_config import DashboardServerConfig, DashboardView
 from argos.services.dashboard.state import DashboardState
 from argos.yaml_config import load_yaml_environment
 
@@ -25,7 +26,7 @@ def test_idle_url_from_yaml(tmp_path: Path) -> None:
 def test_idle_config_delivery(page: str) -> None:
     """全レイアウトに共通設定を渡し、URLからscriptタグを注入できない。"""
     url = 'https://display.test/?q=</script><script>alert(1)</script>'
-    server = DashboardServer(DashboardState(), "127.0.0.1", 0, "", screensaver_seconds=12.5, idle_url=url)
+    server = DashboardServer(DashboardState(), DashboardServerConfig("127.0.0.1", 0, "", view=DashboardView(screensaver_seconds=12.5, idle_url=url)))
     server.start()
     try:
         with urlopen(f"http://127.0.0.1:{server.address[1]}{page}", timeout=2) as response:

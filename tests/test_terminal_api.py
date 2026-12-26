@@ -20,6 +20,10 @@ from argos.config.agent_slot import AgentSlot
 from argos.config.settings import Settings
 from argos.core.app import ArgosApp, _TerminalGateway
 from argos.services.dashboard.server import DashboardServer
+from argos.services.dashboard.server_config import (
+    DashboardHandlers,
+    DashboardServerConfig,
+)
 from argos.services.dashboard.state import DashboardState
 
 
@@ -117,10 +121,36 @@ class FakeTerminalHandler:
         self.slot_provider = slot_provider
         yield from self._turn_events
 
+    def observe_turn(self, text, want_audio, slot_name, slot_provider):
+        """送信済み入力の回答はないものとして、受け取った引数だけを残す。"""
+        self.observe_request = (text, want_audio, slot_name, slot_provider)
+        yield {"event": "done", "text": ""}
+
+    def background_turn(self, event_id, want_audio, slot_name, slot_provider):
+        """子の回答はないものとして、受け取った引数だけを残す。"""
+        self.background_request = (event_id, want_audio, slot_name, slot_provider)
+        yield {"event": "done", "text": ""}
+
+    def claim_turn_id(self, turn_id):
+        """発話 ID はいつも新しいものとして受け取る。"""
+        return True
+
+    def open_stream_turn(self, turn_id, slot, send_event):
+        """ストリーミングは使わないテスト用なので、呼ばれたら失敗させる。"""
+        raise AssertionError("ストリーミングの発話は使わないテストです")
+
+    def console_request(self, command):
+        """端末表示の接続はないものとして扱う。"""
+        raise KeyError(command)
+
+    def close_console(self):
+        """閉じた回数を数える。"""
+        self.console_closes = getattr(self, "console_closes", 0) + 1
+
 
 def _start_server(handler: object, token: str = "secret") -> tuple[DashboardServer, str]:
     """端末ハンドラ付きのDashboardServerを起動しベースURLを返す。"""
-    server = DashboardServer(DashboardState(), "127.0.0.1", 0, token, terminal_handler=handler)
+    server = DashboardServer(DashboardState(), DashboardServerConfig("127.0.0.1", 0, token), DashboardHandlers(terminal=handler))
     server.start()
     base_url = f"http://{server.address[0]}:{server.address[1]}"
     return server, base_url
@@ -298,18 +328,6 @@ def test_terminal_slot_switch_streams_announcement_when_sse_is_accepted():
         server.stop()
 
 
-def test_terminal_slot_switch_returns_json_when_handler_cannot_stream():
-    """案内を返せない端末ハンドラでは、SSEを求められても従来のJSONを返す。"""
-    handler = FakeTerminalHandler([])
-    handler.switch_slot_events = None
-    server, base_url = _start_server(handler)
-    try:
-        with _request(base_url + "/api/terminal/slots/next", method="POST", body=b"", accept="text/event-stream") as response:
-            assert json.loads(response.read())["current"]["name"] == "次"
-    finally:
-        server.stop()
-
-
 def test_terminal_slot_switch_reports_failure_as_error_event():
     """切替の途中で失敗したら、errorイベントで知らせる。"""
     handler = FakeTerminalHandler([])
@@ -329,7 +347,7 @@ def test_terminal_slot_switch_reports_failure_as_error_event():
 
 def test_terminal_notices_stream_events_and_keepalive(monkeypatch):
     """通知ストリームは、知らせと生存確認を送り、切れたら受け口を外す。"""
-    monkeypatch.setattr("argos.services.dashboard.server.NOTICE_KEEPALIVE_SECONDS", 0.05)
+    monkeypatch.setattr("argos.services.dashboard.terminal_routes.NOTICE_KEEPALIVE_SECONDS", 0.05)
     handler = FakeTerminalHandler([])
     server, base_url = _start_server(handler)
     try:
@@ -358,8 +376,7 @@ def test_terminal_notices_require_token_and_handler():
         assert unauthorized.value.code == 401
     finally:
         server.stop()
-    handler.subscribe_notices = None
-    server, base_url = _start_server(handler)
+    server, base_url = _start_server(None)
     try:
         with pytest.raises(HTTPError) as unavailable:
             _request(base_url + "/api/terminal/notices")
@@ -472,7 +489,7 @@ def test_terminal_turn_rejects_empty_body():
 
 def test_terminal_endpoints_disabled_without_handler():
     """端末ハンドラ未設定なら503を返す。"""
-    server = DashboardServer(DashboardState(), "127.0.0.1", 0, "secret")
+    server = DashboardServer(DashboardState(), DashboardServerConfig("127.0.0.1", 0, "secret"))
     server.start()
     base_url = f"http://{server.address[0]}:{server.address[1]}"
     try:
@@ -1210,7 +1227,7 @@ def test_terminal_turn_accepts_opus_upload():
 
 def test_terminal_turn_accepts_browser_mp4_audio(monkeypatch):
     """Safariのaudio/mp4録音はWAVへ変換してから処理する。"""
-    monkeypatch.setattr("argos.services.dashboard.server.decode_audio_to_wav", lambda data: b"RIFF" + data)
+    monkeypatch.setattr("argos.services.dashboard.terminal_turn_routes.decode_audio_to_wav", lambda data: b"RIFF" + data)
     handler = FakeTerminalHandler([{"event": "done", "text": "OK"}])
     server, base_url = _start_server(handler)
     try:

@@ -9,19 +9,28 @@ import pytest
 import yaml
 
 from argos.services.dashboard import location as dashboard_location
-from argos.services.dashboard import server as dashboard_server
+from argos.services.dashboard import page_routes, settings_routes
 from argos.services.dashboard.dashboard_models import (
     NotificationLook,
     NotificationSpeech,
     OverlayContent,
 )
+from argos.services.dashboard.event_payloads import apply_event
 from argos.services.dashboard.location import (
     parse_gpsd_tpv,
     parse_nmea_location,
     parse_remote_location,
 )
-from argos.services.dashboard.server import DashboardServer, _apply_event
+from argos.services.dashboard.server import DashboardServer
+from argos.services.dashboard.server_config import (
+    DashboardHandlers,
+    DashboardServerConfig,
+    DashboardView,
+    LocationSource,
+    UploadStore,
+)
 from argos.services.dashboard.state import DashboardState
+from argos.services.dashboard.upload_routes import prune_uploads
 
 
 def _read_json(url, method="GET", payload=None, token=""):
@@ -222,11 +231,11 @@ def test_apply_event_supports_messages_status_and_clear():
     """外部APIから会話、状態、通知削除を更新できる。"""
     state = DashboardState()
 
-    _apply_event(state, {"type": "user_message", "text": "ユーザー発話"})
-    _apply_event(state, {"type": "agent_message", "text": "ARGOS返答"})
-    _apply_event(state, {"type": "status", "code": "thinking", "label": "考え中"})
+    apply_event(state, {"type": "user_message", "text": "ユーザー発話"})
+    apply_event(state, {"type": "agent_message", "text": "ARGOS返答"})
+    apply_event(state, {"type": "status", "code": "thinking", "label": "考え中"})
     state.add_notification("通知", "本文")
-    _apply_event(state, {"type": "clear_notifications"})
+    apply_event(state, {"type": "clear_notifications"})
 
     snapshot = state.snapshot()
     assert [message["role"] for message in snapshot["messages"]] == ["user", "assistant"]
@@ -237,7 +246,7 @@ def test_apply_event_supports_messages_status_and_clear():
 def test_apply_event_rejects_unknown_type():
     """未対応イベントはエラーにする。"""
     with pytest.raises(ValueError, match="未対応"):
-        _apply_event(DashboardState(), {"type": "unknown"})
+        apply_event(DashboardState(), {"type": "unknown"})
 
 
 def test_dashboard_server_serves_html_snapshot_and_authenticated_events(tmp_path):
@@ -245,9 +254,7 @@ def test_dashboard_server_serves_html_snapshot_and_authenticated_events(tmp_path
     state = DashboardState()
     snapshot_path = tmp_path / "camera-latest.jpg"
     snapshot_path.write_bytes(b"jpeg-data")
-    server = DashboardServer(
-        state, "127.0.0.1", 0, "secret", camera_snapshot_path=snapshot_path, screensaver_seconds=12.5, default_font_size="small"
-    )
+    server = DashboardServer(state, DashboardServerConfig("127.0.0.1", 0, "secret", camera_snapshot_path=snapshot_path, view=DashboardView(screensaver_seconds=12.5, default_font_size="small")))
     server.start()
     base_url = f"http://{server.address[0]}:{server.address[1]}"
     try:
@@ -520,7 +527,7 @@ def test_dashboard_control_api_calls_handler():
         calls.append(payload)
         return {"muted": payload["action"] == "mute", "volume": payload.get("volume", 90)}
 
-    server = DashboardServer(DashboardState(), "127.0.0.1", 0, "secret", control_handler=handle_control)
+    server = DashboardServer(DashboardState(), DashboardServerConfig("127.0.0.1", 0, "secret"), DashboardHandlers(control=handle_control))
     server.start()
     url = f"http://{server.address[0]}:{server.address[1]}/api/control"
     try:
@@ -538,17 +545,11 @@ def test_dashboard_settings_page_and_authenticated_config_api(tmp_path, monkeypa
     config_path = tmp_path / "config.yaml"
     config_path.write_text("audio:\n  output_volume: 70\n", encoding="utf-8")
     monkeypatch.setattr(
-        dashboard_server,
+        settings_routes,
         "list_audio_devices",
         lambda: {"inputs": [{"value": "mic", "label": "USBマイク"}], "outputs": []},
     )
-    server = DashboardServer(
-        DashboardState(),
-        "127.0.0.1",
-        0,
-        "secret",
-        config_path=config_path,
-    )
+    server = DashboardServer(DashboardState(), DashboardServerConfig("127.0.0.1", 0, "secret", config_path=config_path))
     server.start()
     base_url = f"http://{server.address[0]}:{server.address[1]}"
     try:
@@ -608,7 +609,7 @@ def test_dashboard_event_api_calls_handler():
     def handle_event(payload, response):
         calls.append((payload, response))
 
-    server = DashboardServer(DashboardState(), "127.0.0.1", 0, "secret", event_handler=handle_event)
+    server = DashboardServer(DashboardState(), DashboardServerConfig("127.0.0.1", 0, "secret"), DashboardHandlers(event=handle_event))
     server.start()
     url = f"http://{server.address[0]}:{server.address[1]}/api/events"
     try:
@@ -623,7 +624,7 @@ def test_dashboard_event_api_calls_handler():
 
 def test_dashboard_server_rejects_invalid_token():
     """外部イベントAPIはBearer認証なしで更新できない。"""
-    server = DashboardServer(DashboardState(), "127.0.0.1", 0, "secret")
+    server = DashboardServer(DashboardState(), DashboardServerConfig("127.0.0.1", 0, "secret"))
     server.start()
     url = f"http://{server.address[0]}:{server.address[1]}/api/events"
     try:
@@ -693,7 +694,7 @@ def test_apply_event_supports_overlay():
     state = DashboardState()
 
     # overlayイベントの適用 (target_slot 省略時は right)
-    _apply_event(state, {
+    apply_event(state, {
         "type": "overlay",
         "overlay_type": "markdown",
         "title": "タスクリスト",
@@ -711,7 +712,7 @@ def test_apply_event_supports_overlay():
     assert snapshot["slot_stacks"]["right"][-1]["type"] == "markdown"
 
     # target_slot="center" での overlay イベントの適用
-    _apply_event(state, {
+    apply_event(state, {
         "type": "overlay",
         "target_slot": "center",
         "overlay_type": "map",
@@ -722,7 +723,7 @@ def test_apply_event_supports_overlay():
     assert snapshot["slot_stacks"]["center"][-1]["type"] == "map"
 
     # replace_top 付きの overlay イベントは同じスロットの最前面を差し替える
-    _apply_event(state, {
+    apply_event(state, {
         "type": "overlay",
         "target_slot": "center",
         "overlay_type": "nav",
@@ -736,19 +737,19 @@ def test_apply_event_supports_overlay():
     assert snapshot["slot_stacks"]["center"][-1]["url"] == "/static/nav.html?zoom=14"
 
     # swap_slots イベントの適用
-    _apply_event(state, {"type": "swap_slots"})
+    apply_event(state, {"type": "swap_slots"})
     snapshot = state.snapshot()
     assert snapshot["slot_stacks"]["center"][-1]["type"] == "markdown"
     assert snapshot["slot_stacks"]["right"][-1]["type"] == "nav"
 
     # clear_overlay イベントの適用 (centerスロットをpop)
-    _apply_event(state, {"type": "clear_overlay", "target_slot": "center"})
+    apply_event(state, {"type": "clear_overlay", "target_slot": "center"})
     snapshot = state.snapshot()
     # centerは notifications が pop できないのでそのまま
     assert snapshot["slot_stacks"]["center"][-1]["type"] == "notifications"
 
     # clear_overlay イベントの適用 (rightスロットをpop)
-    _apply_event(state, {"type": "clear_overlay", "target_slot": "right"})
+    apply_event(state, {"type": "clear_overlay", "target_slot": "right"})
     snapshot = state.snapshot()
     assert snapshot["slot_stacks"]["right"][-1]["type"] == "conversation"  # 地図が消えてデフォルトに戻る
     assert snapshot["overlay"]["active"] is False
@@ -757,7 +758,7 @@ def test_apply_event_supports_overlay():
 def test_dashboard_server_serves_static_files():
     """/static/* 経由でパッケージ内の静的ファイルを返せる。"""
     state = DashboardState()
-    server = DashboardServer(state, "127.0.0.1", 0, "secret")
+    server = DashboardServer(state, DashboardServerConfig("127.0.0.1", 0, "secret"))
     server.start()
     base_url = f"http://{server.address[0]}:{server.address[1]}"
     try:
@@ -880,7 +881,7 @@ def test_dashboard_server_serves_location(monkeypatch, tmp_path):
         encoding="ascii",
     )
     state = DashboardState()
-    server = DashboardServer(state, "127.0.0.1", 0, "secret", gps_device_path=gps_file)
+    server = DashboardServer(state, DashboardServerConfig("127.0.0.1", 0, "secret", location=LocationSource(gps_device_path=gps_file)))
     server.start()
     base_url = f"http://{server.address[0]}:{server.address[1]}"
     try:
@@ -906,17 +907,9 @@ def test_dashboard_server_serves_remote_location(monkeypatch):
             "updated_at": "2026-06-12T12:34:56+09:00",
         }
 
-    monkeypatch.setattr(dashboard_server, "read_location", fake_read_location)
+    monkeypatch.setattr(page_routes, "read_location", fake_read_location)
     state = DashboardState()
-    server = DashboardServer(
-        state,
-        "127.0.0.1",
-        0,
-        "secret",
-        location_provider="remote",
-        remote_location_url="http://example.test/gps",
-        remote_location_timeout_seconds=1.5,
-    )
+    server = DashboardServer(state, DashboardServerConfig("127.0.0.1", 0, "secret", location=LocationSource(provider="remote", remote_url="http://example.test/gps", remote_timeout_seconds=1.5)))
     server.start()
     base_url = f"http://{server.address[0]}:{server.address[1]}"
     try:
@@ -958,7 +951,7 @@ def test_dashboard_state_toast_display_keeps_center_alert_inactive():
 def test_apply_event_notification_supports_center_and_clear():
     """通知イベントの display=center と clear_center_alert を扱える。"""
     state = DashboardState()
-    _apply_event(state, {
+    apply_event(state, {
         "type": "notification",
         "title": "全員集合",
         "text": "リビングへ",
@@ -968,7 +961,7 @@ def test_apply_event_notification_supports_center_and_clear():
     })
     assert state.snapshot()["center_alert"]["active"] is True
 
-    _apply_event(state, {"type": "clear_center_alert"})
+    apply_event(state, {"type": "clear_center_alert"})
     assert state.snapshot()["center_alert"]["active"] is False
 
 
@@ -976,19 +969,17 @@ def test_apply_event_notification_rejects_invalid_display_and_duration():
     """不正な display や負の duration_seconds は拒否する。"""
     state = DashboardState()
     with pytest.raises(ValueError):
-        _apply_event(state, {"type": "notification", "title": "x", "display": "banner"})
+        apply_event(state, {"type": "notification", "title": "x", "display": "banner"})
     with pytest.raises(ValueError):
-        _apply_event(state, {"type": "notification", "title": "x", "duration_seconds": -1})
+        apply_event(state, {"type": "notification", "title": "x", "duration_seconds": -1})
     with pytest.raises(ValueError):
-        _apply_event(state, {"type": "notification", "title": "x", "duration_seconds": "soon"})
+        apply_event(state, {"type": "notification", "title": "x", "duration_seconds": "soon"})
 
 
 def test_dashboard_upload_stores_and_serves_image(tmp_path):
     """通知画像をアップロードして保存・配信できる。"""
     upload_dir = tmp_path / "uploads"
-    server = DashboardServer(
-        DashboardState(), "127.0.0.1", 0, "secret", upload_dir=upload_dir, upload_keep=2
-    )
+    server = DashboardServer(DashboardState(), DashboardServerConfig("127.0.0.1", 0, "secret", uploads=UploadStore(directory=upload_dir, keep=2)))
     server.start()
     base_url = f"http://{server.address[0]}:{server.address[1]}"
     try:
@@ -1020,9 +1011,7 @@ def test_dashboard_upload_stores_and_serves_image(tmp_path):
 
 def test_dashboard_upload_requires_token_and_valid_type(tmp_path):
     """アップロードはBearer認証と画像MIMEを必須とする。"""
-    server = DashboardServer(
-        DashboardState(), "127.0.0.1", 0, "secret", upload_dir=tmp_path / "uploads"
-    )
+    server = DashboardServer(DashboardState(), DashboardServerConfig("127.0.0.1", 0, "secret", uploads=UploadStore(directory=tmp_path / "uploads")))
     server.start()
     url = f"http://{server.address[0]}:{server.address[1]}/api/uploads"
     try:
@@ -1058,14 +1047,14 @@ def test_prune_uploads_keeps_newest(tmp_path):
         path = tmp_path / f"{index}.jpg"
         path.write_bytes(b"data")
         os.utime(path, (index, index))
-    dashboard_server._prune_uploads(tmp_path, keep=2)
+    prune_uploads(tmp_path, keep=2)
     remaining = sorted(p.name for p in tmp_path.iterdir())
     assert remaining == ["2.jpg", "3.jpg"]
 
 
 def test_dashboard_view_key_guards_read_endpoints():
     """閲覧キー設定時は画面・状態・SSEなど閲覧系に認証を要求する。"""
-    server = DashboardServer(DashboardState(), "127.0.0.1", 0, "secret", view_key="viewkey")
+    server = DashboardServer(DashboardState(), DashboardServerConfig("127.0.0.1", 0, "secret", view=DashboardView(view_key="viewkey")))
     server.start()
     base_url = f"http://{server.address[0]}:{server.address[1]}"
     try:
@@ -1112,7 +1101,7 @@ def test_dashboard_view_key_guards_read_endpoints():
 
 def test_dashboard_without_view_key_stays_open():
     """閲覧キー未設定なら従来通り認証なしで閲覧できる。"""
-    server = DashboardServer(DashboardState(), "127.0.0.1", 0, "secret")
+    server = DashboardServer(DashboardState(), DashboardServerConfig("127.0.0.1", 0, "secret"))
     server.start()
     base_url = f"http://{server.address[0]}:{server.address[1]}"
     try:
@@ -1138,7 +1127,7 @@ def test_dashboard_without_view_key_stays_open():
 )
 def test_dashboard_root_layout_query_overrides_cookie(path, cookie, layout):
     """?layout=で指定したレイアウトがCookieより優先される。不明な値は無視してCookieと既定値に従う。"""
-    server = DashboardServer(DashboardState(), "127.0.0.1", 0, "secret")
+    server = DashboardServer(DashboardState(), DashboardServerConfig("127.0.0.1", 0, "secret"))
     server.start()
     try:
         request = Request(f"http://{server.address[0]}:{server.address[1]}{path}", headers={"Cookie": cookie} if cookie else {})
@@ -1151,7 +1140,7 @@ def test_dashboard_root_layout_query_overrides_cookie(path, cookie, layout):
 
 def test_dashboard_root_layout_query_grid_redirects():
     """?layout=gridはGrid表示へ転送する。"""
-    server = DashboardServer(DashboardState(), "127.0.0.1", 0, "secret")
+    server = DashboardServer(DashboardState(), DashboardServerConfig("127.0.0.1", 0, "secret"))
     server.start()
     try:
         connection = HTTPConnection(*server.address, timeout=2)
@@ -1176,7 +1165,7 @@ def test_dashboard_root_layout_query_grid_redirects():
 def test_saved_layout_survives_server_restart(cookie, hint, explicit, expected):
     """再起動しても手動選択を復元し、自動配置は未選択時だけ使う。"""
     for _ in range(2):
-        server = DashboardServer(DashboardState(), "127.0.0.1", 0, "secret")
+        server = DashboardServer(DashboardState(), DashboardServerConfig("127.0.0.1", 0, "secret"))
         server.start()
         try:
             connection = HTTPConnection(*server.address, timeout=2)
@@ -1196,8 +1185,8 @@ def test_saved_layout_survives_server_restart(cookie, hint, explicit, expected):
 @pytest.mark.parametrize("seconds, expected", [(None, "8.0"), (12.5, "12.5"), (0, "0")])
 def test_dashboard_injects_sp_notice_seconds(seconds, expected):
     """SP表示で通知欄を自動で開く秒数を、設定値のまま画面へ埋め込む（未指定は8秒、0は無効）。"""
-    kwargs = {} if seconds is None else {"sp_notice_seconds": seconds}
-    server = DashboardServer(DashboardState(), "127.0.0.1", 0, "secret", **kwargs)
+    view = DashboardView() if seconds is None else DashboardView(sp_notice_seconds=seconds)
+    server = DashboardServer(DashboardState(), DashboardServerConfig("127.0.0.1", 0, "secret", view=view))
     server.start()
     try:
         with urlopen(f"http://{server.address[0]}:{server.address[1]}/sp", timeout=2) as response:
@@ -1210,7 +1199,7 @@ def test_dashboard_injects_sp_notice_seconds(seconds, expected):
 
 def test_dashboard_sp_notice_popup_is_wired_only_for_sp_layout():
     """通知欄の自動表示は、SP表示のときだけ呼び出し、利用者の操作で自動では閉じなくする。"""
-    server = DashboardServer(DashboardState(), "127.0.0.1", 0, "secret")
+    server = DashboardServer(DashboardState(), DashboardServerConfig("127.0.0.1", 0, "secret"))
     server.start()
     try:
         with urlopen(f"http://{server.address[0]}:{server.address[1]}/static/sp_notice_popup.js", timeout=2) as response:
@@ -1313,7 +1302,7 @@ def test_config_save_reports_runner_restart_for_agent_settings(tmp_path):
     """エージェント関係の設定を変えたら、エージェントランナーの再起動も必要だと知らせる。"""
     config_path = tmp_path / "config.yaml"
     config_path.write_text("agents:\n  codex:\n    model: old\naudio:\n  output_volume: 70\n", encoding="utf-8")
-    server = DashboardServer(DashboardState(), "127.0.0.1", 0, "secret", config_path=config_path)
+    server = DashboardServer(DashboardState(), DashboardServerConfig("127.0.0.1", 0, "secret", config_path=config_path))
     server.start()
     base_url = f"http://{server.address[0]}:{server.address[1]}"
     try:
@@ -1356,10 +1345,10 @@ def test_clear_overlay_all_layers_removes_stacked_overlays():
     for title in ("1枚目", "2枚目"):
         state.push_overlay("center", OverlayContent("html", title, url="/static/rain_radar.html"))
         state.push_overlay("right", OverlayContent("markdown", title, content="x"))
-    _apply_event(state, {"type": "clear_overlay", "target_slot": "center"})
+    apply_event(state, {"type": "clear_overlay", "target_slot": "center"})
     assert state.snapshot()["slot_stacks"]["center"][-1]["title"] == "1枚目"
 
-    _apply_event(state, {"type": "clear_overlay", "target_slot": "all", "all_layers": True})
+    apply_event(state, {"type": "clear_overlay", "target_slot": "all", "all_layers": True})
     snapshot = state.snapshot()
     assert len(snapshot["slot_stacks"]["center"]) == 1
     assert len(snapshot["slot_stacks"]["right"]) == 1
@@ -1368,7 +1357,7 @@ def test_clear_overlay_all_layers_removes_stacked_overlays():
     # all_layers は真偽値の true だけ受け付ける（文字列は一番上だけ消す扱い）。
     for title in ("1枚目", "2枚目"):
         state.push_overlay("center", OverlayContent("html", title, url="/x"))
-    _apply_event(state, {"type": "clear_overlay", "target_slot": "center", "all_layers": "yes"})
+    apply_event(state, {"type": "clear_overlay", "target_slot": "center", "all_layers": "yes"})
     assert state.snapshot()["slot_stacks"]["center"][-1]["title"] == "1枚目"
 
 

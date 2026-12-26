@@ -15,7 +15,7 @@ import threading
 import time
 import wave
 from collections import OrderedDict
-from collections.abc import Callable, Generator, Iterable, Iterator
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
@@ -85,26 +85,34 @@ from argos.services.agent.console.protocol import (
     ObservedTerminalInput,
     split_terminal_input,
 )
+from argos.services.agent.conversation_store import ConversationStore
 from argos.services.agent.runner.client import RunnerSlotBusyError
 from argos.services.agent.usage import AgentUsageProvider
 from argos.services.android_notice.rules import parse_apps, parse_mute_rules
 from argos.services.android_notice.summarizer import OllamaSummarizer
 from argos.services.audio.volume_state import AudioStateStore
 from argos.services.auth.access_gate import AuthGate
+from argos.services.auth.face_auth import FaceAuthVerifier
+from argos.services.auth.security_alert import SecurityAlertDispatcher
 from argos.services.bluetooth.chime import (
     BluetoothConnectionChime,
     build_bluetooth_chime,
 )
 from argos.services.bluetooth.devices import read_connected_bluetooth_types
-from argos.services.agent.conversation_store import ConversationStore
 from argos.services.dashboard.dashboard_models import NotificationSpeech
-from argos.services.dashboard.server import DashboardServer, DashboardTlsConfig
+from argos.services.dashboard.server import DashboardServer
+from argos.services.dashboard.server_config import (
+    DashboardHandlers,
+    DashboardServerConfig,
+    DashboardTlsConfig,
+    DashboardView,
+    LocationSource,
+    UploadStore,
+)
 from argos.services.dashboard.state import DashboardState
-from argos.services.auth.face_auth import FaceAuthVerifier
 from argos.services.greeting import GreetingManager
 from argos.services.network import read_wifi_status
 from argos.services.notice_speech import PhraseStore
-from argos.services.auth.security_alert import SecurityAlertDispatcher
 from argos.services.startup import build_alarm_sound, build_startup_chime
 from argos.services.stt.ack_options import build_start_options
 from argos.services.stt.debug_recording import save_debug_recording
@@ -611,35 +619,44 @@ class ArgosApp:
         """設定に応じてHDMIダッシュボードサーバーを作成する。"""
         if not settings.dashboard.enabled:
             return None
-        return DashboardServer(
-            state=self._dashboard_state,
-            host=settings.dashboard.host,
-            port=settings.dashboard.port,
-            token=settings.dashboard.token,
-            view_key=settings.dashboard.view_key,
-            tls=DashboardTlsConfig(
-                is_enabled=settings.dashboard.ssl,
-                certificate_path=Path(settings.dashboard.ssl_cert_path),
-                key_path=Path(settings.dashboard.ssl_key_path),
+        dashboard = settings.dashboard
+        config = DashboardServerConfig(
+            host=dashboard.host,
+            port=dashboard.port,
+            token=dashboard.token,
+            view=DashboardView(
+                view_key=dashboard.view_key,
+                screensaver_seconds=dashboard.screensaver_seconds,
+                sp_notice_seconds=dashboard.sp_notice_seconds,
+                default_font_size=dashboard.default_font_size,
+                default_layout=dashboard.default_layout,
+                idle_url=dashboard.idle_url,
+            ),
+            location=LocationSource(
+                provider=settings.location_provider,
+                remote_url=settings.remote_location.url,
+                remote_timeout_seconds=settings.remote_location.timeout_seconds,
+                remote_token=settings.remote_location.token,
+            ),
+            uploads=UploadStore(
+                directory=Path(dashboard.upload_dir).expanduser(),
+                max_bytes=dashboard.upload_max_bytes,
+                keep=dashboard.upload_keep,
             ),
             camera_snapshot_path=Path(settings.camera_snapshot_path).expanduser(),
-            screensaver_seconds=settings.dashboard.screensaver_seconds,
-            idle_url=settings.dashboard.idle_url,
-            sp_notice_seconds=settings.dashboard.sp_notice_seconds,
-            default_font_size=settings.dashboard.default_font_size,
-            default_layout=settings.dashboard.default_layout,
-            location_provider=settings.location_provider,
-            remote_location_url=settings.remote_location.url,
-            remote_location_timeout_seconds=settings.remote_location.timeout_seconds,
-            remote_location_token=settings.remote_location.token,
-            upload_dir=Path(settings.dashboard.upload_dir).expanduser(),
-            upload_max_bytes=settings.dashboard.upload_max_bytes,
-            upload_keep=settings.dashboard.upload_keep,
-            control_handler=self._handle_dashboard_control,
-            event_handler=self._handle_dashboard_event,
-            terminal_handler=_TerminalGateway(self),
             config_path=default_config_path(),
+            tls=DashboardTlsConfig(
+                is_enabled=dashboard.ssl,
+                certificate_path=Path(dashboard.ssl_cert_path),
+                key_path=Path(dashboard.ssl_key_path),
+            ),
         )
+        handlers = DashboardHandlers(
+            control=self._handle_dashboard_control,
+            event=self._handle_dashboard_event,
+            terminal=_TerminalGateway(self),
+        )
+        return DashboardServer(self._dashboard_state, config, handlers)
 
     def run(self) -> None:
         """ARGOS を起動し、終了シグナルまで待機する。"""
@@ -1998,7 +2015,7 @@ class ArgosApp:
                 return
             yield from self._agent.ask_stream(prompt)
 
-    def _handle_dashboard_control(self, payload: dict[str, object]) -> dict[str, object]:
+    def _handle_dashboard_control(self, payload: Mapping[str, object]) -> dict[str, object]:
         """ダッシュボードからの操作をARGOS本体へ反映する。"""
         action = str(payload.get("action", ""))
         if self._handle_dashboard_audio_control(action, payload):
@@ -2039,7 +2056,7 @@ class ArgosApp:
             raise ValueError(f"未対応の操作です: {action}")
         return self._dashboard_audio_control_state()
 
-    def _handle_dashboard_audio_control(self, action: str, payload: dict[str, object]) -> bool:
+    def _handle_dashboard_audio_control(self, action: str, payload: Mapping[str, object]) -> bool:
         """音声関連のダッシュボード操作を反映し、処理済みか返す。"""
         if action == "mute":
             self._set_muted(True)
@@ -2065,7 +2082,7 @@ class ArgosApp:
             "microphone_enabled": self._is_microphone_enabled(),
         }
 
-    def _handle_dashboard_event(self, payload: dict[str, object], response: dict[str, object]) -> None:
+    def _handle_dashboard_event(self, payload: Mapping[str, object], response: Mapping[str, object]) -> None:
         """外部表示イベントに応じて通知音や読み上げを行う。"""
         if payload.get("type") != "notification":
             return

@@ -819,15 +819,15 @@ def test_dashboard_notification_sound_alarm_or_chime(monkeypatch):
 @pytest.mark.parametrize("speak", [True, False])
 def test_dashboard_notification_with_speak_is_read_once(monkeypatch, speak):
     """speak を指定した外部通知は、通知の読み上げ係には渡しても読まれない（外部通知の処理だけが読む）。"""
-    from argos.services.dashboard.server import _apply_event
+    from argos.services.dashboard.event_payloads import apply_event
     from argos.services.notice_speech import build_plan
 
     _patch_app(monkeypatch)
     app = ArgosApp(_settings())
     seen = []
     app._dashboard_state.add_notification_listener(seen.append)
-    _apply_event(app._dashboard_state, {"type": "notification", "title": "終わったよ", "source": "タイマー", "speak": speak})
-    _apply_event(app._dashboard_state, {"type": "notification", "title": "お知らせ", "source": "外部"})
+    apply_event(app._dashboard_state, {"type": "notification", "title": "終わったよ", "source": "タイマー", "speak": speak})
+    apply_event(app._dashboard_state, {"type": "notification", "title": "お知らせ", "source": "外部"})
     assert seen[0]["sender_speaks"] is True and build_plan(seen[0]) is None
     assert "sender_speaks" not in seen[1] and build_plan(seen[1]) is not None
     assert any(item["title"] == "終わったよ" for item in app._dashboard_state.snapshot()["notifications"])
