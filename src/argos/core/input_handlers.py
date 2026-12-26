@@ -16,6 +16,21 @@ from argos.hardware.input_profiles import ProfileInput
 VOLUME_SAVE_DELAY_SECONDS = 1.0
 
 
+class InputOwner:
+    """いまの録音を始めた製品別入力の機器。その機器だけが録音を止められるようにする。
+
+    本体や Bluetooth の PTT で録音を始めたときは、どの機器のものでもない（None）。
+    """
+
+    def __init__(self) -> None:
+        """どの機器も録音していない状態で始める。"""
+        self.identity: str | None = None
+
+    def clear(self) -> None:
+        """録音を始めた機器を忘れる。"""
+        self.identity = None
+
+
 @dataclass(frozen=True)
 class InputActions:
     """入力機器の操作を受け取る ARGOS 側の操作。"""
@@ -33,13 +48,13 @@ class InputActions:
 class ProfileInputs:
     """製品別入力をまとめて見張り、録音はそれを始めた機器だけが止められるようにする。"""
 
-    def __init__(self, actions: InputActions, timing: DoubleClickTiming) -> None:
-        """ARGOS 側の操作と、2回押しの判定時間を受け取る。"""
+    def __init__(self, actions: InputActions, timing: DoubleClickTiming, owner: InputOwner) -> None:
+        """ARGOS 側の操作と、2回押しの判定時間と、録音を始めた機器の記録を受け取る。"""
         self._actions = actions
         self._timing = timing
         self._buttons: dict[str, ButtonPtt] = {}
         self._inputs: list[ProfileInput] = []
-        self.recording_owner: str | None = None
+        self._owner = owner
 
     def start(self, profiles: Iterable[InputProfile], shutdown: threading.Event) -> None:
         """製品ID別の設定で、USB・Bluetooth共通の入力監視を起動する。"""
@@ -77,15 +92,15 @@ class ProfileInputs:
                 return
             self._actions.press()
             if self._actions.is_recording():
-                self.recording_owner = identity
-        elif self.recording_owner == identity:
-            self.recording_owner = None
+                self._owner.identity = identity
+        elif self._owner.identity == identity:
+            self._owner.clear()
             self._actions.release()
 
     def cancel_record(self, identity: str) -> None:
         """その機器で始めた録音だけを取り消す。"""
-        if self.recording_owner == identity:
-            self.recording_owner = None
+        if self._owner.identity == identity:
+            self._owner.clear()
             self._actions.cancel()
 
     def disconnected(self, identity: str) -> None:

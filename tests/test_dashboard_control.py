@@ -168,3 +168,16 @@ def test_notification_waits_for_playing_audio(monkeypatch, capsys):
     app._notification_announcer.announce({"type": "notification", "title": "予定", "speak": True})
 
     assert "予定" in capsys.readouterr().out
+
+
+def test_ptt_release_is_ignored_while_microphone_is_off(monkeypatch):
+    """マイクを止めている間は、PTT を離しても処理を始めない。"""
+    app = _app(monkeypatch)
+    app._dashboard_control.set_microphone_enabled(False)
+    started = []
+    monkeypatch.setattr(app, "_start_worker", started.append)
+
+    app._ptt.release()
+
+    assert started == []
+    assert app._dashboard_state.status_code() == "ready"

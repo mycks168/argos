@@ -117,7 +117,7 @@ def test_ptt_press_streams_recording(monkeypatch):
     utterance = FakeUtterance()
     app = _app(monkeypatch, utterance)
 
-    app._on_ptt_press()
+    app._ptt.press()
 
     assert app._stt_stream.opened[0][0] == 16000
     submitted: list[str] = []
@@ -133,7 +133,7 @@ def test_ptt_press_without_stream_uses_plain_start(monkeypatch):
     _patch_app(monkeypatch)
     app = ArgosApp(_settings())
 
-    app._on_ptt_press()
+    app._ptt.press()
 
     assert app._recorder.started is True
 
@@ -142,7 +142,7 @@ def test_process_recording_uses_stream_transcript_and_ack(monkeypatch, capsys):
     """ストリーミングの文字起こしをエージェントへ渡し、最初の返事を読み上げる。"""
     utterance = FakeUtterance()
     app = _app(monkeypatch, utterance)
-    app._on_ptt_press()
+    app._ptt.press()
 
     app._voice_turn.process_recording()
 
@@ -162,7 +162,7 @@ def test_process_recording_falls_back_to_wav_when_stream_fails(monkeypatch, caps
     """ストリーミングで失敗したら、録音ファイルで文字起こしし、従来の開始フレーズにする。"""
     utterance = FakeUtterance(error=SttStreamError("down"))
     app = _app(monkeypatch, utterance)
-    app._on_ptt_press()
+    app._ptt.press()
 
     app._voice_turn.process_recording()
 
@@ -176,7 +176,7 @@ def test_process_recording_falls_back_to_wav_when_stream_fails(monkeypatch, caps
 def test_process_recording_without_ack_uses_default_phrase(monkeypatch, capsys):
     """最初の返事が来なければ、従来の開始フレーズを読み上げる。"""
     app = _app(monkeypatch, FakeUtterance(ack=None))
-    app._on_ptt_press()
+    app._ptt.press()
 
     app._voice_turn.process_recording()
 
@@ -189,7 +189,7 @@ def test_process_recording_discards_stream_when_stop_fails(monkeypatch):
     """録音の停止に失敗しても、送りかけの発話を閉じる。"""
     utterance = FakeUtterance()
     app = _app(monkeypatch, utterance)
-    app._on_ptt_press()
+    app._ptt.press()
 
     def broken_stop():
         """録音の停止に失敗する。"""
@@ -207,11 +207,11 @@ def test_cancel_discards_stream(monkeypatch):
     """キャンセルやマイクOFFで、送りかけの発話を閉じる。"""
     first, second = FakeUtterance(), FakeUtterance()
     app = _app(monkeypatch, first, second)
-    app._on_ptt_press()
-    app._on_cancel()
+    app._ptt.press()
+    app._ptt.cancel()
     assert first.closed
 
-    app._on_ptt_press()
+    app._ptt.press()
     app._dashboard_control.set_microphone_enabled(False)
     assert second.closed
 
@@ -353,7 +353,7 @@ def test_ptt_during_wakeword_recording_skips_verification(monkeypatch, tmp_path)
     app = _listening_app_with_verify(monkeypatch, "wakeword")
     assert app._wakeword.on_detected() is True
 
-    app._on_ptt_press()
+    app._ptt.press()
 
     assert app._backchannel_gate.can_play()
     wav_path = tmp_path / "wake.wav"
@@ -446,12 +446,12 @@ def test_debug_recording_is_saved_when_configured(monkeypatch, tmp_path):
         lambda output_dir, wav_path, summary, kind: saved.append((output_dir, wav_path, summary, kind)),
     )
     app = _app(monkeypatch, FakeUtterance())
-    app._on_ptt_press()
+    app._ptt.press()
     app._voice_turn.process_recording()
     assert saved == []
 
     app = _app(monkeypatch, FakeUtterance(), stt_gateway_debug_recording_dir=str(tmp_path))
-    app._on_ptt_press()
+    app._ptt.press()
     app._voice_turn.process_recording()
     assert saved[0][0] == str(tmp_path)
     assert saved[0][1] == "/tmp/u.wav"

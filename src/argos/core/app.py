@@ -47,7 +47,12 @@ from argos.core.backchannel_gate import BackchannelGate, prewarm_backchannel
 from argos.core.backchannel_player import BackchannelPlayer, BackchannelVoice
 from argos.core.dashboard_control import ControlHooks, ControlParts, DashboardControl
 from argos.core.fast_route import FastRoute, FastRouteParts, LocalTurns
-from argos.core.input_handlers import InputActions, ProfileInputs, VolumeSaveDebouncer
+from argos.core.input_handlers import (
+    InputActions,
+    InputOwner,
+    ProfileInputs,
+    VolumeSaveDebouncer,
+)
 from argos.core.notice_speaker import (
     BUSY_STATUS_CODES,
     CONVERSATION_STATUS_CODES,
@@ -60,6 +65,7 @@ from argos.core.notification_announcer import AnnouncementOutputs, NotificationA
 from argos.core.pending_responses import PendingResponseParts, PendingResponses
 from argos.core.pending_speech import PendingSlotSpeech
 from argos.core.periodic_monitor import PeriodicMonitor
+from argos.core.ptt_controller import PttController, PttHooks, PttParts
 from argos.core.runner_delivery import (
     DeliveryPorts,
     RunnerDeliveryMonitor,
@@ -69,7 +75,8 @@ from argos.core.runner_delivery import (
 )
 from argos.core.session_compaction import SessionCompaction
 from argos.core.slot_announcer import SlotAnnouncer
-from argos.core.slot_lookup import previous_cycle_slot, slot_model, usage_provider
+from argos.core.slot_cycling import SlotCycler, SlotCyclerParts, SlotSwitchAnnouncement
+from argos.core.slot_lookup import slot_model, usage_provider
 from argos.core.speech_controller import SpeechController, SpeechOutputs
 from argos.core.speech_route import SpeechRoute, TerminalNoticeHub
 from argos.core.speech_synthesis import SlotVoices, SpeechSynthesizer, TtsEngines
@@ -208,18 +215,16 @@ class ArgosApp:
         self._auth = build_auth_gate(settings)
         self._face_auth = FaceAuthVerifier.from_settings(settings.auth)
         self._security_alert = SecurityAlertDispatcher(settings.auth.alert_command)
-        self._button = self._create_ptt_button(settings)
-        self._bluetooth_button = self._create_ptt_button(settings)
         self._status = StatusController(self._dashboard_state, self._auth.is_authenticated)
 
     def _create_ptt_button(self, settings: Settings) -> ButtonPtt:
         """押す・離す・2回押し・取り消しを ARGOS の操作につないだ PTT ボタンを作る。"""
         return ButtonPtt(
             PttHandlers(
-                on_press=self._on_ptt_press,
-                on_release=self._on_ptt_release,
-                on_double_click=self._on_double_click,
-                on_cancel=self._on_cancel,
+                on_press=self._ptt.press,
+                on_release=self._ptt.release,
+                on_double_click=self._slot_cycler.next_slot,
+                on_cancel=self._ptt.cancel,
             ),
             should_record_short_press=self._is_auth_locked,
             timing=settings.ptt.double_click,
@@ -247,7 +252,6 @@ class ArgosApp:
         is_muted = bool(self._saved_audio_state.muted)
         self._speech.set_muted(is_muted)
         self._dashboard_state.set_audio_muted(is_muted)
-        self._slot_announcer = SlotAnnouncer(self._announce_slot_switch)
         self._backchannel_gate = BackchannelGate(settings, self._speech, self._audio, self._flags, self._dashboard_state)
         self._backchannel = BackchannelPlayer(
             voice=BackchannelVoice(
@@ -275,6 +279,9 @@ class ArgosApp:
                 route=self._speech_route,
                 notices=self._terminal_notices,
             )
+        )
+        self._slot_announcer = SlotAnnouncer(
+            SlotSwitchAnnouncement(self._speech, self._shutdown, self._pending_responses.start).announce
         )
         self._runner_delivery = RunnerResultDelivery(
             DeliveryPorts(
@@ -412,22 +419,55 @@ class ArgosApp:
         self._gpio: GpioPttInput | None = None
         self._bluetooth_media: BluetoothMediaInput | None = None
         self._input_profiles = input_profiles_with_legacy_knob(settings)
-        self._profile_inputs = ProfileInputs(
-            InputActions(
-                press=self._on_ptt_press,
-                release=self._on_ptt_release,
-                cancel=self._on_cancel,
-                next_slot=self._on_double_click,
-                previous_slot=self._on_previous_slot,
-                change_volume=self._on_knob_volume,
-                is_recording=self._is_ptt_recording,
-                is_auth_locked=self._is_auth_locked,
-            ),
-            settings.ptt.double_click,
-        )
         # ノブで回した音量は、回し終わってからまとめて保存し、書き込み回数を減らす。
         self._volume_saver = VolumeSaveDebouncer(self._dashboard_control.save_audio_state)
         self._wakeword = self._create_wakeword_flow(settings)
+        self._init_ptt(settings)
+
+    def _init_ptt(self, settings: Settings) -> None:
+        """PTT の操作・スロットの巡回と、本体・Bluetooth・製品別の入力を作る。"""
+        self._input_owner = InputOwner()
+        self._ptt = PttController(
+            PttParts(
+                settings=settings,
+                speech_route=self._speech_route,
+                dashboard=self._dashboard_state,
+                status=self._status,
+                auth=self._auth_coord,
+                flags=self._flags,
+                recorder=self._recorder,
+                utterance_streams=self._utterance_streams,
+                owner=self._input_owner,
+            ),
+            PttHooks(
+                is_microphone_enabled=self._dashboard_control.is_microphone_enabled,
+                disarm_followup=self._wakeword.disarm_followup,
+                cancel_active_audio=self._cancel_active_audio,
+                start_processing=lambda: self._start_worker(self._voice_turn.process_recording),
+                set_ready_or_locked=self._set_ready_or_locked,
+            ),
+        )
+        self._slot_cycler = SlotCycler(
+            SlotCyclerParts(settings, self._agent, self._speech_route, self._slot_announcer, self._audio),
+            self._sync_agent_display,
+            self._set_ready_or_locked,
+        )
+        self._button = self._create_ptt_button(settings)
+        self._bluetooth_button = self._create_ptt_button(settings)
+        self._profile_inputs = ProfileInputs(
+            InputActions(
+                press=self._ptt.press,
+                release=self._ptt.release,
+                cancel=self._ptt.cancel,
+                next_slot=self._slot_cycler.next_slot,
+                previous_slot=self._slot_cycler.previous_slot,
+                change_volume=self._on_knob_volume,
+                is_recording=self._ptt.is_recording,
+                is_auth_locked=self._is_auth_locked,
+            ),
+            settings.ptt.double_click,
+            self._input_owner,
+        )
 
     def _create_wakeword_flow(self, settings: Settings) -> WakewordFlow:
         """ウェイクワードの検知から会話へ渡すまでの流れを作る。"""
@@ -555,8 +595,8 @@ class ArgosApp:
                 MediaButtonHandlers(
                     on_press=self._bluetooth_button.handle_press,
                     on_release=self._bluetooth_button.handle_release,
-                    on_next=self._on_double_click,
-                    on_previous=self._on_previous_slot,
+                    on_next=self._slot_cycler.next_slot,
+                    on_previous=self._slot_cycler.previous_slot,
                     on_cancel=self._bluetooth_button.cancel,
                 ),
                 self._shutdown,
@@ -681,111 +721,11 @@ class ArgosApp:
         except Exception:
             log.exception("Bluetoothボタンの%s音を再生できませんでした", "接続" if connected else "切断")
 
-    def _on_ptt_press(self) -> None:
-        """PTT 押下時に録音を開始する。"""
-        self._speech_route.use_mothership()
-        self._profile_inputs.recording_owner = None
-        if not self._dashboard_control.is_microphone_enabled():
-            # マイクOFFでも録音・認証はしないが、スクリーンセーバーだけは解除する。
-            log.info("マイクOFFのためPTT押下を無視します（画面のみ起こす）")
-            self._dashboard_state.wake_display()
-            return
-        log.info("PTT ON: 録音開始")
-        self._wakeword.disarm_followup()
-        if self._flags.wakeword_recording.is_set():
-            log.info("ウェイクワード録音中のPTT押下を発話継続として扱います")
-            self._flags.ptt_hold.set()
-            self._flags.confirmed_by_ptt.set()
-            self._flags.awaiting_verification.clear()
-            generation = self._cancel_active_audio()
-            if self._is_auth_locked():
-                self._status.set(generation, "auth_listening")
-            else:
-                self._status.set(generation, "listening")
-            return
-        generation = self._cancel_active_audio()
-        if self._is_auth_locked():
-            self._status.set(generation, "auth_listening")
-            # ロック中はPTT押下のたびにアラート音を鳴らす（認証実績の有無に依らない）。
-            self._auth_coord.play_lock_warning()
-        else:
-            self._status.set(generation, "listening")
-        stream = self._utterance_streams.open(self._settings.audio.sample_rate)
-        if stream is None:
-            self._recorder.start()
-        else:
-            self._recorder.start(on_audio=stream.feed)
-
-    def _on_ptt_release(self) -> None:
-        """PTT 解放時に録音を停止し、処理スレッドを開始する。"""
-        if not self._dashboard_control.is_microphone_enabled():
-            log.info("マイクOFFのためPTT解放を無視します")
-            return
-        log.info("PTT OFF: 録音停止と処理開始")
-        if self._flags.ptt_hold.is_set():
-            log.info("ウェイクワード録音のPTT継続を解除します")
-            self._flags.ptt_hold.clear()
-            return
-        generation = self._status.current_generation()
-        if self._is_auth_locked():
-            self._status.set(generation, "authenticating")
-        else:
-            self._status.set(generation, "transcribing")
-        self._start_worker(self._voice_turn.process_recording)
-
-    def _on_double_click(self) -> None:
-        """ダブルクリックでエージェントスロットを切り替える。"""
-        self._speech_route.use_mothership()
-        self._slot_announcer.cancel()
-        self._audio.cancel()
-        name = self._agent.next_slot()
-        self._sync_agent_display()
-        self._set_ready_or_locked()
-        log.info("エージェントスロット切替: %s", name)
-        self._slot_announcer.request(name)
-
-    def _on_previous_slot(self) -> None:
-        """PTT巡回対象のうち前の会話スロットへ切り替える。"""
-        self._speech_route.use_mothership()
-        previous = previous_cycle_slot(self._settings, self._agent.current_name, self._agent.current_provider)
-        if previous is None:
-            return
-        self._slot_announcer.cancel()
-        self._audio.cancel()
-        name = self._agent.select_slot(previous.name, previous.provider)
-        self._sync_agent_display()
-        self._set_ready_or_locked()
-        log.info("エージェントスロット逆順切替: %s", name)
-        self._slot_announcer.request(name)
-
-    def _announce_slot_switch(self, name: str, should_cancel: Callable[[], bool]) -> None:
-        """最後に選んだスロットだけを案内し、取り消されていなければ未読応答を読む。"""
-        def cancelled() -> bool:
-            """次の操作または終了で案内を無効にする。"""
-            return should_cancel() or self._shutdown.is_set()
-
-        self._speech.speak_status(f"{name}に切り替えました", should_cancel=cancelled)
-        if not cancelled():
-            self._pending_responses.start()
-
-    def _is_ptt_recording(self) -> bool:
-        """PTTの録音中、またはウェイクワード録音をPTTで継続中ならTrueを返す。"""
-        return bool(self._recorder.is_recording or self._flags.ptt_hold.is_set())
-
     def _on_knob_volume(self, delta: int) -> None:
         """ノブの回転でARGOSの読み上げ音量を上げ下げする。"""
         volume = self._audio.set_volume(self._audio.volume + delta)
         self._dashboard_state.set_audio_volume(volume)
         self._volume_saver.schedule()
-
-    def _on_cancel(self) -> None:
-        """処理中の音声入出力をキャンセルする。"""
-        self._profile_inputs.recording_owner = None
-        log.info("キャンセル要求: 録音破棄と再生停止")
-        self._recorder.cancel()
-        self._utterance_streams.discard()
-        self._cancel_active_audio()
-        self._set_ready_or_locked()
 
     def _cancel_active_audio(self) -> int:
         """再生中と未再生の読み上げチャンクを無効化し、新しい世代を返す。"""

@@ -5,7 +5,7 @@ from __future__ import annotations
 from unittest.mock import Mock
 
 from argos.config.double_click import DoubleClickTiming
-from argos.core.input_handlers import InputActions, ProfileInputs
+from argos.core.input_handlers import InputActions, InputOwner, ProfileInputs
 
 
 def _inputs(is_recording: bool = False) -> tuple[ProfileInputs, InputActions]:
@@ -20,7 +20,7 @@ def _inputs(is_recording: bool = False) -> tuple[ProfileInputs, InputActions]:
         is_recording=lambda: is_recording,
         is_auth_locked=lambda: False,
     )
-    return ProfileInputs(actions, DoubleClickTiming()), actions
+    return ProfileInputs(actions, DoubleClickTiming(), InputOwner()), actions
 
 
 def test_press_is_ignored_while_another_device_records():

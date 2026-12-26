@@ -473,7 +473,7 @@ def test_double_click_updates_agent_and_clears_listening_status(monkeypatch):
     app = ArgosApp(_settings())
     app._dashboard_state.set_status("listening", "録音中")
 
-    app._on_double_click()
+    app._slot_cycler.next_slot()
 
     snapshot = app._dashboard_state.snapshot()
     assert snapshot["agent"]["name"] == "次"
@@ -510,9 +510,9 @@ def test_slot_switch_during_synthesis_discards_old_announcement(monkeypatch):
     monkeypatch.setattr(app._agent, "next_slot", next_slot)
     monkeypatch.setattr(app._speech._synthesizer, "synthesize", synthesize)
     monkeypatch.setattr(app._audio, "play_wav", play)
-    app._on_double_click()
+    app._slot_cycler.next_slot()
     assert started.wait(1)
-    app._on_double_click()
+    app._slot_cycler.next_slot()
     assert app._agent.current_name == "最後"
     release.set()
     assert done.wait(2)
@@ -544,9 +544,9 @@ def test_slot_switch_interrupts_playing_announcement(monkeypatch):
     monkeypatch.setattr(app._speech._synthesizer, "synthesize", lambda text: text.encode())
     monkeypatch.setattr(app._audio, "play_wav", play)
     monkeypatch.setattr(app._audio, "cancel", cancel)
-    app._on_double_click()
+    app._slot_cycler.next_slot()
     assert started.wait(1)
-    app._on_double_click()
+    app._slot_cycler.next_slot()
     assert interrupted.is_set() and done.wait(2)
     assert len(played) == 2
 
@@ -556,9 +556,9 @@ def test_slot_announcement_cancelled_before_speech_and_shutdown(monkeypatch):
     _patch_app(monkeypatch)
     app = ArgosApp(_settings())
     app._pending_slot_speech.put("codex\0作業", "未読")
-    app._announce_slot_switch("古い", lambda: True)
+    app._slot_announcer._announce("古い", lambda: True)
     app._shutdown.set()
-    app._announce_slot_switch("停止中", lambda: False)
+    app._slot_announcer._announce("停止中", lambda: False)
     assert app._pending_responses.thread is None
     assert app._pending_slot_speech.peek("codex\0作業") == "未読"
 
@@ -578,7 +578,7 @@ def test_bluetooth_previous_slot_uses_ptt_cycle_order(monkeypatch):
     )
     app = ArgosApp(settings)
 
-    app._on_previous_slot()
+    app._slot_cycler.previous_slot()
 
     assert app._agent.current_name == "前"
     assert app._agent.current_provider == "antigravity"
@@ -591,7 +591,7 @@ def test_previous_slot_without_slots_does_nothing(monkeypatch):
     announced = []
     monkeypatch.setattr(app._slot_announcer, "request", announced.append)
 
-    app._on_previous_slot()
+    app._slot_cycler.previous_slot()
 
     assert announced == []
 
@@ -617,7 +617,7 @@ def test_cancel_clears_listening_status(monkeypatch):
     app = ArgosApp(_settings())
     app._dashboard_state.set_status("listening", "録音中")
 
-    app._on_cancel()
+    app._ptt.cancel()
 
     snapshot = app._dashboard_state.snapshot()
     assert app._recorder.cancelled is True
@@ -648,13 +648,13 @@ def test_locked_ptt_shows_auth_recording_status(monkeypatch):
     )
     app = ArgosApp(settings)
 
-    app._on_ptt_press()
+    app._ptt.press()
     snapshot = app._dashboard_state.snapshot()
     assert app._recorder.started is True
     assert snapshot["status"]["code"] == "auth_listening"
     assert snapshot["status"]["label"] == "本人確認録音中"
 
-    app._on_ptt_release()
+    app._ptt.release()
     snapshot = app._dashboard_state.snapshot()
     assert snapshot["status"]["code"] == "authenticating"
     assert snapshot["status"]["label"] == "本人確認中"
@@ -775,7 +775,7 @@ def test_dashboard_control_updates_microphone_state(monkeypatch):
     snapshot = app._dashboard_state.snapshot()
     assert snapshot["microphone"]["enabled"] is False
 
-    app._on_ptt_press()
+    app._ptt.press()
     assert app._recorder.started is False
 
     assert app._wakeword.on_detected() is False
@@ -1421,7 +1421,7 @@ def test_mic_off_ptt_press_wakes_display_only(monkeypatch):
     app._dashboard_control.set_microphone_enabled(False)
     before = app._dashboard_state.snapshot()["display_activity"]["sequence"]
 
-    app._on_ptt_press()
+    app._ptt.press()
 
     after = app._dashboard_state.snapshot()["display_activity"]["sequence"]
     assert after == before + 1
@@ -1443,7 +1443,7 @@ def test_locked_ptt_press_always_plays_alert(monkeypatch):
     app._auth_coord.play_lock_warning = lambda: calls.append(True)
     assert app._auth.has_authenticated_once is False
 
-    app._on_ptt_press()
+    app._ptt.press()
 
     assert calls == [True]
 
@@ -1625,9 +1625,9 @@ def test_ptt_and_status_methods(monkeypatch, capsys):
     _patch_app(monkeypatch)
     app = ArgosApp(_settings())
 
-    app._on_ptt_press()
-    app._on_cancel()
-    app._on_double_click()
+    app._ptt.press()
+    app._ptt.cancel()
+    app._slot_cycler.next_slot()
 
     assert app._recorder.started
     assert app._recorder.cancelled
@@ -2162,7 +2162,7 @@ def test_ptt_still_records_during_wakeword_cooldown(monkeypatch):
     app = ArgosApp(settings)
     app._speech._mark_tts_finished()
 
-    app._on_ptt_press()
+    app._ptt.press()
 
     assert app._recorder.started
     assert app._dashboard_state.snapshot()["status"]["code"] == "listening"
@@ -2175,8 +2175,8 @@ def test_ptt_release_sets_transcribing_status(monkeypatch):
     monkeypatch.setattr("argos.core.app.threading.Thread", FakeThread)
     app = ArgosApp(_settings())
 
-    app._on_ptt_press()
-    app._on_ptt_release()
+    app._ptt.press()
+    app._ptt.release()
 
     snapshot = app._dashboard_state.snapshot()
     assert snapshot["status"]["code"] == "transcribing"
@@ -2190,13 +2190,13 @@ def test_ptt_press_extends_wakeword_recording(monkeypatch):
     app = ArgosApp(_settings())
     app._flags.wakeword_recording.set()
 
-    app._on_ptt_press()
+    app._ptt.press()
 
     assert app._flags.ptt_hold.is_set()
     assert not app._recorder.started
     assert app._dashboard_state.snapshot()["status"]["code"] == "listening"
 
-    app._on_ptt_release()
+    app._ptt.release()
 
     assert not app._flags.ptt_hold.is_set()
     assert app._worker is None
@@ -2261,7 +2261,7 @@ def test_interrupted_response_does_not_clear_new_recording_status(monkeypatch):
     app = ArgosApp(_settings())
 
     def speak_response_stream(_deltas, dashboard_message_id="", slot_key=""):
-        app._on_ptt_press()
+        app._ptt.press()
         return "応答"
 
     app._speech.speak_response_stream = speak_response_stream
@@ -2359,7 +2359,7 @@ def test_stream_response_discards_queued_chunks_after_cancel(monkeypatch):
 
     def cancel_on_first_play(wav):
         played.append(wav)
-        app._on_cancel()
+        app._ptt.cancel()
 
     app._audio.play_wav = cancel_on_first_play
 
@@ -2377,8 +2377,8 @@ def test_cancel_during_stream_keeps_background_slot_response(monkeypatch):
 
     def ask_stream(_text):
         yield "前半。"
-        app._on_cancel()
-        app._on_double_click()
+        app._ptt.cancel()
+        app._slot_cycler.next_slot()
         yield "後半。"
 
     app._agent.ask_stream = ask_stream
@@ -3061,7 +3061,7 @@ def test_profile_callbacks_and_recording_ownership(monkeypatch):
     first, second = captured
     assert first[0].id == "0001:0002" and second[0].id == "0003:0004"
     first[1]("record_toggle", 1, 5)
-    assert app._profile_inputs.recording_owner == "0001:0002" and app._recorder.is_recording
+    assert app._input_owner.identity == "0001:0002" and app._recorder.is_recording
     second[1]("record_toggle", 1, 5)
     second[2]()
     assert app._recorder.is_recording
@@ -3075,7 +3075,7 @@ def test_profile_callbacks_and_recording_ownership(monkeypatch):
     app._recorder.cancel()
     app._dashboard_control.set_microphone_enabled(False)
     app._profile_inputs.record("0001:0002", is_pressed=True)
-    assert app._profile_inputs.recording_owner is None
+    assert app._input_owner.identity is None
     monkeypatch.setattr(app._profile_inputs, "_actions", dataclasses_replace(
         actions,
         change_volume=lambda amount: calls.append(amount),
