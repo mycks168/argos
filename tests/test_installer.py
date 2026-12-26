@@ -6,37 +6,67 @@ from types import SimpleNamespace
 
 import pytest
 
-from argos import installer
-from argos.installer import (
+from argos import installer as installer_entry
+from argos.install import (
+    agent_limit_cron,
+    agent_slots,
+    config_files,
+    configure,
+    desktop,
+    host_setup,
+    plan,
+    prompts,
+    system_commands,
+    systemd_units,
+)
+from argos.install.agent_limit_cron import (
     AGENT_LIMIT_CRON_MARKER,
-    CHROMIUM_POLICY_TARGETS,
+    ensure_agent_limit_cron,
+)
+from argos.install.agent_slots import (
+    prepare_unified_slots_for_configure,
+    restore_unified_slots_after_configure,
+)
+from argos.install.config_files import (
+    ensure_config_file,
+    ensure_core_config_defaults,
+    ensure_reminder_dashboard_token,
+    ensure_tts_filter_shared_token,
+    migrate_config,
+)
+from argos.install.configure import configure_config
+from argos.install.desktop import CHROMIUM_POLICY_TARGETS, install_chromium_policy
+from argos.install.host_setup import (
+    configure_kiosk_display,
+    ensure_uv_for_user,
+    remove_inaccessible_venv,
+    resolve_os_packages,
+)
+from argos.install.plan import (
     DEFAULT_MANIFEST,
     DEFAULT_OS_PACKAGES,
     KIOSK_OS_PACKAGES,
-    _configure_kiosk_display,
-    _ensure_agent_limit_cron,
-    _ensure_config_file,
-    _ensure_core_config_defaults,
-    _ensure_reminder_dashboard_token,
-    _ensure_tts_filter_shared_token,
-    _ensure_uv_for_user,
-    _install_chromium_policy,
-    _prepare_unified_slots_for_configure,
-    _reload_systemd,
-    _remove_inaccessible_venv,
-    _resolve_os_packages,
-    _restore_unified_slots_after_configure,
-    apply_plan,
+    InstallLocations,
     build_install_plan,
-    configure_config,
     load_manifest,
-    main,
-    migrate_config,
     plan_to_dict,
-    render_unit_template,
-    update_project,
+    service_account,
 )
+from argos.install.systemd_units import reload_systemd, render_unit_template
+from argos.installer import ApplyOptions, apply_plan, main, update_project
 from argos.yaml_config import load_yaml_environment, write_yaml_from_environment
+
+# 部品は互いの名前を `from ... import` で取り込むので、差し替えは名前を持つすべての部品に行う。
+INSTALL_MODULES = (system_commands, plan, prompts, config_files, agent_slots, configure, host_setup, systemd_units, desktop, agent_limit_cron, installer_entry)
+installer = SimpleNamespace(**{name: value for module in INSTALL_MODULES for name, value in vars(module).items() if not name.startswith("__")})
+
+
+def patch_install(monkeypatch, name, value):
+    """名前 name を持つインストーラの部品すべてで、その値を value に差し替える。"""
+    owners = [module for module in INSTALL_MODULES if hasattr(module, name)]
+    assert owners, name
+    for module in owners:
+        monkeypatch.setattr(module, name, value)
 
 
 def test_project_python_range_stays_compatible_with_lgpio_wheels():
@@ -61,14 +91,7 @@ def test_load_manifest_lists_core_and_planned_services():
 def test_build_install_plan_includes_external_and_planned_steps(tmp_path):
     """外部依存と取り込み予定サービスをインストール計画へ含める。"""
     services = load_manifest()
-    plan = build_install_plan(
-        services,
-        project_dir=tmp_path / "argos",
-        system_unit_dir=tmp_path / "system",
-        user_unit_dir=tmp_path / "user",
-        service_user="argos",
-        service_group="argos",
-    )
+    plan = build_install_plan(services, InstallLocations(tmp_path / "argos", tmp_path / "system", tmp_path / "user"), service_account("argos", "argos"))
     actions = {(step.service, step.action) for step in plan.steps}
 
     assert ("argos", "render-unit") in actions
@@ -92,7 +115,7 @@ def test_ensure_config_file_migrates_all_env_values(tmp_path):
         encoding="utf-8",
     )
 
-    _ensure_config_file(tmp_path)
+    ensure_config_file(tmp_path)
 
     values = load_yaml_environment(tmp_path / "config.yaml")
     assert values["ARGOS_DASHBOARD_PORT"] == "8765"
@@ -114,7 +137,7 @@ def test_ensure_config_file_preserves_existing_file(tmp_path):
     config_path = tmp_path / "config.yaml"
     config_path.write_text("dashboard:\n  port: 9999\n", encoding="utf-8")
 
-    _ensure_config_file(tmp_path)
+    ensure_config_file(tmp_path)
 
     assert config_path.read_text(encoding="utf-8") == "dashboard:\n  port: 9999\n"
 
@@ -161,7 +184,7 @@ def test_ensure_config_file_copies_yaml_example(tmp_path):
     example = tmp_path / "config.yaml.example"
     example.write_text("dashboard:\n  port: 9999\n", encoding="utf-8")
 
-    config_path = _ensure_config_file(tmp_path)
+    config_path = ensure_config_file(tmp_path)
 
     assert config_path.read_text(encoding="utf-8") == example.read_text(encoding="utf-8")
     assert config_path.stat().st_mode & 0o777 == 0o600
@@ -185,9 +208,9 @@ def test_configure_helpers_preserve_remote_slot_position():
         ),
     }
 
-    template = _prepare_unified_slots_for_configure(values)
+    template = prepare_unified_slots_for_configure(values)
     values["ARGOS_AGENT_SLOT_1"] = "新,claude,/opt/argos,,sonnet"
-    _restore_unified_slots_after_configure(values, template)
+    restore_unified_slots_after_configure(values, template)
 
     slots = json.loads(values["ARGOS_AGENT_SLOTS_JSON"])
     assert [slot["name"] for slot in slots] == ["新", "自宅"]
@@ -208,14 +231,7 @@ def test_bundled_wakeword_models_exist():
 
 def test_plan_to_dict_is_json_serializable(tmp_path):
     """計画をJSONとして出力できる。"""
-    plan = build_install_plan(
-        load_manifest(),
-        project_dir=tmp_path / "argos",
-        system_unit_dir=tmp_path / "system",
-        user_unit_dir=tmp_path / "user",
-        service_user="deploy",
-        service_group="staff",
-    )
+    plan = build_install_plan(load_manifest(), InstallLocations(tmp_path / "argos", tmp_path / "system", tmp_path / "user"), service_account("deploy", "staff"))
     payload = plan_to_dict(plan)
 
     encoded = json.dumps(payload, ensure_ascii=False)
@@ -249,15 +265,7 @@ def test_main_prints_human_readable_plan(capsys, tmp_path):
 
 def test_build_install_plan_bootstrap_includes_dedicated_user_steps(tmp_path):
     """bootstrap有効時は専用ユーザーとOS初期設定の手順を含める。"""
-    plan = build_install_plan(
-        load_manifest(),
-        project_dir=tmp_path / "argos",
-        system_unit_dir=tmp_path / "system",
-        user_unit_dir=tmp_path / "user",
-        service_user="argos",
-        service_group="argos",
-        bootstrap=True,
-    )
+    plan = build_install_plan(load_manifest(), InstallLocations(tmp_path / "argos", tmp_path / "system", tmp_path / "user"), service_account("argos", "argos"), bootstrap=True)
     actions = [step.action for step in plan.steps]
 
     assert plan.bootstrap is True
@@ -279,22 +287,13 @@ def test_build_install_plan_bootstrap_includes_dedicated_user_steps(tmp_path):
 def test_configure_kiosk_display_sets_lightdm_autologin(tmp_path, monkeypatch):
     """kiosk端末はARGOSユーザーの軽量Xセッションへ自動ログインする。"""
     captured = {}
-    monkeypatch.setattr(
-        "argos.installer._write_unit",
+    patch_install(monkeypatch, "write_root_file",
         lambda path, content, runner: captured.update(path=path, content=content),
     )
     kiosk = next(service for service in load_manifest() if service.name == "argos-dashboard-kiosk")
-    plan = build_install_plan(
-        [kiosk],
-        project_dir=tmp_path,
-        system_unit_dir=tmp_path / "system",
-        user_unit_dir=tmp_path / "user",
-        service_user="argos",
-        service_group="argos",
-        bootstrap=True,
-    )
+    plan = build_install_plan([kiosk], InstallLocations(tmp_path, tmp_path / "system", tmp_path / "user"), service_account("argos", "argos"), bootstrap=True)
 
-    _configure_kiosk_display(plan)
+    configure_kiosk_display(plan)
 
     assert captured["path"] == Path("/etc/lightdm/lightdm.conf.d/50-argos-kiosk.conf")
     assert "autologin-user=argos" in captured["content"]
@@ -342,14 +341,7 @@ def test_render_unit_template_replaces_project_and_user(tmp_path):
     """systemd unitテンプレートのプレースホルダを置換できる。"""
     template = tmp_path / "sample.service"
     template.write_text("User=@ARGOS_USER@\nGroup=@ARGOS_GROUP@\nExecStart=@PROJECT_DIR@/bin/app\n", encoding="utf-8")
-    plan = build_install_plan(
-        [],
-        project_dir=tmp_path / "argos",
-        system_unit_dir=tmp_path / "system",
-        user_unit_dir=tmp_path / "user",
-        service_user="argos",
-        service_group="staff",
-    )
+    plan = build_install_plan([], InstallLocations(tmp_path / "argos", tmp_path / "system", tmp_path / "user"), service_account("argos", "staff"))
 
     rendered = render_unit_template(template, plan)
 
@@ -368,21 +360,14 @@ def test_apply_plan_syncs_and_writes_units_without_enabling(tmp_path):
     systemd_dir.mkdir()
     (systemd_dir / "argos.service").write_text("User=@ARGOS_USER@\nExecStart=@PROJECT_DIR@/.venv/bin/argos\n", encoding="utf-8")
     services = [service for service in load_manifest() if service.name == "argos"]
-    plan = build_install_plan(
-        services,
-        project_dir=project,
-        system_unit_dir=tmp_path / "system-units",
-        user_unit_dir=tmp_path / "user-units",
-        service_user="argos",
-        service_group="argos",
-    )
+    plan = build_install_plan(services, InstallLocations(project, tmp_path / "system-units", tmp_path / "user-units"), service_account("argos", "argos"))
     commands = []
 
     def fake_runner(command, **kwargs):
         """外部コマンドを記録する。"""
         commands.append((command, kwargs.get("cwd")))
 
-    apply_plan(plan, enable=False, runner=fake_runner)
+    apply_plan(plan, ApplyOptions(enable=False), runner=fake_runner)
 
     config_values = load_yaml_environment(project / "config.yaml")
     assert config_values["DRY_RUN"] == "true"
@@ -423,7 +408,7 @@ def test_remove_inaccessible_venv_recreates_root_managed_environment(tmp_path):
         commands.append(command)
         return Result()
 
-    _remove_inaccessible_venv(tmp_path, "argos", runner=fake_runner)
+    remove_inaccessible_venv(tmp_path, "argos", runner=fake_runner)
 
     assert commands == [
         ["sudo", "-u", "argos", "test", "-x", str(venv / "bin" / "python")],
@@ -440,21 +425,14 @@ def test_apply_plan_syncs_subprojects_as_service_user(tmp_path):
     service_dir.mkdir(parents=True)
     (service_dir / "pyproject.toml").write_text("[project]\nname='agent-limit'\nversion='0.1.0'\n", encoding="utf-8")
     services = [service for service in load_manifest() if service.name == "agent-limit"]
-    plan = build_install_plan(
-        services,
-        project_dir=project,
-        system_unit_dir=tmp_path / "system-units",
-        user_unit_dir=tmp_path / "user-units",
-        service_user="argos",
-        service_group="argos",
-    )
+    plan = build_install_plan(services, InstallLocations(project, tmp_path / "system-units", tmp_path / "user-units"), service_account("argos", "argos"))
     commands = []
 
     def fake_runner(command, **kwargs):
         """外部コマンドを記録する。"""
         commands.append((command, kwargs.get("cwd")))
 
-    apply_plan(plan, enable=False, runner=fake_runner)
+    apply_plan(plan, ApplyOptions(enable=False), runner=fake_runner)
 
     assert (
         [
@@ -475,15 +453,8 @@ def test_update_project_pulls_as_service_user(tmp_path, monkeypatch):
     """updateはARGOS専用ユーザーでgit pullする。"""
     project = tmp_path / "argos"
     (project / ".git").mkdir(parents=True)
-    monkeypatch.setattr("argos.installer._lookup_uid", lambda user: "1234")
-    plan = build_install_plan(
-        [],
-        project_dir=project,
-        system_unit_dir=tmp_path / "system",
-        user_unit_dir=tmp_path / "user",
-        service_user="argos",
-        service_group="argos",
-    )
+    patch_install(monkeypatch, "lookup_uid", lambda user: "1234")
+    plan = build_install_plan([], InstallLocations(project, tmp_path / "system", tmp_path / "user"), service_account("argos", "argos"))
     commands = []
 
     def fake_runner(command, **kwargs):
@@ -516,25 +487,16 @@ def test_apply_plan_bootstrap_runs_host_setup(tmp_path, monkeypatch):
     project.mkdir()
     (project / "pyproject.toml").write_text("[project]\nname='argos'\nversion='0.1.0'\n", encoding="utf-8")
     (project / "config.yaml.example").write_text("runtime:\n  dry_run: true\n", encoding="utf-8")
-    monkeypatch.setattr("argos.installer._group_exists", lambda group: group in {"audio", "video"})
+    patch_install(monkeypatch, "group_exists", lambda group: group in {"audio", "video"})
     services = []
-    plan = build_install_plan(
-        services,
-        project_dir=project,
-        system_unit_dir=tmp_path / "system-units",
-        user_unit_dir=tmp_path / "user-units",
-        service_user="argos-test",
-        service_group="argos-test",
-        bootstrap=True,
-        os_packages=["alsa-utils"],
-    )
+    plan = build_install_plan(services, InstallLocations(project, tmp_path / "system-units", tmp_path / "user-units"), service_account("argos-test", "argos-test"), bootstrap=True, os_packages=["alsa-utils"])
     commands = []
 
     def fake_runner(command, **kwargs):
         """外部コマンドを記録する。"""
         commands.append(command)
 
-    apply_plan(plan, enable=False, runner=fake_runner)
+    apply_plan(plan, ApplyOptions(enable=False), runner=fake_runner)
 
     assert ["sudo", "useradd", "--create-home", "--home-dir", "/home/argos-test", "--shell", "/bin/bash", "--user-group", "argos-test"] in commands
     assert ["sudo", "apt-get", "install", "-y", "alsa-utils"] in commands
@@ -571,7 +533,7 @@ def test_ensure_uv_for_user_skips_when_available():
         commands.append(command)
         return Result()
 
-    _ensure_uv_for_user("argos", "/home/argos", runner=fake_runner)
+    ensure_uv_for_user("argos", "/home/argos", runner=fake_runner)
 
     assert commands == [
         [
@@ -598,23 +560,16 @@ def test_apply_plan_update_restarts_enabled_services(tmp_path, monkeypatch):
     systemd_dir.mkdir()
     (systemd_dir / "argos.service").write_text("User=@ARGOS_USER@\n", encoding="utf-8")
     (systemd_dir / "argos-dashboard-kiosk.service").write_text("ExecStart=@PROJECT_DIR@/run\n", encoding="utf-8")
-    monkeypatch.setattr("argos.installer._lookup_uid", lambda user: "1234")
+    patch_install(monkeypatch, "lookup_uid", lambda user: "1234")
     services = [service for service in load_manifest() if service.name in {"argos", "argos-dashboard-kiosk"}]
-    plan = build_install_plan(
-        services,
-        project_dir=project,
-        system_unit_dir=tmp_path / "system-units",
-        user_unit_dir=tmp_path / "user-units",
-        service_user="argos",
-        service_group="argos",
-    )
+    plan = build_install_plan(services, InstallLocations(project, tmp_path / "system-units", tmp_path / "user-units"), service_account("argos", "argos"))
     commands = []
 
     def fake_runner(command, **kwargs):
         """外部コマンドを記録する。"""
         commands.append(command)
 
-    apply_plan(plan, enable=True, restart_services=True, runner=fake_runner)
+    apply_plan(plan, ApplyOptions(enable=True, restart_services=True), runner=fake_runner)
 
     assert ["systemctl", "restart", "argos.service"] in commands
     assert [
@@ -641,22 +596,14 @@ def test_apply_plan_repairs_home_dirs_for_user_services(tmp_path, monkeypatch):
     systemd_dir.mkdir()
     (systemd_dir / "argos-dashboard-kiosk.service").write_text("ExecStart=@PROJECT_DIR@/run\n", encoding="utf-8")
     services = [service for service in load_manifest() if service.name == "argos-dashboard-kiosk"]
-    plan = build_install_plan(
-        services,
-        project_dir=project,
-        system_unit_dir=tmp_path / "system-units",
-        user_unit_dir=tmp_path / "user-units",
-        service_user="argos",
-        service_group="argos",
-        service_home=tmp_path / "home" / "argos",
-    )
+    plan = build_install_plan(services, InstallLocations(project, tmp_path / "system-units", tmp_path / "user-units"), service_account("argos", "argos", tmp_path / "home" / "argos"))
     commands = []
 
     def fake_runner(command, **kwargs):
         """外部コマンドを記録する。"""
         commands.append(command)
 
-    apply_plan(plan, enable=False, runner=fake_runner)
+    apply_plan(plan, ApplyOptions(enable=False), runner=fake_runner)
 
     for dirname in (".config", ".local", ".cache"):
         path = str(tmp_path / "home" / "argos" / dirname)
@@ -666,22 +613,15 @@ def test_apply_plan_repairs_home_dirs_for_user_services(tmp_path, monkeypatch):
 
 def test_reload_systemd_uses_service_user_bus(tmp_path, monkeypatch):
     """user daemon-reloadは実行ユーザーではなくARGOS専用ユーザーのbusへ向ける。"""
-    monkeypatch.setattr("argos.installer._lookup_uid", lambda user: "1234")
-    plan = build_install_plan(
-        [],
-        project_dir=tmp_path / "argos",
-        system_unit_dir=tmp_path / "system",
-        user_unit_dir=tmp_path / "user",
-        service_user="argos",
-        service_group="argos",
-    )
+    patch_install(monkeypatch, "lookup_uid", lambda user: "1234")
+    plan = build_install_plan([], InstallLocations(tmp_path / "argos", tmp_path / "system", tmp_path / "user"), service_account("argos", "argos"))
     commands = []
 
     def fake_runner(command, **kwargs):
         """外部コマンドを記録する。"""
         commands.append(command)
 
-    _reload_systemd(plan, runner=fake_runner)
+    reload_systemd(plan, runner=fake_runner)
 
     assert ["systemctl", "daemon-reload"] in commands
     assert [
@@ -703,14 +643,7 @@ def test_ensure_agent_limit_cron_adds_missing_entry(tmp_path):
     updater = project / "services" / "agent-limit" / "update_limits.py"
     updater.parent.mkdir(parents=True)
     updater.write_text("print('ok')\n", encoding="utf-8")
-    plan = build_install_plan(
-        [],
-        project_dir=project,
-        system_unit_dir=tmp_path / "system",
-        user_unit_dir=tmp_path / "user",
-        service_user="argos",
-        service_group="argos",
-    )
+    plan = build_install_plan([], InstallLocations(project, tmp_path / "system", tmp_path / "user"), service_account("argos", "argos"))
     commands = []
     installed_cron = {}
 
@@ -728,7 +661,7 @@ def test_ensure_agent_limit_cron_adds_missing_entry(tmp_path):
             installed_cron["content"] = kwargs["input"]
         return Result()
 
-    _ensure_agent_limit_cron(plan, runner=fake_runner)
+    ensure_agent_limit_cron(plan, runner=fake_runner)
 
     assert AGENT_LIMIT_CRON_MARKER in installed_cron["content"]
     assert "HOME=/home/argos" in installed_cron["content"]
@@ -746,14 +679,7 @@ def test_ensure_agent_limit_cron_skips_existing_entry(tmp_path):
     updater = project / "services" / "agent-limit" / "update_limits.py"
     updater.parent.mkdir(parents=True)
     updater.write_text("print('ok')\n", encoding="utf-8")
-    plan = build_install_plan(
-        [],
-        project_dir=project,
-        system_unit_dir=tmp_path / "system",
-        user_unit_dir=tmp_path / "user",
-        service_user="argos",
-        service_group="argos",
-    )
+    plan = build_install_plan([], InstallLocations(project, tmp_path / "system", tmp_path / "user"), service_account("argos", "argos"))
     commands = []
 
     class Result:
@@ -766,7 +692,7 @@ def test_ensure_agent_limit_cron_skips_existing_entry(tmp_path):
         commands.append(command)
         return Result()
 
-    _ensure_agent_limit_cron(plan, runner=fake_runner)
+    ensure_agent_limit_cron(plan, runner=fake_runner)
 
     assert commands == [["sudo", "-u", "argos", "crontab", "-l"]]
 
@@ -783,7 +709,7 @@ def test_install_chromium_policy_installs_to_common_paths(tmp_path):
         """installコマンドを記録する。"""
         commands.append(command)
 
-    _install_chromium_policy(project, runner=fake_runner)
+    install_chromium_policy(project, runner=fake_runner)
 
     for target in CHROMIUM_POLICY_TARGETS:
         assert ["sudo", "install", "-D", "-m", "644", str(policy), str(target)] in commands
@@ -804,7 +730,7 @@ def test_resolve_os_packages_selects_available_chromium_package():
         package = command[-1]
         return Result(0 if package == "chromium" else 100)
 
-    assert _resolve_os_packages(["alsa-utils", "chromium-browser|chromium"], runner=fake_runner) == [
+    assert resolve_os_packages(["alsa-utils", "chromium-browser|chromium"], runner=fake_runner) == [
         "alsa-utils",
         "chromium",
     ]
@@ -864,7 +790,7 @@ def test_configure_config_updates_urls_tokens_ssl_and_audio_devices(tmp_path, mo
             return Result("default\nplughw:CARD=Mic,DEV=0\n  説明行\n")
         return Result("default\nplughw:CARD=Speaker,DEV=0\n")
 
-    monkeypatch.setattr("argos.installer.getpass.getpass", lambda _prompt: next(answers))
+    monkeypatch.setattr("getpass.getpass", lambda _prompt: next(answers))
 
     configure_config(
         config_path,
@@ -952,7 +878,7 @@ def test_configure_config_sets_agent_slots_from_selected_providers(tmp_path, mon
         returncode = 1
         stdout = ""
 
-    monkeypatch.setattr("argos.installer.getpass.getpass", lambda _prompt: next(answers))
+    monkeypatch.setattr("getpass.getpass", lambda _prompt: next(answers))
 
     configure_config(
         config_path,
@@ -986,7 +912,7 @@ def test_ensure_core_config_defaults_generates_dashboard_token(tmp_path):
     config_path = tmp_path / "config.yaml"
     write_yaml_from_environment({"ARGOS_DASHBOARD_TOKEN": "", "ARGOS_DASHBOARD_ENABLED": "true"}, config_path)
 
-    _ensure_core_config_defaults(config_path)
+    ensure_core_config_defaults(config_path)
 
     values = load_yaml_environment(config_path)
     assert values["ARGOS_DASHBOARD_TOKEN"]
@@ -997,7 +923,7 @@ def test_ensure_core_config_defaults_generates_agent_runner_token(tmp_path):
     config_path = tmp_path / "config.yaml"
     write_yaml_from_environment({"ARGOS_AGENT_RUNNER_TOKEN": "", "ARGOS_DASHBOARD_TOKEN": "token"}, config_path)
 
-    _ensure_core_config_defaults(config_path)
+    ensure_core_config_defaults(config_path)
 
     values = load_yaml_environment(config_path)
     assert values["ARGOS_AGENT_RUNNER_TOKEN"]
@@ -1009,7 +935,7 @@ def test_ensure_core_config_defaults_restricts_permissions(tmp_path):
     write_yaml_from_environment({"ARGOS_DASHBOARD_TOKEN": "token"}, config_path)
     config_path.chmod(0o644)
 
-    _ensure_core_config_defaults(config_path)
+    ensure_core_config_defaults(config_path)
 
     assert config_path.stat().st_mode & 0o777 == 0o600
 
@@ -1027,7 +953,7 @@ def test_ensure_tts_filter_shared_token_generates_and_syncs(tmp_path):
     )
     filter_env.write_text("TTS_FILTER_BEARER_TOKEN=change-me\nTTS_FILTER_CONFIG=src/tts_filter/dictionary.yml\n", encoding="utf-8")
 
-    assert _ensure_tts_filter_shared_token(project) is True
+    assert ensure_tts_filter_shared_token(project) is True
 
     app_values = load_yaml_environment(config_path)
     filter_values = dict(line.split("=", 1) for line in filter_env.read_text(encoding="utf-8").splitlines() if "=" in line)
@@ -1046,7 +972,7 @@ def test_ensure_tts_filter_shared_token_prefers_app_token(tmp_path):
     write_yaml_from_environment({"TTS_FILTER_BEARER_TOKEN": "app-token"}, config_path)
     filter_env.write_text("TTS_FILTER_BEARER_TOKEN=service-token\n", encoding="utf-8")
 
-    assert _ensure_tts_filter_shared_token(project) is True
+    assert ensure_tts_filter_shared_token(project) is True
 
     filter_values = dict(line.split("=", 1) for line in filter_env.read_text(encoding="utf-8").splitlines() if "=" in line)
     assert filter_values["TTS_FILTER_BEARER_TOKEN"] == "app-token"
@@ -1065,7 +991,7 @@ def test_ensure_reminder_dashboard_token_syncs_from_app_env(tmp_path):
         encoding="utf-8",
     )
 
-    assert _ensure_reminder_dashboard_token(project) is True
+    assert ensure_reminder_dashboard_token(project) is True
 
     reminder_values = dict(line.split("=", 1) for line in reminder_env.read_text(encoding="utf-8").splitlines() if "=" in line)
     assert reminder_values["ARGOS_DASHBOARD_TOKEN"] == "dashboard-token"
@@ -1081,7 +1007,7 @@ def test_ensure_reminder_dashboard_token_generates_shared_token(tmp_path):
     write_yaml_from_environment({"ARGOS_DASHBOARD_TOKEN": ""}, config_path)
     reminder_env.write_text("ARGOS_DASHBOARD_TOKEN=\n", encoding="utf-8")
 
-    assert _ensure_reminder_dashboard_token(project) is True
+    assert ensure_reminder_dashboard_token(project) is True
 
     app_values = load_yaml_environment(config_path)
     reminder_values = dict(line.split("=", 1) for line in reminder_env.read_text(encoding="utf-8").splitlines() if "=" in line)
@@ -1092,15 +1018,7 @@ def test_ensure_reminder_dashboard_token_generates_shared_token(tmp_path):
 def _window_layout_plan(tmp_path):
     """画面配置サービスを含む計画を作る。"""
     services = [service for service in load_manifest() if service.name in ("argos-dashboard-kiosk", "argos-window-layout")]
-    return build_install_plan(
-        services,
-        project_dir=tmp_path,
-        system_unit_dir=tmp_path / "system-units",
-        user_unit_dir=tmp_path / "user-units",
-        service_user="argos",
-        service_group="argos",
-        service_home=tmp_path / "home",
-    )
+    return build_install_plan(services, InstallLocations(tmp_path, tmp_path / "system-units", tmp_path / "user-units"), service_account("argos", "argos", tmp_path / "home"))
 
 
 def test_window_layout_service_is_opt_in():
@@ -1135,9 +1053,9 @@ def test_window_layout_choice_switches_service(tmp_path, monkeypatch, answer, ac
     """回答に応じて配置復元サービスを有効化または無効化する。"""
     config_path = tmp_path / "config.yaml"
     write_yaml_from_environment({"ARGOS_WINDOW_LAYOUT_ANDROID_APP": answer}, config_path)
-    monkeypatch.setattr("argos.installer.shutil.which", lambda tool: None)
+    monkeypatch.setattr("shutil.which", lambda tool: None)
     commands, messages = [], []
-    installer._apply_window_layout_choice(
+    installer.apply_window_layout_choice(
         _window_layout_plan(tmp_path),
         config_path,
         runner=lambda command, **kwargs: commands.append(command),
@@ -1149,16 +1067,9 @@ def test_window_layout_choice_switches_service(tmp_path, monkeypatch, answer, ac
 
 def test_window_layout_choice_ignored_without_service(tmp_path):
     """マニフェストに含まれない構成では何もしない。"""
-    plan = build_install_plan(
-        [service for service in load_manifest() if service.name == "argos"],
-        project_dir=tmp_path,
-        system_unit_dir=tmp_path / "s",
-        user_unit_dir=tmp_path / "u",
-        service_user="argos",
-        service_group="argos",
-    )
+    plan = build_install_plan([service for service in load_manifest() if service.name == "argos"], InstallLocations(tmp_path, tmp_path / "s", tmp_path / "u"), service_account("argos", "argos"))
     commands = []
-    installer._apply_window_layout_choice(plan, tmp_path / "config.yaml", runner=lambda command, **kwargs: commands.append(command))
+    installer.apply_window_layout_choice(plan, tmp_path / "config.yaml", runner=lambda command, **kwargs: commands.append(command))
     assert commands == []
 
 
@@ -1182,7 +1093,7 @@ def test_enable_multitouch_flips_emulation_with_backup(tmp_path):
     """mouseEmulationがyesなら、バックアップを残してnoへ変え、labwcへ再読み込みを通知する。"""
     config = _labwc_config(tmp_path, TOUCH_CONFIG)
     commands, messages = [], []
-    installer._enable_multitouch(_window_layout_plan(tmp_path), runner=lambda command, **kwargs: commands.append(command), output_func=messages.append)
+    installer.enable_multitouch(_window_layout_plan(tmp_path), runner=lambda command, **kwargs: commands.append(command), output_func=messages.append)
     text = config.read_text(encoding="utf-8")
     assert 'mouseEmulation="no"' in text and 'mouseEmulation="yes"' not in text
     assert "<!-- 保持するコメント -->" in text and 'deviceName="ILITEK"' in text
@@ -1196,7 +1107,7 @@ def test_enable_multitouch_keeps_first_backup(tmp_path):
     config = _labwc_config(tmp_path, TOUCH_CONFIG)
     backup = config.with_name("rc.xml.before-argos-touch")
     backup.write_text("最初の設定", encoding="utf-8")
-    installer._enable_multitouch(_window_layout_plan(tmp_path), runner=lambda command, **kwargs: None, output_func=lambda message: None)
+    installer.enable_multitouch(_window_layout_plan(tmp_path), runner=lambda command, **kwargs: None, output_func=lambda message: None)
     assert backup.read_text(encoding="utf-8") == "最初の設定"
 
 
@@ -1212,7 +1123,7 @@ def test_enable_multitouch_leaves_other_configs(tmp_path, text):
     """yesが明示されていない設定は変更せず、バックアップも作らない。"""
     config = _labwc_config(tmp_path, text)
     commands = []
-    installer._enable_multitouch(_window_layout_plan(tmp_path), runner=lambda command, **kwargs: commands.append(command), output_func=lambda message: None)
+    installer.enable_multitouch(_window_layout_plan(tmp_path), runner=lambda command, **kwargs: commands.append(command), output_func=lambda message: None)
     assert config.read_text(encoding="utf-8") == text
     assert not config.with_name("rc.xml.before-argos-touch").exists()
     assert commands == []
@@ -1221,10 +1132,10 @@ def test_enable_multitouch_leaves_other_configs(tmp_path, text):
 def test_enable_multitouch_without_config_or_broken_xml(tmp_path):
     """rc.xmlがない端末は何もせず、壊れたXMLは変更せず警告する。"""
     plan = _window_layout_plan(tmp_path)
-    installer._enable_multitouch(plan, runner=lambda command, **kwargs: None, output_func=lambda message: None)
+    installer.enable_multitouch(plan, runner=lambda command, **kwargs: None, output_func=lambda message: None)
     config = _labwc_config(tmp_path, "<openbox_config><touch")
     messages = []
-    installer._enable_multitouch(plan, runner=lambda command, **kwargs: None, output_func=messages.append)
+    installer.enable_multitouch(plan, runner=lambda command, **kwargs: None, output_func=messages.append)
     assert config.read_text(encoding="utf-8") == "<openbox_config><touch"
     assert messages and "解析できない" in messages[0]
 
@@ -1233,13 +1144,13 @@ def test_window_layout_choice_yes_enables_multitouch_only(tmp_path, monkeypatch)
     """画面分割にyと答えたときだけタッチ設定を変え、nでは変えない。"""
     config = _labwc_config(tmp_path, TOUCH_CONFIG)
     config_path = tmp_path / "config.yaml"
-    monkeypatch.setattr("argos.installer.shutil.which", lambda tool: f"/usr/bin/{tool}")
+    monkeypatch.setattr("shutil.which", lambda tool: f"/usr/bin/{tool}")
     plan = _window_layout_plan(tmp_path)
     write_yaml_from_environment({"ARGOS_WINDOW_LAYOUT_ANDROID_APP": ""}, config_path)
-    installer._apply_window_layout_choice(plan, config_path, runner=lambda command, **kwargs: None, output_func=lambda message: None)
+    installer.apply_window_layout_choice(plan, config_path, runner=lambda command, **kwargs: None, output_func=lambda message: None)
     assert config.read_text(encoding="utf-8") == TOUCH_CONFIG
     write_yaml_from_environment({"ARGOS_WINDOW_LAYOUT_ANDROID_APP": "maps"}, config_path)
-    installer._apply_window_layout_choice(plan, config_path, runner=lambda command, **kwargs: None, output_func=lambda message: None)
+    installer.apply_window_layout_choice(plan, config_path, runner=lambda command, **kwargs: None, output_func=lambda message: None)
     assert 'mouseEmulation="no"' in config.read_text(encoding="utf-8")
 
 
@@ -1253,7 +1164,7 @@ def test_window_layout_choice_disable_failure_does_not_stop_install(tmp_path):
         """ユーザーのsystemdに接続できない状態を模擬する。"""
         raise subprocess.CalledProcessError(1, command)
 
-    installer._apply_window_layout_choice(_window_layout_plan(tmp_path), config_path, runner=fail, output_func=messages.append)
+    installer.apply_window_layout_choice(_window_layout_plan(tmp_path), config_path, runner=fail, output_func=messages.append)
     assert messages and "無効化できませんでした" in messages[0]
 
 
@@ -1264,14 +1175,14 @@ def test_window_layout_choice_disable_failure_does_not_stop_install(tmp_path):
 def test_ask_layout_style(answer, current, expected):
     """表示方式は番号か名前で選べ、空入力や不明な入力なら現在値を保つ。"""
     values = {installer.WINDOW_LAYOUT_STYLE_KEY: current} if current else {}
-    installer._ask_layout_style(values, input_func=lambda prompt: answer)
+    installer.ask_layout_style(values, input_func=lambda prompt: answer)
     assert values.get(installer.WINDOW_LAYOUT_STYLE_KEY, "") == expected
 
 
 @pytest.mark.parametrize("layout_answer, asked", [("y", 1), ("n", 0), ("", 0)])
 def test_configure_asks_style_only_when_layout_is_used(tmp_path, monkeypatch, layout_answer, asked):
     """表示方式の質問は、Waydroidと並べて使うと答えたときだけ出す。"""
-    monkeypatch.setattr("argos.installer.getpass.getpass", lambda _prompt: "")
+    monkeypatch.setattr("getpass.getpass", lambda _prompt: "")
     config_path = tmp_path / "config.yaml"
     write_yaml_from_environment({"ARGOS_DASHBOARD_TOKEN": "token", "AUDIO_INPUT_DEVICES": "default", "AUDIO_OUTPUT_DEVICE": "default"}, config_path)
     prompts = []
@@ -1301,22 +1212,14 @@ def test_configure_asks_style_only_when_layout_is_used(tmp_path, monkeypatch, la
 def test_sync_waydroid_audio_priority(layout, before, after):
     """Waydroidと並べて使うときだけ、ARGOSの発話をWaydroidの音声に譲る設定にする。他のアプリ名は保つ。"""
     values = {installer.WINDOW_LAYOUT_KEY: layout, installer.YIELD_TO_APPS_KEY: before}
-    installer._sync_waydroid_audio_priority(values)
+    installer.sync_waydroid_audio_priority(values)
     assert values[installer.YIELD_TO_APPS_KEY] == after
 
 
 def _watchdog_plan(tmp_path):
     """画面配置と見張りの両方を含む計画を作る。"""
     names = ("argos-dashboard-kiosk", "argos-window-layout", "argos-waydroid-watchdog")
-    return build_install_plan(
-        [service for service in load_manifest() if service.name in names],
-        project_dir=tmp_path,
-        system_unit_dir=tmp_path / "system-units",
-        user_unit_dir=tmp_path / "user-units",
-        service_user="argos",
-        service_group="argos",
-        service_home=tmp_path / "home",
-    )
+    return build_install_plan([service for service in load_manifest() if service.name in names], InstallLocations(tmp_path, tmp_path / "system-units", tmp_path / "user-units"), service_account("argos", "argos", tmp_path / "home"))
 
 
 def test_watchdog_service_is_opt_in_and_generic():
@@ -1332,9 +1235,9 @@ def test_watchdog_follows_window_layout_choice(tmp_path, monkeypatch, answer, ac
     """Waydroidと並べて使うなら見張りも有効化し、使わないなら無効化する。"""
     config_path = tmp_path / "config.yaml"
     write_yaml_from_environment({"ARGOS_WINDOW_LAYOUT_ANDROID_APP": answer}, config_path)
-    monkeypatch.setattr("argos.installer.shutil.which", lambda tool: f"/usr/bin/{tool}")
+    monkeypatch.setattr("shutil.which", lambda tool: f"/usr/bin/{tool}")
     commands = []
-    installer._apply_window_layout_choice(_watchdog_plan(tmp_path), config_path, runner=lambda command, **kwargs: commands.append(command), output_func=lambda message: None)
+    installer.apply_window_layout_choice(_watchdog_plan(tmp_path), config_path, runner=lambda command, **kwargs: commands.append(command), output_func=lambda message: None)
     units = [command[-1] for command in commands if action in command]
     assert units == ["argos-waydroid-watchdog.service", "argos-window-layout.service"]
 
@@ -1351,7 +1254,7 @@ def test_watchdog_disable_failure_does_not_skip_the_rest(tmp_path):
         if command[-1] == "argos-waydroid-watchdog.service":
             raise subprocess.CalledProcessError(1, command)
 
-    installer._apply_window_layout_choice(_watchdog_plan(tmp_path), config_path, runner=runner, output_func=messages.append)
+    installer.apply_window_layout_choice(_watchdog_plan(tmp_path), config_path, runner=runner, output_func=messages.append)
     assert seen == ["argos-waydroid-watchdog.service", "argos-window-layout.service"]
     assert len(messages) == 1 and "argos-waydroid-watchdog.service" in messages[0]
 
@@ -1366,7 +1269,7 @@ def test_quiet_lxc_sudoers_is_checked_then_installed():
         if command[:3] == ["sudo", "visudo", "-cf"]:
             contents.append(Path(command[3]).read_text(encoding="utf-8"))
 
-    installer._install_quiet_lxc_sudoers(runner=runner, output_func=lambda message: None)
+    installer.install_quiet_lxc_sudoers(runner=runner, output_func=lambda message: None)
     assert commands[0][:3] == ["sudo", "visudo", "-cf"]
     assert commands[1][:8] == ["sudo", "install", "-m", "0440", "-o", "root", "-g", "root"]
     assert commands[1][-1] == "/etc/sudoers.d/argos-lxc-attach"
@@ -1383,7 +1286,7 @@ def test_quiet_lxc_sudoers_failure_only_warns():
         commands.append(command)
         raise subprocess.CalledProcessError(1, command)
 
-    installer._install_quiet_lxc_sudoers(runner=runner, output_func=messages.append)
+    installer.install_quiet_lxc_sudoers(runner=runner, output_func=messages.append)
     assert len(commands) == 1
     assert messages and "argos-lxc-attach" in messages[0]
 
@@ -1393,9 +1296,9 @@ def test_quiet_lxc_sudoers_follows_window_layout_choice(tmp_path, monkeypatch, a
     """Waydroidと並べて使うと答えたときだけ、lxc-attachの記録を残さない設定を置く。"""
     config_path = tmp_path / "config.yaml"
     write_yaml_from_environment({"ARGOS_WINDOW_LAYOUT_ANDROID_APP": answer}, config_path)
-    monkeypatch.setattr("argos.installer.shutil.which", lambda tool: f"/usr/bin/{tool}")
+    monkeypatch.setattr("shutil.which", lambda tool: f"/usr/bin/{tool}")
     commands = []
-    installer._apply_window_layout_choice(
+    installer.apply_window_layout_choice(
         _watchdog_plan(tmp_path), config_path, runner=lambda command, **kwargs: commands.append(command), output_func=lambda message: None
     )
     assert any(command[:2] == ["sudo", "visudo"] for command in commands) is expected
@@ -1423,7 +1326,7 @@ def test_block_media_keys_adds_keyboard_with_defaults(tmp_path):
     """割り当てがなければ、標準の割り当てを残したうえでメディアキーを割り当て、labwcへ通知する。"""
     config = _labwc_config(tmp_path, MEDIA_KEYS_EMPTY_CONFIG)
     commands, messages = [], []
-    installer._block_media_keys_for_apps(_window_layout_plan(tmp_path), runner=lambda command, **kwargs: commands.append(command), output_func=messages.append)
+    installer.block_media_keys_for_apps(_window_layout_plan(tmp_path), runner=lambda command, **kwargs: commands.append(command), output_func=messages.append)
     assert _keybinds(config) == [("default", None)] + [("keybind", key) for key in installer.MEDIA_KEYS]
     assert "<!-- 保持するコメント -->" in config.read_text(encoding="utf-8")
     assert config.with_name("rc.xml.before-argos-media-keys").read_text(encoding="utf-8") == MEDIA_KEYS_EMPTY_CONFIG
@@ -1435,10 +1338,10 @@ def test_block_media_keys_is_idempotent(tmp_path):
     """2回目は何も変えず、最初のバックアップも残す。"""
     config = _labwc_config(tmp_path, MEDIA_KEYS_EMPTY_CONFIG)
     plan = _window_layout_plan(tmp_path)
-    installer._block_media_keys_for_apps(plan, runner=lambda command, **kwargs: None, output_func=lambda message: None)
+    installer.block_media_keys_for_apps(plan, runner=lambda command, **kwargs: None, output_func=lambda message: None)
     first = config.read_text(encoding="utf-8")
     commands = []
-    installer._block_media_keys_for_apps(plan, runner=lambda command, **kwargs: commands.append(command), output_func=lambda message: None)
+    installer.block_media_keys_for_apps(plan, runner=lambda command, **kwargs: commands.append(command), output_func=lambda message: None)
     assert config.read_text(encoding="utf-8") == first
     assert config.with_name("rc.xml.before-argos-media-keys").read_text(encoding="utf-8") == MEDIA_KEYS_EMPTY_CONFIG
     assert commands == []
@@ -1452,7 +1355,7 @@ def test_block_media_keys_keeps_existing_bindings(tmp_path):
         '\t</keyboard></openbox_config>'
     )
     config = _labwc_config(tmp_path, text)
-    installer._block_media_keys_for_apps(_window_layout_plan(tmp_path), runner=lambda command, **kwargs: None, output_func=lambda message: None)
+    installer.block_media_keys_for_apps(_window_layout_plan(tmp_path), runner=lambda command, **kwargs: None, output_func=lambda message: None)
     assert _keybinds(config) == [("keybind", "XF86AudioPlay"), ("keybind", "XF86AudioNext"), ("keybind", "XF86AudioPrev")]
     assert "mpc toggle" in config.read_text(encoding="utf-8")
 
@@ -1460,7 +1363,7 @@ def test_block_media_keys_keeps_existing_bindings(tmp_path):
 def test_block_media_keys_fills_empty_keyboard_element(tmp_path):
     """中身のない<keyboard/>は、標準の割り当てとメディアキーを入れた要素に置き換える。"""
     config = _labwc_config(tmp_path, "<openbox_config><keyboard /></openbox_config>")
-    installer._block_media_keys_for_apps(_window_layout_plan(tmp_path), runner=lambda command, **kwargs: None, output_func=lambda message: None)
+    installer.block_media_keys_for_apps(_window_layout_plan(tmp_path), runner=lambda command, **kwargs: None, output_func=lambda message: None)
     assert _keybinds(config) == [("default", None)] + [("keybind", key) for key in installer.MEDIA_KEYS]
 
 
@@ -1472,7 +1375,7 @@ def test_block_media_keys_warns_on_unexpected_config(tmp_path, text, warning):
     """壊れたXMLや想定外の構成は変更せず、警告だけ出す。"""
     config = _labwc_config(tmp_path, text)
     messages = []
-    installer._block_media_keys_for_apps(_window_layout_plan(tmp_path), runner=lambda command, **kwargs: None, output_func=messages.append)
+    installer.block_media_keys_for_apps(_window_layout_plan(tmp_path), runner=lambda command, **kwargs: None, output_func=messages.append)
     assert config.read_text(encoding="utf-8") == text
     assert messages and warning in messages[0]
 
@@ -1480,7 +1383,7 @@ def test_block_media_keys_warns_on_unexpected_config(tmp_path, text, warning):
 def test_block_media_keys_without_config(tmp_path):
     """rc.xmlがない端末では何もしない。"""
     commands = []
-    installer._block_media_keys_for_apps(_window_layout_plan(tmp_path), runner=lambda command, **kwargs: commands.append(command), output_func=lambda message: None)
+    installer.block_media_keys_for_apps(_window_layout_plan(tmp_path), runner=lambda command, **kwargs: commands.append(command), output_func=lambda message: None)
     assert commands == []
 
 
@@ -1489,9 +1392,9 @@ def test_window_layout_choice_blocks_media_keys_only_with_bluetooth_ptt(tmp_path
     """画面分割を使い、BluetoothのPTTも設定したときだけメディアキーを割り当てる。"""
     config = _labwc_config(tmp_path, MEDIA_KEYS_EMPTY_CONFIG)
     config_path = tmp_path / "config.yaml"
-    monkeypatch.setattr("argos.installer.shutil.which", lambda tool: f"/usr/bin/{tool}")
+    monkeypatch.setattr("shutil.which", lambda tool: f"/usr/bin/{tool}")
     write_yaml_from_environment({"ARGOS_WINDOW_LAYOUT_ANDROID_APP": "maps", "ARGOS_PTT_BLUETOOTH_MAC": mac}, config_path)
-    installer._apply_window_layout_choice(_window_layout_plan(tmp_path), config_path, runner=lambda command, **kwargs: None, output_func=lambda message: None)
+    installer.apply_window_layout_choice(_window_layout_plan(tmp_path), config_path, runner=lambda command, **kwargs: None, output_func=lambda message: None)
     assert ("XF86AudioPlay" in config.read_text(encoding="utf-8")) is blocked
 
 
@@ -1499,8 +1402,8 @@ def test_block_media_keys_with_knob_keys_adds_only_missing(tmp_path):
     """ノブのキーを指定すると、既に割り当てた次・前はそのままに、足りないキーだけ足す。"""
     config = _labwc_config(tmp_path, MEDIA_KEYS_EMPTY_CONFIG)
     plan = _window_layout_plan(tmp_path)
-    installer._block_media_keys_for_apps(plan, runner=lambda command, **kwargs: None, output_func=lambda message: None)
-    installer._block_media_keys_for_apps(plan, keys=installer.KNOB_KEYS, runner=lambda command, **kwargs: None, output_func=lambda message: None)
+    installer.block_media_keys_for_apps(plan, runner=lambda command, **kwargs: None, output_func=lambda message: None)
+    installer.block_media_keys_for_apps(plan, keys=installer.KNOB_KEYS, runner=lambda command, **kwargs: None, output_func=lambda message: None)
     keys = [key for tag, key in _keybinds(config) if tag == "keybind"]
     assert keys == list(installer.MEDIA_KEYS) + ["XF86AudioMute", "XF86AudioRaiseVolume", "XF86AudioLowerVolume"]
 
@@ -1511,7 +1414,7 @@ def test_knob_key_choice_blocks_only_with_knob(tmp_path, knob, blocked):
     config = _labwc_config(tmp_path, MEDIA_KEYS_EMPTY_CONFIG)
     config_path = tmp_path / "config.yaml"
     write_yaml_from_environment({"ARGOS_PTT_KNOB_DEVICE": knob}, config_path)
-    installer._apply_knob_key_choice(_window_layout_plan(tmp_path), config_path, runner=lambda command, **kwargs: None, output_func=lambda message: None)
+    installer.apply_knob_key_choice(_window_layout_plan(tmp_path), config_path, runner=lambda command, **kwargs: None, output_func=lambda message: None)
     assert ("XF86AudioRaiseVolume" in config.read_text(encoding="utf-8")) is blocked
 
 
@@ -1523,14 +1426,14 @@ def test_explicit_profile_does_not_add_global_knob_keybindings(tmp_path):
         "ARGOS_PTT_KNOB_DEVICE": "514c:8850",
         "ARGOS_PTT_DEVICES_JSON": '[{"id":"514c:8850","preset":"media_knob","exclusive":true}]',
     }, config_path)
-    installer._apply_knob_key_choice(_window_layout_plan(tmp_path), config_path, runner=lambda *_args, **_kwargs: None)
+    installer.apply_knob_key_choice(_window_layout_plan(tmp_path), config_path, runner=lambda *_args, **_kwargs: None)
     assert "XF86AudioRaiseVolume" not in config.read_text()
 
 
 def test_block_media_keys_keeps_indent_before_closing_keyboard(tmp_path):
     """字下げされた</keyboard>の前へ足すとき、コメントの字下げを二重にしない。"""
     config = _labwc_config(tmp_path, "<openbox_config>\n\t<keyboard>\n\t\t<default />\n\t</keyboard>\n</openbox_config>\n")
-    installer._block_media_keys_for_apps(_window_layout_plan(tmp_path), runner=lambda command, **kwargs: None, output_func=lambda message: None)
+    installer.block_media_keys_for_apps(_window_layout_plan(tmp_path), runner=lambda command, **kwargs: None, output_func=lambda message: None)
     text = config.read_text(encoding="utf-8")
     assert "\n\t\t<!-- ARGOS:" in text and "\t\t\t<!--" not in text
     assert text.endswith("</keybind>\n\t</keyboard>\n</openbox_config>\n")

@@ -7,6 +7,7 @@
 | フォルダ | 受け持ち | import してよい先 |
 |---|---|---|
 | 直下の `main`・`agent_runner_main`・`installer` | 起動の入口。systemd とコマンドが名前で呼ぶ | すべて |
+| `install/` | `argos-install` の部品（計画・対話の設定・設定ファイル・専用機の準備・systemd・デスクトップとの連携）。入口の `installer` だけが使う | `config`・`yaml_config`・`value_types` |
 | `core/` | 会話の流れ（1ターンの処理・スロット・読み上げ・通知・本人確認の進め方） | `router`・`services`・`hardware`・`config`・`value_types` |
 | `tools/` | エージェントとスキルが使うコマンド（`argos-tool`・画面配置など） | `router`・`services`・`config`・`value_types` |
 | `router/` | ツールの振り分けと実行 | `config`・`value_types` |
