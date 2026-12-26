@@ -25,3 +25,14 @@ def usage_provider(settings: Settings, name: str, provider: str) -> str:
     if slot.slot_type == "remote" and slot.remote_provider.strip():
         return slot.remote_provider.strip().lower()
     return slot.provider.strip().lower()
+
+
+def previous_cycle_slot(settings: Settings, name: str, provider: str) -> AgentSlot | None:
+    """PTT巡回対象のうち、指定スロットの前の会話スロットを返す。スロットがなければNone。"""
+    candidates = [slot for slot in settings.agent.slots if slot.ptt_cycle] or list(settings.agent.slots)
+    if not candidates:
+        return None
+    current_index = next(
+        (index for index, slot in enumerate(candidates) if (slot.name, slot.provider) == (name, provider)), 0
+    )
+    return candidates[(current_index - 1) % len(candidates)]

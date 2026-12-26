@@ -9,7 +9,8 @@ from test_app import _patch_app, _settings
 from test_remote_argos import FakeResponse, _remote_settings
 from test_terminal_api import FakeTerminalHandler, _request, _start_server
 
-from argos.core.app import ArgosApp, _TerminalGateway
+from argos.core.app import ArgosApp
+from argos.core.terminal_turn import TurnRequest
 from argos.services.agent.console.protocol import (
     CloseConsole,
     ConnectionId,
@@ -18,13 +19,19 @@ from argos.services.agent.console.protocol import (
 from argos.services.agent.remote_argos import RemoteArgosClient
 
 
+def _process_turn(app, wav_bytes=None, **options):
+    """端末のターンを、TurnRequest を組み立てて進める。"""
+    return app._terminal_turns.run(TurnRequest(wav_bytes, **options))
+
+
+
 def test_observed_app_turn(monkeypatch: pytest.MonkeyPatch) -> None:
     """履歴・完了状態・音声チャンクは従来のターン処理で作る。"""
     _patch_app(monkeypatch)
     app = ArgosApp(_settings())
     ask = Mock()
     monkeypatch.setattr(app._agent, "ask_stream", ask)
-    events = list(app._terminal_process_turn(text=ObservedTerminalInput("端末から入力", ["端末の回答"])))
+    events = list(_process_turn(app, text=ObservedTerminalInput("端末から入力", ["端末の回答"])))
     ask.assert_not_called()
     assert any(event["event"] == "text" for event in events)
     assert events[-1] == {"event": "done", "text": "端末の回答"}
@@ -35,7 +42,7 @@ def test_gateway_observation_and_auth(monkeypatch: pytest.MonkeyPatch) -> None:
     """直接端末は本人確認ロックを迂回しない。"""
     _patch_app(monkeypatch)
     app = ArgosApp(_settings())
-    gateway = _TerminalGateway(app)
+    gateway = app._terminal_gateway
     gateway._console = Mock()
     gateway._console.observation.return_value = nullcontext(True)
     gateway._console.observe.return_value = iter(["回答"])
@@ -53,7 +60,7 @@ def test_gateway_observation_and_auth(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_gateway_skips_observation_owned_by_another_screen(monkeypatch: pytest.MonkeyPatch) -> None:
     """ほかの画面が回収中なら、観測ターンは何もせず静かに終わる。"""
     _patch_app(monkeypatch)
-    gateway = _TerminalGateway(ArgosApp(_settings()))
+    gateway = ArgosApp(_settings())._terminal_gateway
     gateway._console = Mock()
     gateway._console.observation.return_value = nullcontext(False)
 

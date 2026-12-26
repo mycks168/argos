@@ -14,6 +14,7 @@ from argos.core.agent_progress import AgentProgressAnnouncer, ProgressTiming
 from argos.core.app import ArgosApp
 from argos.core.runner_delivery import RunnerJob
 from argos.core.slot_lookup import usage_provider
+from argos.core.terminal_agent_stream import ask_for_terminal
 from argos.services.auth.access_gate import hash_keyword
 from argos.services.wakeword.addressing import (
     AddressingDecision,
@@ -448,7 +449,7 @@ def test_terminal_agent_stream_sets_terminal_response_target(monkeypatch):
 
     app._agent.response_target = response_target
 
-    assert list(app._terminal_agent_stream("端末入力")) == ["応答"]
+    assert list(ask_for_terminal(app._agent, "端末入力", ("", ""))) == ["応答"]
     assert targets == [("enter", "terminal"), ("exit", "terminal")]
 
 

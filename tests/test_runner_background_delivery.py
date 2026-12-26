@@ -6,7 +6,7 @@ from unittest.mock import Mock
 import pytest
 from test_app import _patch_app, _settings
 
-from argos.core.app import ArgosApp, _TerminalGateway
+from argos.core.app import ArgosApp
 from argos.core.runner_delivery import RunnerDeliveryMonitor, RunnerJob
 
 
@@ -19,7 +19,7 @@ def test_background_history_matches_browser(monkeypatch: pytest.MonkeyPatch) -> 
     event_id = "a" * 64
     text = "後続の回答です。\n合成した回答"
     app._runner_delivery.deliver_result(RunnerJob(event_id, "作業", "codex", result=text, response_target="background"))
-    gateway = _TerminalGateway(app)
+    gateway = app._terminal_gateway
     gateway._console = Mock()
     gateway._console.background.return_value = nullcontext(text)
     list(gateway.background_turn(event_id, False, "作業", "codex"))

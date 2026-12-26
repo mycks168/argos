@@ -1,0 +1,376 @@
+"""端末からの1ターン（音声か文字の入力から、エージェントの応答を返すまで）を進める。"""
+
+from __future__ import annotations
+
+import base64
+import logging
+import tempfile
+from collections.abc import Callable, Generator, Iterable, Iterator
+from dataclasses import dataclass, field
+from typing import cast
+
+from argos.config.settings import Settings
+from argos.core.agent_progress import select_progress_start_phrase
+from argos.core.app_components import app_slot_key
+from argos.core.auth_coordinator import AuthCoordinator
+from argos.core.pending_speech import PendingSlotSpeech
+from argos.core.speech_controller import SpeechController
+from argos.core.status_controller import StatusController
+from argos.core.terminal_agent_stream import (
+    ProgressAudioStore,
+    RunnerDeliveryAcknowledger,
+    TerminalAgentStreamState,
+    ask_for_terminal,
+    progress_event,
+    queued_deltas,
+    start_agent_stream,
+    until,
+    wait_for_first_delta,
+)
+from argos.core.terminal_stream_turn import TurnEvent
+from argos.services.acknowledgement.selector import AcknowledgementSelector
+from argos.services.agent.client import AgentClient
+from argos.services.agent.console.protocol import (
+    ObservedTerminalInput,
+    split_terminal_input,
+)
+from argos.services.agent.runner.client import RunnerSlotBusyError
+from argos.services.dashboard.state import DashboardState
+
+log = logging.getLogger(__name__)
+
+# ログに残す応答の長さ（文字数）。
+RESPONSE_LOG_MAX_CHARS = 300
+# stt-gateway が作った最初の返事を取り出す関数。まだ無ければ None を返す。
+FirstReply = Callable[[], str | None]
+
+
+@dataclass(frozen=True)
+class TurnRequest:
+    """端末から届いた1ターンの入力。
+
+    入力は録音WAV(``wav_bytes``)またはテキスト(``text``)のどちらか一方。
+    ``want_audio`` が False のときは応答テキストの差分だけを返す（母艦のスピーカーでは再生しない）。
+    スロットを省くと今のスロットで答える。``first_reply`` は stt-gateway が作った最初の返事の取り出し方。
+    """
+
+    wav_bytes: bytes | None = None
+    text: str | ObservedTerminalInput | None = None
+    want_audio: bool = True
+    slot_name: str = ""
+    slot_provider: str = ""
+    first_reply: FirstReply | None = None
+
+
+@dataclass(frozen=True)
+class TurnTarget:
+    """ターンを答えるスロット。is_explicit は、画面などからスロットを指定されたか。"""
+
+    name: str
+    provider: str
+    is_explicit: bool
+
+    @property
+    def slot_key(self) -> str:
+        """スロットキー。"""
+        return app_slot_key(self.name, self.provider)
+
+    @property
+    def stream_slot(self) -> tuple[str, str]:
+        """エージェントに渡すスロット。指定されていなければ今のスロットで答えるので空にする。"""
+        return (self.name, self.provider) if self.is_explicit else ("", "")
+
+
+@dataclass(frozen=True)
+class TerminalTurnParts:
+    """端末のターンで使う部品。"""
+
+    settings: Settings
+    agent: AgentClient
+    status: StatusController
+    dashboard: DashboardState
+    speech: SpeechController
+    auth: AuthCoordinator
+    acknowledgement: AcknowledgementSelector
+    pending: PendingSlotSpeech
+    progress_audio: ProgressAudioStore
+
+
+@dataclass(frozen=True)
+class TerminalTurnHooks:
+    """端末のターンから呼ぶ、ARGOS 側の操作。"""
+
+    transcribe_wav: Callable[[str], str]
+    report_error: Callable[[str, Exception], None]
+    save_history: Callable[[], None]
+    remove_file: Callable[[str], None]
+    is_current_slot_key: Callable[[str], bool]
+
+
+@dataclass
+class ResponseProgress:
+    """応答を返している途中の状態。"""
+
+    message_id: str
+    # ターンを始めたときの世代。途中で取り消されたら、表示の更新は無視される。
+    token: int
+    full_response: str = ""
+    audio_seq: int = 0
+    # 端末で鳴らせなかった部分があるか。あれば、返事を未読応答に回す。
+    is_cut: bool = False
+    stream_state: TerminalAgentStreamState | None = field(default=None)
+
+
+class TerminalTurnRunner:
+    """端末のターンを、入力・本人確認・エージェントの応答の段階で進める。"""
+
+    def __init__(self, parts: TerminalTurnParts, hooks: TerminalTurnHooks) -> None:
+        """部品と、ARGOS 側の操作を受け取る。"""
+        self._parts = parts
+        self._hooks = hooks
+
+    def run(self, request: TurnRequest) -> Iterator[TurnEvent]:
+        """端末ターンを処理し、SSE用イベントを順に生成する。発話・応答はダッシュボードにも記録する。"""
+        text, agent_stream = split_terminal_input(request.text)
+        target = self._resolve_target(request)
+        if isinstance(target, str):
+            yield {"event": "error", "message": target}
+            return
+        # 端末ターンの進行を母艦ダッシュボードの状態枠へも反映する。
+        token = self._parts.status.current_generation()
+        # 端末PTTでもキオスク画面のスクリーンセーバーを解除する。
+        self._parts.dashboard.wake_display()
+        try:
+            transcript = yield from self._read_input(text, request.wav_bytes, token)
+            if transcript is None or not (yield from self._passes_auth(transcript, token)):
+                return
+            yield from self._respond(transcript, target, request, agent_stream, token)
+        finally:
+            # 全経路で母艦の状態枠を休止（待機中）へ戻す。stale世代なら無視される。
+            self._parts.status.finish(token)
+
+    def _resolve_target(self, request: TurnRequest) -> TurnTarget | str:
+        """答えるスロットを決める。決められなければ、端末へ返すエラー文を返す。"""
+        is_explicit = bool(request.slot_name or request.slot_provider)
+        if is_explicit and not (request.slot_name and request.slot_provider):
+            return "スロット名とproviderが必要です"
+        agent = self._parts.agent
+        name = request.slot_name if is_explicit else agent.current_name
+        provider = request.slot_provider if is_explicit else agent.current_provider
+        if not any(slot.name == name and slot.provider == provider for slot in self._parts.settings.agent.slots):
+            return "エージェントスロットが見つかりません"
+        return TurnTarget(name, provider, is_explicit)
+
+    def _read_input(
+        self, text: str | None, wav_bytes: bytes | None, token: int
+    ) -> Generator[TurnEvent, None, str | None]:
+        """テキストならそのまま、音声ならSTTで文字起こしして返す。使えなければエラーを返して None。"""
+        transcript: str | None
+        if text is not None:
+            transcript = text.strip()
+            if not transcript:
+                log.info("端末テキストターンの入力が空でした")
+                yield {"event": "error", "message": "テキストが空です"}
+                return None
+        else:
+            transcript = yield from self._transcribe(wav_bytes or b"", token)
+            if transcript is None:
+                return None
+        yield {"event": "transcript", "text": transcript}
+        log.info("端末ユーザ入力: %s", transcript)
+        return transcript
+
+    def _transcribe(self, wav_bytes: bytes, token: int) -> Generator[TurnEvent, None, str | None]:
+        """録音を一時ファイルに書いて文字起こしする。失敗・空ならエラーを返して None。"""
+        with tempfile.NamedTemporaryFile(prefix="argos-terminal-", suffix=".wav", delete=False) as recording:
+            recording.write(wav_bytes)
+            wav_path = recording.name
+        try:
+            self._parts.status.set(token, "transcribing")
+            try:
+                transcript = self._hooks.transcribe_wav(wav_path)
+            except Exception as exc:
+                log.exception("端末ターンの文字起こしに失敗しました")
+                self._hooks.report_error("文字起こし", exc)
+                yield {"event": "error", "message": "文字起こしに失敗しました"}
+                return None
+        finally:
+            self._hooks.remove_file(wav_path)
+        if not transcript:
+            log.info("端末ターンの文字起こし結果が空でした")
+            self._parts.dashboard.add_error_notification("文字起こし", "音声を認識できませんでした。")
+            yield {"event": "error", "message": "音声を認識できませんでした"}
+            return None
+        return transcript
+
+    def _passes_auth(self, transcript: str, token: int) -> Generator[TurnEvent, None, bool]:
+        """ローカル録音と同じ本人確認ゲートを通す。通らなければ、端末への返事を返して False。
+
+        ロック中は入力を本人確認扱いにし、合言葉一致で母艦と共有の認証状態を解除する（顔認証は母艦カメラ依存）。
+        """
+        auth = self._parts.auth
+        if auth.ensure_authenticated(transcript, token):
+            return True
+        if auth.is_locked():
+            yield {"event": "error", "message": "本人確認が必要です。合言葉を入力してね。"}
+        else:
+            # キーワードで解除できたが、この入力自体は本人確認用なのでエージェントへは渡さない。
+            yield {"event": "text", "delta": "本人確認しました。"}
+            yield {"event": "done", "text": "本人確認しました。"}
+        return False
+
+    def _respond(
+        self,
+        transcript: str,
+        target: TurnTarget,
+        request: TurnRequest,
+        agent_stream: Iterable[str] | None,
+        token: int,
+    ) -> Iterator[TurnEvent]:
+        """発話を履歴へ足し、エージェントの応答を返す。失敗したらエラーを返す。"""
+        dashboard = self._parts.dashboard
+        self._parts.status.set(token, "thinking")
+        dashboard.add_message_to_slot(target.name, target.provider, "user", transcript)
+        dashboard.set_slot_busy(target.name, target.provider, True)
+        progress = ResponseProgress(
+            message_id=dashboard.add_message_to_slot(target.name, target.provider, "assistant", "", streaming=True),
+            token=token,
+        )
+        try:
+            yield from self._stream_response(transcript, target, request, agent_stream, progress)
+        except RunnerSlotBusyError as exc:
+            log.info("端末ターンでエージェントスロットが処理中です: %s", exc)
+            yield {"event": "error", "message": "前の応答がまだ処理中です"}
+        except Exception as exc:
+            log.exception("端末ターンのエージェント応答取得に失敗しました")
+            self._hooks.report_error("エージェント", exc)
+            yield {"event": "error", "message": "エージェント応答の取得に失敗しました"}
+        finally:
+            dashboard.set_slot_busy(target.name, target.provider, False)
+            dashboard.finish_message(progress.message_id)
+            self._hooks.save_history()
+
+    def _stream_response(
+        self,
+        transcript: str,
+        target: TurnTarget,
+        request: TurnRequest,
+        agent_stream: Iterable[str] | None,
+        progress: ResponseProgress,
+    ) -> Iterator[TurnEvent]:
+        """エージェントの応答を、音声付きか文だけで返し、最後に完了のイベントを返す。"""
+        if agent_stream is None:
+            deltas, progress.stream_state = yield from self._deltas_with_progress(transcript, target, request)
+        else:
+            deltas = iter(agent_stream)
+        has_left_slot = self._slot_left_check(target)
+        if request.want_audio:
+            yield from self._stream_with_audio(deltas, target, has_left_slot, progress)
+        # テキスト出力のみの会話と、スロットを切り替えた後の残りは、TTS合成を通さず応答差分だけを返す。
+        for delta in deltas:
+            if not delta:
+                continue
+            progress.is_cut = progress.is_cut or request.want_audio
+            yield self._append_text(progress, delta)
+        yield self._finish_response(target, progress)
+        self._acknowledge_stream(progress.stream_state)
+
+    def _stream_with_audio(
+        self,
+        deltas: Iterator[str],
+        target: TurnTarget,
+        has_left_slot: Callable[[], bool],
+        progress: ResponseProgress,
+    ) -> Iterator[TurnEvent]:
+        """応答テキストの差分と、文単位で合成したWAVを交互に返す。
+
+        利用者が別のスロットへ切り替えたら、合成をやめ、残りは呼び出し元で文だけ返す。
+        """
+        stream = self._parts.speech.synthesize_response_stream(until(deltas, has_left_slot), target.slot_key)
+        for kind, payload in stream:
+            if kind == "text":
+                if not progress.full_response:
+                    self._parts.status.set(progress.token, "speaking")
+                yield self._append_text(progress, str(payload))
+            elif has_left_slot():
+                progress.is_cut = True
+            else:
+                encoded = base64.b64encode(payload).decode("ascii") if isinstance(payload, (bytes, bytearray)) else ""
+                yield {"event": "audio", "seq": progress.audio_seq, "format": "wav", "data": encoded}
+                progress.audio_seq += 1
+
+    def _append_text(self, progress: ResponseProgress, delta: str) -> TurnEvent:
+        """応答の差分を履歴へ足し、端末へ送るイベントにする。"""
+        progress.full_response += delta
+        self._parts.dashboard.append_message(progress.message_id, delta)
+        return {"event": "text", "delta": delta}
+
+    def _finish_response(self, target: TurnTarget, progress: ResponseProgress) -> TurnEvent:
+        """応答の終わりに、未読の扱いを決めて完了のイベントを返す。"""
+        response = progress.full_response
+        log.info("端末エージェント応答: %s", response[:RESPONSE_LOG_MAX_CHARS])
+        is_deferred = bool(response) and progress.is_cut
+        if is_deferred:
+            # 切り替えた先から戻ったときに、ARGOS 本体と同じく、未読応答として読み上げる。
+            self._parts.pending.put(target.slot_key, response)
+        if response and not self._hooks.is_current_slot_key(target.slot_key):
+            self._parts.dashboard.set_slot_unread(target.name, target.provider, True)
+            self._parts.dashboard.add_notification(
+                f"{target.name} 応答完了", "スロットを切り替えると回答を確認できます。", source="ARGOS"
+            )
+        done: TurnEvent = {"event": "done", "text": response}
+        if is_deferred:
+            # 端末は、鳴らさなかった返事の文を「ARGOS: …」として出さない。
+            done["deferred"] = True
+        return done
+
+    def _deltas_with_progress(
+        self, prompt: str, target: TurnTarget, request: TurnRequest
+    ) -> Generator[TurnEvent, None, tuple[Iterator[str], TerminalAgentStreamState | None]]:
+        """Web音声ターンだけ進捗音声を先行させ、後続の回答差分列を返す。
+
+        first_reply があれば（端末のストリーミング）、stt-gateway が作った最初の返事を開始の声かけに使う。
+        """
+        settings = self._parts.settings
+        name, provider = target.stream_slot
+        if not request.want_audio or not settings.agent_progress.voice:
+            return iter(ask_for_terminal(self._parts.agent, prompt, (name, provider))), None
+        start_phrase = (request.first_reply() if request.first_reply is not None else None) or (
+            select_progress_start_phrase(prompt, self._parts.acknowledgement, settings.agent_progress.start_phrases)
+        )
+        start_event = self.progress_event(start_phrase, target.slot_key)
+        if start_event is not None:
+            yield start_event
+        state = start_agent_stream(lambda record: ask_for_terminal(self._parts.agent, prompt, (name, provider), record))
+        has_left_slot = self._slot_left_check(target)
+
+        def progress_for(phrase: str) -> TurnEvent | None:
+            """スロットを離れていなければ、待ちの言い回しの音声を作る。"""
+            return None if has_left_slot() else self.progress_event(phrase, target.slot_key)
+
+        first_delta = yield from wait_for_first_delta(state, settings.agent_progress, progress_for)
+        return queued_deltas(state, first_delta), state
+
+    def progress_event(self, text: str, slot_key: str) -> TurnEvent | None:
+        """短い進捗音声を内容ハッシュURLで参照できるSSEイベントにする。合成できなければ None。"""
+        wav_data = self._parts.speech.synthesize_status_audio(text, slot_key)
+        if wav_data is None:
+            return None
+        return progress_event(text, self._parts.progress_audio.add(wav_data))
+
+    def _slot_left_check(self, target: TurnTarget) -> Callable[[], bool]:
+        """端末の会話の途中で、利用者が別のスロットへ切り替えたかを判定する関数を返す。
+
+        スロットを指定した会話（グリッドの画面など）は、選択中のスロットと関係なく続けるため対象外にする。
+        """
+        if target.is_explicit:
+            return lambda: False
+        return lambda: not self._hooks.is_current_slot_key(target.slot_key)
+
+    def _acknowledge_stream(self, state: TerminalAgentStreamState | None) -> None:
+        """done送信後に再開されたRunnerジョブだけを配信済みにする。"""
+        if state is None or not state.completed_job_id:
+            return
+        # 切断時はここへ到達せず、Runnerの未配信回収が完成回答を補完する。
+        self._hooks.save_history()
+        cast(RunnerDeliveryAcknowledger, self._parts.agent).mark_delivered(state.completed_job_id)

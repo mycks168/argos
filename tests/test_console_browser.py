@@ -13,7 +13,7 @@ import pytest
 from test_app import _patch_app, _settings
 
 from argos.config.agent_slot import AgentSlot
-from argos.core.app import ArgosApp, _TerminalGateway
+from argos.core.app import ArgosApp
 from argos.services.agent.tmux.claude_client import ClaudeTmuxClient
 from argos.services.agent.tmux.claude_session import run_tmux
 from argos.services.dashboard.server import DashboardServer
@@ -136,7 +136,7 @@ def test_browser_console(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, provid
     audio = _silent_wav()
     monkeypatch.setattr(app._speech, "synthesize_response_stream", lambda deltas, _key: (
         event for delta in deltas for event in [("text", delta), ("audio", audio)]))
-    gateway = _TerminalGateway(app)
+    gateway = app._terminal_gateway
     server = DashboardServer(app._dashboard_state, DashboardServerConfig("127.0.0.1", 0, "browser-test-token"), DashboardHandlers(terminal=gateway))
     server.start()
     base_url = f"http://127.0.0.1:{server.address[1]}"

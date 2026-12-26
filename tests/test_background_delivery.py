@@ -8,7 +8,7 @@ from test_app import _patch_app, _settings
 from test_remote_argos import FakeResponse, _remote_settings
 from test_terminal_api import FakeTerminalHandler, _request, _start_server
 
-from argos.core.app import ArgosApp, _TerminalGateway
+from argos.core.app import ArgosApp
 from argos.services.agent.remote_argos import RemoteArgosClient
 
 
@@ -16,7 +16,7 @@ def test_background_does_not_block_parent(monkeypatch: pytest.MonkeyPatch) -> No
     """親が実行中でも子の回答を履歴と音声へ渡し、入力状態は変更しない。"""
     _patch_app(monkeypatch)
     app = ArgosApp(_settings())
-    gateway = _TerminalGateway(app)
+    gateway = app._terminal_gateway
     gateway._console = Mock()
     gateway._console.background.return_value = nullcontext("子の結果")
     app._dashboard_state.set_slot_busy("作業", "codex", True)
@@ -43,7 +43,7 @@ def test_background_auth_and_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     """本人確認と取得失敗を通常入力へフォールバックさせない。"""
     _patch_app(monkeypatch)
     app = ArgosApp(_settings())
-    gateway = _TerminalGateway(app)
+    gateway = app._terminal_gateway
     gateway._console = Mock()
     monkeypatch.setattr(app._auth_coord, "is_locked", lambda: True)
     assert (
