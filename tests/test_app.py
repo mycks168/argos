@@ -186,6 +186,8 @@ class FakeStt:
 
 
 class FakeLocalStt:
+    available = True
+
     def __init__(self, *args):
         pass
 
@@ -290,7 +292,7 @@ def test_handle_text_dry_run(monkeypatch, capsys):
     monkeypatch.setattr("random.choice", lambda phrases: phrases[0])
     app = ArgosApp(_settings())
 
-    app._handle_text("依頼")
+    app._voice_turn.handle_text("依頼")
 
     assert app._agent.asked == ["依頼"]
     snapshot = app._dashboard_state.snapshot()
@@ -318,7 +320,7 @@ def test_handle_text_agent_rate_limit_error(monkeypatch, capsys):
     monkeypatch.setattr("argos.core.app.create_agent_client", FakeCodexWithError)
     app = ArgosApp(_settings())
 
-    app._handle_text("依頼")
+    app._voice_turn.handle_text("依頼")
 
     output = capsys.readouterr().out
     assert "リミット制限に達しました" in output
@@ -339,7 +341,7 @@ def test_handle_text_agent_general_error(monkeypatch, capsys):
     monkeypatch.setattr("argos.core.app.create_agent_client", FakeCodexWithError)
     app = ArgosApp(_settings())
 
-    app._handle_text("依頼")
+    app._voice_turn.handle_text("依頼")
 
     output = capsys.readouterr().out
     assert "エージェントの応答取得に失敗しました" in output
@@ -375,8 +377,8 @@ def test_deliver_runner_result_speaks_current_slot_response(monkeypatch, capsys)
     app = ArgosApp(_settings())
 
     app._runner_delivery.deliver_result(RunnerJob("job-1", "作業", "codex", result="Runner応答"))
-    assert app._pending_speech_thread is not None
-    app._pending_speech_thread.join(timeout=1)
+    assert app._pending_responses.thread is not None
+    app._pending_responses.thread.join(timeout=1)
 
     snapshot = app._dashboard_state.snapshot()
     assert snapshot["messages"][-1]["text"] == "Runner応答"
@@ -553,12 +555,12 @@ def test_slot_announcement_cancelled_before_speech_and_shutdown(monkeypatch):
     """取り消し済み、または停止中の案内と未読応答を開始しない。"""
     _patch_app(monkeypatch)
     app = ArgosApp(_settings())
-    pending = []
-    monkeypatch.setattr(app, "_start_pending_slot_response", lambda: pending.append(True))
+    app._pending_slot_speech.put("codex\0作業", "未読")
     app._announce_slot_switch("古い", lambda: True)
     app._shutdown.set()
     app._announce_slot_switch("停止中", lambda: False)
-    assert not pending
+    assert app._pending_responses.thread is None
+    assert app._pending_slot_speech.peek("codex\0作業") == "未読"
 
 
 def test_bluetooth_previous_slot_uses_ptt_cycle_order(monkeypatch):
@@ -629,7 +631,7 @@ def test_pending_slot_response_resets_status(monkeypatch):
     token = app._status.current_generation()
     app._status.set(token, "speaking")
 
-    app._speak_pending_slot_response("応答本文", "codex\0作業")
+    app._pending_responses._speak("応答本文", "codex\0作業")
 
     assert app._dashboard_state.snapshot()["status"]["code"] == "ready"
 
@@ -877,11 +879,11 @@ def test_mute_does_not_override_listening_status(monkeypatch):
 
 def test_process_recording_uses_stt_and_returns_idle(monkeypatch, capsys):
     _patch_app(monkeypatch)
-    monkeypatch.setattr("argos.core.app.check_audio_level", lambda wav: 100)
+    monkeypatch.setattr("argos.core.voice_turn.check_audio_level", lambda wav: 100)
     monkeypatch.setattr("random.choice", lambda phrases: phrases[0])
     app = ArgosApp(_settings())
 
-    app._process_recording()
+    app._voice_turn.process_recording()
 
     assert app._agent.asked == ["こんにちは"]
     assert app._button.state.value == "idle"
@@ -891,10 +893,10 @@ def test_process_recording_uses_stt_and_returns_idle(monkeypatch, capsys):
 def test_process_recording_sends_low_rms_ptt_to_stt(monkeypatch):
     """PTT録音は小さい声でもRMSだけでは破棄しない。"""
     _patch_app(monkeypatch)
-    monkeypatch.setattr("argos.core.app.check_audio_level", lambda wav: 69)
+    monkeypatch.setattr("argos.core.voice_turn.check_audio_level", lambda wav: 69)
     app = ArgosApp(_settings())
 
-    app._process_recording()
+    app._voice_turn.process_recording()
 
     assert app._agent.asked == ["こんにちは"]
 
@@ -902,7 +904,7 @@ def test_process_recording_sends_low_rms_ptt_to_stt(monkeypatch):
 def test_process_recording_greets_on_first_interaction(monkeypatch, capsys, tmp_path):
     """起動時ではなく最初の発話処理時に挨拶する。"""
     _patch_app(monkeypatch)
-    monkeypatch.setattr("argos.core.app.check_audio_level", lambda wav: 100)
+    monkeypatch.setattr("argos.core.voice_turn.check_audio_level", lambda wav: 100)
     settings = Settings(
         **{
             **_settings().__dict__,
@@ -912,7 +914,7 @@ def test_process_recording_greets_on_first_interaction(monkeypatch, capsys, tmp_
     )
     app = ArgosApp(settings)
 
-    app._process_recording()
+    app._voice_turn.process_recording()
 
     output = capsys.readouterr().out
     assert any(greeting in output for greeting in ("おはよう。", "こんにちは。", "こんばんは。"))
@@ -921,7 +923,7 @@ def test_process_recording_greets_on_first_interaction(monkeypatch, capsys, tmp_
 def test_locked_recording_does_not_reach_codex(monkeypatch):
     """未認証の発話はCodexへ送らない。"""
     _patch_app(monkeypatch)
-    monkeypatch.setattr("argos.core.app.check_audio_level", lambda wav: 100)
+    monkeypatch.setattr("argos.core.voice_turn.check_audio_level", lambda wav: 100)
     settings = Settings(
         **{
             **_settings().__dict__,
@@ -932,7 +934,7 @@ def test_locked_recording_does_not_reach_codex(monkeypatch):
     app = ArgosApp(settings)
     app._stt.transcribe = lambda _wav: "違う言葉"
 
-    app._process_recording()
+    app._voice_turn.process_recording()
 
     snapshot = app._dashboard_state.snapshot()
     assert app._agent.asked == []
@@ -944,11 +946,11 @@ def test_empty_transcript_adds_notification(monkeypatch):
     """文字起こし結果が空の場合はログ確認用に通知を残し、エージェントへ送らない。"""
     _patch_app(monkeypatch)
     app = ArgosApp(_settings())
-    monkeypatch.setattr("argos.core.app.check_audio_level", lambda _wav: 100)
+    monkeypatch.setattr("argos.core.voice_turn.check_audio_level", lambda _wav: 100)
     app._stt.transcribe = lambda _wav: ""
     app._local_stt.transcribe = lambda _wav: ""
 
-    app._process_recording()
+    app._voice_turn.process_recording()
 
     snapshot = app._dashboard_state.snapshot()
     assert snapshot["notifications"][0]["title"] == "文字起こし エラー"
@@ -1286,7 +1288,7 @@ def test_auth_warning_enters_alert_mode_after_delay(monkeypatch):
 def test_keyword_unlock_does_not_send_keyword_to_codex(monkeypatch, capsys):
     """音声キーワードは解除だけに使い、Codexへ送らない。"""
     _patch_app(monkeypatch)
-    monkeypatch.setattr("argos.core.app.check_audio_level", lambda wav: 100)
+    monkeypatch.setattr("argos.core.voice_turn.check_audio_level", lambda wav: 100)
     settings = Settings(
         **{
             **_settings().__dict__,
@@ -1297,7 +1299,7 @@ def test_keyword_unlock_does_not_send_keyword_to_codex(monkeypatch, capsys):
     app = ArgosApp(settings)
     app._stt.transcribe = lambda _wav: "解除"
 
-    app._process_recording()
+    app._voice_turn.process_recording()
 
     assert app._agent.asked == []
     assert "本人確認しました。" in capsys.readouterr().out
@@ -1306,7 +1308,7 @@ def test_keyword_unlock_does_not_send_keyword_to_codex(monkeypatch, capsys):
 def test_authenticated_recording_reaches_codex(monkeypatch):
     """認証済みの発話はCodexへ送る。"""
     _patch_app(monkeypatch)
-    monkeypatch.setattr("argos.core.app.check_audio_level", lambda wav: 100)
+    monkeypatch.setattr("argos.core.voice_turn.check_audio_level", lambda wav: 100)
     settings = Settings(
         **{
             **_settings().__dict__,
@@ -1317,7 +1319,7 @@ def test_authenticated_recording_reaches_codex(monkeypatch):
     app = ArgosApp(settings)
     app._auth.verify_keyword("解除")
 
-    app._process_recording()
+    app._voice_turn.process_recording()
 
     assert app._agent.asked == ["こんにちは"]
 
@@ -1325,7 +1327,7 @@ def test_authenticated_recording_reaches_codex(monkeypatch):
 def test_face_auth_success_unlocks_without_forwarding(monkeypatch, capsys):
     """顔認証で解除できても、その発話自体はエージェントへ渡さない。"""
     _patch_app(monkeypatch)
-    monkeypatch.setattr("argos.core.app.check_audio_level", lambda wav: 100)
+    monkeypatch.setattr("argos.core.voice_turn.check_audio_level", lambda wav: 100)
     settings = Settings(
         **{
             **_settings().__dict__,
@@ -1341,7 +1343,7 @@ def test_face_auth_success_unlocks_without_forwarding(monkeypatch, capsys):
         {"authenticated": True, "message": "顔認証しました。", "score": 0},
     )()
 
-    app._process_recording()
+    app._voice_turn.process_recording()
 
     # ロック中の発話は本人確認用とみなし、解除だけしてLLMへは渡さない
     assert app._agent.asked == []
@@ -1353,7 +1355,7 @@ def test_face_auth_success_unlocks_without_forwarding(monkeypatch, capsys):
 def test_locked_silent_short_press_unlocks_via_face_auth(monkeypatch, capsys):
     """ロック中の無言短押し（空文字）でも顔認証で解除を試す。"""
     _patch_app(monkeypatch)
-    monkeypatch.setattr("argos.core.app.check_audio_level", lambda wav: 100)
+    monkeypatch.setattr("argos.core.voice_turn.check_audio_level", lambda wav: 100)
     settings = Settings(
         **{
             **_settings().__dict__,
@@ -1371,7 +1373,7 @@ def test_locked_silent_short_press_unlocks_via_face_auth(monkeypatch, capsys):
         {"authenticated": True, "message": "顔認証しました。", "score": 0},
     )()
 
-    app._process_recording()
+    app._voice_turn.process_recording()
 
     assert app._auth.is_authenticated() is True
     assert app._agent.asked == []
@@ -1385,7 +1387,7 @@ def test_locked_silent_short_press_unlocks_via_face_auth(monkeypatch, capsys):
 def test_locked_silent_short_press_face_fail_stays_locked(monkeypatch):
     """ロック中の無言短押しで顔認証も失敗ならロックのまま。失敗回数は増やさない。"""
     _patch_app(monkeypatch)
-    monkeypatch.setattr("argos.core.app.check_audio_level", lambda wav: 100)
+    monkeypatch.setattr("argos.core.voice_turn.check_audio_level", lambda wav: 100)
     settings = Settings(
         **{
             **_settings().__dict__,
@@ -1403,7 +1405,7 @@ def test_locked_silent_short_press_face_fail_stays_locked(monkeypatch):
         {"authenticated": False, "message": "顔認証に失敗しました。", "score": 99},
     )()
 
-    app._process_recording()
+    app._voice_turn.process_recording()
 
     assert app._auth.is_authenticated() is False
     assert app._agent.asked == []
@@ -1449,7 +1451,7 @@ def test_locked_ptt_press_always_plays_alert(monkeypatch):
 def test_face_auth_failure_falls_back_to_keyword(monkeypatch, capsys):
     """顔認証失敗後も音声キーワードで解除できる。"""
     _patch_app(monkeypatch)
-    monkeypatch.setattr("argos.core.app.check_audio_level", lambda wav: 100)
+    monkeypatch.setattr("argos.core.voice_turn.check_audio_level", lambda wav: 100)
     settings = Settings(
         **{
             **_settings().__dict__,
@@ -1466,7 +1468,7 @@ def test_face_auth_failure_falls_back_to_keyword(monkeypatch, capsys):
         {"authenticated": False, "message": "顔認証に失敗しました。", "score": 99},
     )()
 
-    app._process_recording()
+    app._voice_turn.process_recording()
 
     assert app._agent.asked == []
     assert "本人確認しました。" in capsys.readouterr().out
@@ -1476,7 +1478,7 @@ def test_auth_keyword_attempt_logs_transcript(monkeypatch, caplog):
     """本人確認キーワード照合時にSTT結果をログへ出す。"""
     _patch_app(monkeypatch)
     caplog.set_level(logging.INFO, logger="argos.core.auth_coordinator")
-    monkeypatch.setattr("argos.core.app.check_audio_level", lambda wav: 100)
+    monkeypatch.setattr("argos.core.voice_turn.check_audio_level", lambda wav: 100)
     settings = Settings(
         **{
             **_settings().__dict__,
@@ -1488,7 +1490,7 @@ def test_auth_keyword_attempt_logs_transcript(monkeypatch, caplog):
     app = ArgosApp(settings)
     app._stt.transcribe = lambda _wav: "会場"
 
-    app._process_recording()
+    app._voice_turn.process_recording()
 
     assert "本人確認キーワード照合" in caplog.text
     assert "会場" in caplog.text
@@ -1498,7 +1500,7 @@ def test_auth_keyword_attempt_logs_transcript(monkeypatch, caplog):
 def test_face_auth_failure_notification_has_image(monkeypatch, tmp_path):
     """顔認証失敗時は撮影画像を通知に付ける。"""
     _patch_app(monkeypatch)
-    monkeypatch.setattr("argos.core.app.check_audio_level", lambda wav: 100)
+    monkeypatch.setattr("argos.core.voice_turn.check_audio_level", lambda wav: 100)
     latest_path = tmp_path / "camera-latest.jpg"
     captured_path = tmp_path / "auth-face.jpg"
     captured_path.write_bytes(b"jpg")
@@ -1524,7 +1526,7 @@ def test_face_auth_failure_notification_has_image(monkeypatch, tmp_path):
         },
     )()
 
-    app._process_recording()
+    app._voice_turn.process_recording()
 
     snapshot = app._dashboard_state.snapshot()
     face_notice = snapshot["notifications"][0]
@@ -1536,7 +1538,7 @@ def test_face_auth_failure_notification_has_image(monkeypatch, tmp_path):
 def test_repeated_auth_failure_dispatches_security_alert(monkeypatch):
     """本人確認失敗がしきい値に達したら警戒アクションを呼ぶ。"""
     _patch_app(monkeypatch)
-    monkeypatch.setattr("argos.core.app.check_audio_level", lambda wav: 100)
+    monkeypatch.setattr("argos.core.voice_turn.check_audio_level", lambda wav: 100)
     settings = Settings(
         **{
             **_settings().__dict__,
@@ -1556,7 +1558,7 @@ def test_repeated_auth_failure_dispatches_security_alert(monkeypatch):
     app._security_alert.dispatch = dispatch
     app._stt.transcribe = lambda _wav: "違う言葉"
 
-    app._process_recording()
+    app._voice_turn.process_recording()
 
     assert calls == [("本人確認", "本人確認に複数回失敗しました。", "")]
 
@@ -1616,7 +1618,7 @@ def test_codex_progress_can_be_disabled(monkeypatch):
     settings = Settings(**{**_settings().__dict__, "agent_progress_voice": False})
     app = ArgosApp(settings)
 
-    assert app._start_agent_progress() is None
+    assert app._voice_turn.start_agent_progress() is None
 
 
 def test_ptt_and_status_methods(monkeypatch, capsys):
@@ -1709,8 +1711,8 @@ def test_wakeword_recording_reuses_existing_processing(monkeypatch, tmp_path):
     handled = []
 
     monkeypatch.setattr("argos.core.wakeword_flow.check_audio_level", lambda _path: 100)
-    app._transcribe_wav = lambda path: "ウェイクワード入力"
-    app._handle_text = lambda text: handled.append(text)
+    app._transcriber.transcribe_wav = lambda path: "ウェイクワード入力"
+    app._voice_turn.handle_text = lambda text: handled.append(text)
 
     app._wakeword.process_recording(str(wav_path))
 
@@ -1727,8 +1729,8 @@ def test_wakeword_recording_sends_low_rms_to_stt(monkeypatch, tmp_path):
     handled = []
 
     monkeypatch.setattr("argos.core.wakeword_flow.check_audio_level", lambda _path: 69)
-    app._transcribe_wav = lambda path: "小さい声"
-    app._handle_text = lambda text: handled.append(text)
+    app._transcriber.transcribe_wav = lambda path: "小さい声"
+    app._voice_turn.handle_text = lambda text: handled.append(text)
 
     app._wakeword.process_recording(str(wav_path))
 
@@ -1745,8 +1747,8 @@ def test_wakeword_recording_strips_leading_wakeword(monkeypatch, tmp_path):
     handled = []
 
     monkeypatch.setattr("argos.core.wakeword_flow.check_audio_level", lambda _path: 100)
-    app._transcribe_wav = lambda path: "アルゴス、今日の天気は"
-    app._handle_text = lambda text: handled.append(text)
+    app._transcriber.transcribe_wav = lambda path: "アルゴス、今日の天気は"
+    app._voice_turn.handle_text = lambda text: handled.append(text)
 
     app._wakeword.process_recording(str(wav_path))
 
@@ -1764,8 +1766,8 @@ def test_wakeword_recording_requires_stt_wakeword_when_enabled(monkeypatch, tmp_
     handled = []
 
     monkeypatch.setattr("argos.core.wakeword_flow.check_audio_level", lambda _path: 100)
-    app._transcribe_wav = lambda path: "テレビの音です"
-    app._handle_text = lambda text: handled.append(text)
+    app._transcriber.transcribe_wav = lambda path: "テレビの音です"
+    app._voice_turn.handle_text = lambda text: handled.append(text)
 
     app._wakeword.process_recording(str(wav_path))
 
@@ -1789,7 +1791,7 @@ def test_wakeword_recording_strips_wakeword_before_auth(monkeypatch, tmp_path):
     app = ArgosApp(settings)
 
     monkeypatch.setattr("argos.core.wakeword_flow.check_audio_level", lambda _path: 100)
-    app._transcribe_wav = lambda path: "アルゴス、唐揚げ"
+    app._transcriber.transcribe_wav = lambda path: "アルゴス、唐揚げ"
 
     app._wakeword.process_recording(str(wav_path))
 
@@ -1819,9 +1821,9 @@ def _verifying_app(monkeypatch, tmp_path, transcript: str, **overrides):
     )
     app = ArgosApp(settings)
     monkeypatch.setattr("argos.core.wakeword_flow.check_audio_level", lambda _path: 100)
-    app._transcribe_wav = lambda _path: transcript
+    app._transcriber.transcribe_wav = lambda _path: transcript
     handled = []
-    app._handle_text = lambda text: handled.append(text)
+    app._voice_turn.handle_text = lambda text: handled.append(text)
     return app, handled
 
 
@@ -1991,7 +1993,7 @@ def test_intent_mode_filters_followup_by_previous_turn(monkeypatch, tmp_path):
     app._addressing_judge = _FakeAddressingJudge(True)
 
     app._wakeword = app._create_wakeword_flow(app._settings)
-    app._transcribe_wav = lambda _path: "明日の天気は?"
+    app._transcriber.transcribe_wav = lambda _path: "明日の天気は?"
     app._wakeword.process_recording(str(wav_path), followup=True)
     assert handled == ["明日の天気は?"]
 
@@ -2029,8 +2031,8 @@ def test_wakeword_recording_ignores_empty_transcript(monkeypatch, tmp_path):
     handled = []
 
     monkeypatch.setattr("argos.core.wakeword_flow.check_audio_level", lambda _path: 100)
-    app._transcribe_wav = lambda path: ""
-    app._handle_text = lambda text: handled.append(text)
+    app._transcriber.transcribe_wav = lambda path: ""
+    app._voice_turn.handle_text = lambda text: handled.append(text)
 
     app._wakeword.process_recording(str(wav_path))
 
@@ -2179,7 +2181,7 @@ def test_ptt_release_sets_transcribing_status(monkeypatch):
     snapshot = app._dashboard_state.snapshot()
     assert snapshot["status"]["code"] == "transcribing"
     assert snapshot["status"]["label"] == "文字起こし中"
-    assert FakeThread.started == [(app._process_recording, ())]
+    assert FakeThread.started == [(app._voice_turn.process_recording, ())]
 
 
 def test_ptt_press_extends_wakeword_recording(monkeypatch):
@@ -2264,7 +2266,7 @@ def test_interrupted_response_does_not_clear_new_recording_status(monkeypatch):
 
     app._speech.speak_response_stream = speak_response_stream
 
-    app._handle_text("依頼")
+    app._voice_turn.handle_text("依頼")
 
     snapshot = app._dashboard_state.snapshot()
     assert snapshot["status"]["code"] == "listening"
@@ -2381,7 +2383,7 @@ def test_cancel_during_stream_keeps_background_slot_response(monkeypatch):
 
     app._agent.ask_stream = ask_stream
 
-    app._handle_text("依頼")
+    app._voice_turn.handle_text("依頼")
 
     snapshot = app._dashboard_state.snapshot()
     slots = {slot["name"]: slot for slot in snapshot["slots"]}
@@ -2398,11 +2400,11 @@ def test_pending_slot_response_uses_chunked_cancelable_tts(monkeypatch):
     app = ArgosApp(settings)
     app._pending_slot_speech.put("codex\0作業", "一文目。二文目です。")
 
-    app._start_pending_slot_response()
-    assert app._pending_speech_thread is not None
-    app._pending_speech_thread.join(timeout=1)
+    app._pending_responses.start()
+    assert app._pending_responses.thread is not None
+    app._pending_responses.thread.join(timeout=1)
 
-    assert not app._pending_speech_thread.is_alive()
+    assert not app._pending_responses.thread.is_alive()
     assert app._audio.played == [
         "正規化:一文目。".encode(),
         "正規化:二文目です。".encode(),
@@ -2579,12 +2581,12 @@ def test_status_voicevox_error_is_shown_on_dashboard(monkeypatch):
 def test_stt_error_is_shown_on_dashboard(monkeypatch):
     """文字起こし障害を画面通知で確認できる。"""
     _patch_app(monkeypatch)
-    monkeypatch.setattr("argos.core.app.check_audio_level", lambda _wav: 100)
+    monkeypatch.setattr("argos.core.voice_turn.check_audio_level", lambda _wav: 100)
     app = ArgosApp(_settings())
     app._stt.transcribe = lambda _wav: (_ for _ in ()).throw(RuntimeError("応答なし"))
     app._local_stt.transcribe = lambda _wav: (_ for _ in ()).throw(RuntimeError("ローカル失敗"))
 
-    app._process_recording()
+    app._voice_turn.process_recording()
 
     snapshot = app._dashboard_state.snapshot()
     assert [notification["title"] for notification in snapshot["notifications"]] == [
@@ -2597,11 +2599,11 @@ def test_stt_error_is_shown_on_dashboard(monkeypatch):
 def test_stt_falls_back_to_local_whisper_on_gateway_error(monkeypatch):
     """stt-gateway障害時はfaster-whisperで文字起こしを継続する。"""
     _patch_app(monkeypatch)
-    monkeypatch.setattr("argos.core.app.check_audio_level", lambda _wav: 100)
+    monkeypatch.setattr("argos.core.voice_turn.check_audio_level", lambda _wav: 100)
     app = ArgosApp(_settings())
     app._stt.transcribe = lambda _wav: (_ for _ in ()).throw(RuntimeError("応答なし"))
 
-    app._process_recording()
+    app._voice_turn.process_recording()
 
     snapshot = app._dashboard_state.snapshot()
     assert snapshot["notifications"][0]["title"] == "stt-gateway エラー"
@@ -2611,11 +2613,11 @@ def test_stt_falls_back_to_local_whisper_on_gateway_error(monkeypatch):
 def test_stt_uses_local_whisper_when_gateway_url_is_empty(monkeypatch):
     """STTゲートウェイURLが空ならfaster-whisperで文字起こしする。"""
     _patch_app(monkeypatch)
-    monkeypatch.setattr("argos.core.app.check_audio_level", lambda _wav: 100)
+    monkeypatch.setattr("argos.core.voice_turn.check_audio_level", lambda _wav: 100)
     settings = Settings(**{**_settings().__dict__, "stt_gateway_url": ""})
     app = ArgosApp(settings)
 
-    app._process_recording()
+    app._voice_turn.process_recording()
 
     assert app._agent.asked == ["ローカル認識"]
 
@@ -2808,7 +2810,7 @@ def test_transcribe_skips_missing_local_and_raises_one_clear_error(monkeypatch):
     app._stt.transcribe = _failing("接続できません")
 
     with pytest.raises(RuntimeError, match="faster-whisperも未導入"):
-        app._transcribe_wav("a.wav")
+        app._transcriber.transcribe_wav("a.wav")
 
     assert _titles(app) == []
 
@@ -2820,7 +2822,7 @@ def test_transcribe_without_gateway_and_local_reports_unconfigured(monkeypatch):
     app = ArgosApp(Settings(**{**_settings().__dict__, "dry_run": False, "stt_gateway_url": ""}))
 
     with pytest.raises(RuntimeError, match="stt-gatewayが未設定"):
-        app._transcribe_wav("a.wav")
+        app._transcriber.transcribe_wav("a.wav")
 
 
 def test_transcribe_falls_back_to_local_and_reports_gateway_error(monkeypatch):
@@ -2829,7 +2831,7 @@ def test_transcribe_falls_back_to_local_and_reports_gateway_error(monkeypatch):
     app = ArgosApp(Settings(**{**_settings().__dict__, "dry_run": False, "stt_gateway_url": "http://stt"}))
     app._stt.transcribe = _failing("接続できません")
 
-    assert app._transcribe_wav("a.wav") == "ローカル認識"
+    assert app._transcriber.transcribe_wav("a.wav") == "ローカル認識"
     assert _titles(app) == ["stt-gateway エラー"]
 
 
@@ -3023,7 +3025,7 @@ def test_notice_speaker_is_wired_with_conversation_and_echo_aware_playback(monke
     _patch_app(monkeypatch)
     app = ArgosApp(Settings(**{**_settings().__dict__, "dry_run": False}))
     assert app._notice_speaker._is_conversation_active == app._is_conversation_active
-    assert app._notice_speaker._play == app._play_notice
+    assert app._notice_speaker._play == app._pending_responses.play_notice
 
 
 def test_profiles_override_legacy_knob_and_preserve_other_id(monkeypatch):

@@ -744,7 +744,7 @@ def test_app_terminal_process_text_turn_skips_stt_and_tts(monkeypatch):
     """文字入出力ではSTTとTTSを呼ばず、応答差分を記録する。"""
     _patch_app(monkeypatch)
     app = ArgosApp(_settings())
-    monkeypatch.setattr(app, "_transcribe_wav", lambda path: pytest.fail("STTは呼ばない"))
+    monkeypatch.setattr(app._transcriber, "transcribe_wav", lambda path: pytest.fail("STTは呼ばない"))
     monkeypatch.setattr(app._speech, "synthesize_response_stream", lambda *args: pytest.fail("TTSは呼ばない"))
     events = list(_process_turn(app, text=" 質問です ", want_audio=False))
     assert [event["event"] for event in events] == ["transcript", "text", "done"]
@@ -792,7 +792,7 @@ def test_app_terminal_process_turn_updates_dashboard_status(monkeypatch):
 def test_app_terminal_process_turn_empty_transcript(monkeypatch):
     """文字起こしが空ならerrorイベントを返す。"""
     _patch_app(monkeypatch)
-    monkeypatch.setattr("argos.core.app.ArgosApp._transcribe_wav", lambda self, path: "")
+    monkeypatch.setattr("argos.core.transcription.Transcriber.transcribe_wav", lambda self, path: "")
     app = ArgosApp(_settings())
     events = list(_process_turn(app, b"RIFFDATA"))
     assert events[-1]["event"] == "error"
@@ -926,8 +926,6 @@ def test_app_terminal_slot_switch_speaks_unread_response_on_terminal(monkeypatch
     app = ArgosApp(Settings(**{**_settings().__dict__, "dry_run": False}))
     app._pending_slot_speech.put("antigravity\0次", "一文目。二文目です。")
     app._dashboard_state.set_slot_unread("次", "antigravity", True)
-    started = []
-    monkeypatch.setattr(app, "_start_pending_slot_response", lambda: started.append(True))
 
     events = list(app._terminal_gateway.switch_slot_events(True, True))
 
@@ -937,7 +935,7 @@ def test_app_terminal_slot_switch_speaks_unread_response_on_terminal(monkeypatch
     assert base64.b64decode(str(events[1]["data"])) == "正規化:次に切り替えました".encode()
     assert base64.b64decode(str(events[3]["data"])) == "正規化:一文目。".encode()
     assert events[-1] == {"event": "done", "text": "一文目。二文目です。"}
-    assert started == []
+    assert app._pending_responses.thread is None
     assert app._pending_slot_speech.is_empty()
     assert app._audio.played == []
     assert not app._dashboard_state.has_unread_slot("次")
@@ -1039,7 +1037,7 @@ def test_app_muted_does_not_send_unread_response_to_notice_listener(monkeypatch)
     listener = app._terminal_gateway.subscribe_notices()
     app._speech.set_muted(True)
 
-    app._publish_response_to_terminal("一文目。", "antigravity\0次")
+    app._pending_responses.publish_to_terminal("一文目。", "antigravity\0次")
 
     assert listener.empty()
 
@@ -1052,13 +1050,13 @@ def test_app_plays_notice_where_speech_was_last_used(monkeypatch):
     monkeypatch.setattr(app._speech, "play_notice_audio", lambda wav, text="": played.append(text) or True)
     gateway = app._terminal_gateway
 
-    assert app._play_notice(b"WAV", "母艦で") is True
+    assert app._pending_responses.play_notice(b"WAV", "母艦で") is True
     gateway.use_terminal_speech()
-    assert app._play_notice(b"WAV", "誰もいない") is True
+    assert app._pending_responses.play_notice(b"WAV", "誰もいない") is True
     listener = gateway.subscribe_notices()
-    assert app._play_notice(b"WAV", "端末で") is True
+    assert app._pending_responses.play_notice(b"WAV", "端末で") is True
     app._on_double_click()
-    assert app._play_notice(b"WAV", "また母艦で") is True
+    assert app._pending_responses.play_notice(b"WAV", "また母艦で") is True
     gateway.unsubscribe_notices(listener)
 
     assert played == ["母艦で", "また母艦で"]
@@ -1085,14 +1083,14 @@ def test_app_sends_late_response_to_terminal(monkeypatch):
     gateway.use_terminal_speech()
     app._pending_slot_speech.put("codex\0作業", "一文目。二文目です。")
 
-    app._start_pending_slot_response()
+    app._pending_responses.start()
     assert app._pending_slot_speech.peek("codex\0作業") == "一文目。二文目です。"
     assert app._dashboard_state.has_unread_slot("作業")
 
     listener = gateway.subscribe_notices()
-    app._start_pending_slot_response()
-    assert app._pending_speech_thread is not None
-    app._pending_speech_thread.join(timeout=1)
+    app._pending_responses.start()
+    assert app._pending_responses.thread is not None
+    app._pending_responses.thread.join(timeout=1)
     notices = [listener.get_nowait() for _ in range(2)]
     assert [notice["text"] for notice in notices] == ["一文目。二文目です。", ""]
     assert base64.b64decode(str(notices[1]["data"])) == "正規化:二文目です。".encode()

@@ -230,3 +230,20 @@ def test_stream_ports_run_turn_answers_in_slot(monkeypatch):
 
     assert events[-1] == {"event": "done", "text": "応答"}
     assert app._agent.targeted == [("作業", "codex", "質問")]
+
+
+def test_voice_turn_tells_busy_runner_slot(monkeypatch, capsys):
+    """母艦の会話でも、Runner のスロットが処理中ならその旨を読み上げる。"""
+    _patch_app(monkeypatch)
+    app = ArgosApp(_settings())
+
+    def busy_stream(_text):
+        """前のジョブが処理中であることを知らせる。"""
+        raise RunnerSlotBusyError("処理中")
+        yield ""
+
+    monkeypatch.setattr(app._agent, "ask_stream", busy_stream)
+
+    app._voice_turn.handle_text("質問")
+
+    assert "前の応答がまだ処理中だよ。少し待ってね。" in capsys.readouterr().out

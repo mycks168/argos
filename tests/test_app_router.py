@@ -59,12 +59,10 @@ class FakeRegistry:
 def _app(monkeypatch, router, registry=None, mode="active", history_limit=5):
     """振り分けを使う ARGOS を作る。"""
     _patch_app(monkeypatch)
-    app = ArgosApp(_settings())
-    app._settings = dataclasses.replace(app._settings, router_mode=mode, router_history_limit=history_limit)
-    app._fast_router = router
+    monkeypatch.setattr("argos.core.app.build_fast_router", lambda _settings, _registry: router)
     if registry is not None:
-        app._tool_registry = registry
-    return app
+        monkeypatch.setattr("argos.core.app.build_tool_registry", lambda _settings: registry)
+    return ArgosApp(dataclasses.replace(_settings(), router_mode=mode, router_history_limit=history_limit))
 
 
 def _messages(app, role):
@@ -79,7 +77,7 @@ def test_active_tool_handles_turn_without_agent(monkeypatch, capsys):
     app = _app(monkeypatch, router, registry)
     discarded = []
 
-    app._handle_text("地図拡大して", first_reply=lambda: "見てみるね。", discard_first_reply=lambda: discarded.append(1))
+    app._voice_turn.handle_text("地図拡大して", first_reply=lambda: "見てみるね。", discard_first_reply=lambda: discarded.append(1))
 
     assert app._agent.asked == []
     assert registry.ran == [("map_zoom", {"direction": "in"})]
@@ -94,11 +92,11 @@ def test_local_turns_are_prepended_to_next_agent_request(monkeypatch):
     router = FakeRouter(RouteDecision("map_zoom", {"direction": "in"}))
     registry = FakeRegistry(ToolResult("map_zoom", True, "地図を拡大したよ。", 0))
     app = _app(monkeypatch, router, registry)
-    app._handle_text("地図拡大して")
+    app._voice_turn.handle_text("地図拡大して")
 
     router.decision = RouteDecision(None, reason="agent")
-    app._handle_text("さっきの続きだけど")
-    app._handle_text("もう一つ")
+    app._voice_turn.handle_text("さっきの続きだけど")
+    app._voice_turn.handle_text("もう一つ")
 
     first, second = app._agent.asked
     assert first.startswith("（前の会話：\n- ")
@@ -113,13 +111,13 @@ def test_local_turns_are_limited(monkeypatch):
     registry = FakeRegistry(ToolResult("map_zoom", True, "拡大したよ。", 0))
     app = _app(monkeypatch, FakeRouter(RouteDecision("map_zoom", {"direction": "in"})), registry, history_limit=2)
     for index in range(4):
-        app._handle_text(f"拡大{index}")
-    assert [turn[1] for turn in app._local_turns] == ["拡大2", "拡大3"]
+        app._voice_turn.handle_text(f"拡大{index}")
+    assert [turn[1] for turn in app._local_turns._turns] == ["拡大2", "拡大3"]
 
     app = _app(monkeypatch, FakeRouter(RouteDecision("map_zoom", {"direction": "in"})), registry, history_limit=0)
-    app._handle_text("拡大")
+    app._voice_turn.handle_text("拡大")
     app._fast_router.decision = RouteDecision(None)
-    app._handle_text("質問")
+    app._voice_turn.handle_text("質問")
     assert app._agent.asked == ["質問"]
 
 
@@ -135,7 +133,7 @@ def test_failures_fall_back_to_agent_unchanged(monkeypatch):
     ]
     for router, registry in cases:
         app = _app(monkeypatch, router, registry)
-        app._handle_text("地図拡大して")
+        app._voice_turn.handle_text("地図拡大して")
         assert app._agent.asked == ["地図拡大して"]
         # ダッシュボードの発話は1回だけ（振り分けの分と二重にしない）。
         assert _messages(app, "user") == ["地図拡大して"]
@@ -146,8 +144,8 @@ def test_shadow_mode_only_logs(monkeypatch, caplog):
     router = FakeRouter(RouteDecision("map_zoom", {"direction": "in"}, 50.0, "tool"))
     registry = FakeRegistry(ToolResult("map_zoom", True, "x", 0))
     app = _app(monkeypatch, router, registry, mode="shadow")
-    with caplog.at_level("INFO", logger="argos.core.app"):
-        app._handle_text("地図拡大して")
+    with caplog.at_level("INFO", logger="argos.core.fast_route"):
+        app._voice_turn.handle_text("地図拡大して")
         assert router.done.wait(2)
         for thread in threading.enumerate():
             if thread.name == "router-shadow":
@@ -160,8 +158,8 @@ def test_shadow_mode_only_logs(monkeypatch, caplog):
 def test_shadow_log_without_router_is_noop(monkeypatch):
     """振り分けが無ければ何もしない。"""
     app = _app(monkeypatch, None)
-    app._log_shadow_route("x")
-    assert app._route_with_tools("x", 0, None) is False
+    app._fast_route.log_shadow_route("x")
+    assert app._fast_route.route("x", 0, None) is False
 
 
 def test_relative_time_and_format():

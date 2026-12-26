@@ -37,14 +37,12 @@ def test_local_replies_queue_without_overwriting(monkeypatch: pytest.MonkeyPatch
     _patch_app(monkeypatch)
     app = ArgosApp(_settings())
     monkeypatch.setattr(app._conversation_store, "save_histories", Mock())
-    start = Mock()
-    monkeypatch.setattr(app, "_start_pending_slot_response", start)
     app._runner_delivery.deliver_result(RunnerJob("a" * 64, "作業", "codex", result="最初", response_target="background_local"))
     app._runner_delivery.deliver_result(RunnerJob("b" * 64, "作業", "codex", result="次", response_target="background_local"))
     app._runner_delivery.deliver_result(RunnerJob("a" * 64, "作業", "codex", result="最初", response_target="background_local"))
     assert app._pending_slot_speech.peek("codex\0作業") == "最初\n次"
     assert len(app._dashboard_state.slot_messages("作業", "codex")) == 2
-    start.assert_not_called()
+    assert app._pending_responses.thread is None
 
 
 def test_background_history_save_failure_is_retryable(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -83,4 +81,4 @@ def test_monitor_acknowledges_only_persisted_current_reply(monkeypatch: pytest.M
     else:
         agent.mark_delivered.assert_called_once_with("a" * 64)
         assert len(app._dashboard_state.slot_messages("作業", "codex")) == 1
-    start.assert_not_called()
+    assert app._pending_responses.thread is None
