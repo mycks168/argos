@@ -274,14 +274,14 @@ def cleanup_slot_announcers(monkeypatch):
 
 
 def _patch_app(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("argos.core.app.Recorder", FakeRecorder)
-    monkeypatch.setattr("argos.core.app.AudioPlayer", FakeAudio)
-    monkeypatch.setattr("argos.core.app.SttGatewayClient", FakeStt)
-    monkeypatch.setattr("argos.core.app.FasterWhisperClient", FakeLocalStt)
+    monkeypatch.setattr("argos.core.app_components.Recorder", FakeRecorder)
+    monkeypatch.setattr("argos.core.app_components.AudioPlayer", FakeAudio)
+    monkeypatch.setattr("argos.core.app_components.SttGatewayClient", FakeStt)
+    monkeypatch.setattr("argos.core.app_components.FasterWhisperClient", FakeLocalStt)
     monkeypatch.setattr("argos.core.app.create_agent_client", FakeCodex)
     monkeypatch.setattr("argos.core.app.TtsFilterClient", FakeFilter)
-    monkeypatch.setattr("argos.core.app.VoicevoxClient", FakeVoicevox)
-    monkeypatch.setattr("argos.core.app.KokoroClient", FakeKokoro)
+    monkeypatch.setattr("argos.core.app_components.VoicevoxClient", FakeVoicevox)
+    monkeypatch.setattr("argos.core.app_components.KokoroClient", FakeKokoro)
 
 
 def test_handle_text_dry_run(monkeypatch, capsys):
@@ -696,7 +696,7 @@ def test_dashboard_control_restart_stops_app_and_marks_restart(monkeypatch):
     """再起動の操作を受けたら、応答を返したあとで止まり、再起動を求められたことを覚える。"""
     _patch_app(monkeypatch)
     app = ArgosApp(Settings(**{**_settings().__dict__, "dry_run": False}))
-    app._restart_delay_seconds = 0
+    monkeypatch.setattr("argos.core.app.RESTART_DELAY_SECONDS", 0)
     assert app.restart_requested is False
 
     assert app._handle_dashboard_control({"action": "restart_argos"}) == {"restarting": True}
@@ -2673,7 +2673,7 @@ class FakeYieldAudio(FakeAudio):
 def test_app_yields_speech_to_configured_apps(monkeypatch):
     """設定したアプリの再生を検知したら、ARGOSの発話を保留・再開する仕組みを組み込む。"""
     _patch_app(monkeypatch)
-    monkeypatch.setattr("argos.core.app.AudioPlayer", FakeYieldAudio)
+    monkeypatch.setattr("argos.core.app_components.AudioPlayer", FakeYieldAudio)
     settings = Settings(
         **{**_settings().__dict__, "dry_run": False, "audio_yield_to_apps": ("Waydroid",), "audio_yield_max_hold_seconds": 12.0}
     )
@@ -2740,7 +2740,7 @@ def _titles(app):
 def test_tts_reports_one_clear_error_when_kokoro_is_not_installed(monkeypatch):
     """VOICEVOXが失敗し、Kokoroも未導入なら、試さずに、1つのエラーにまとめる。"""
     _patch_app(monkeypatch)
-    monkeypatch.setattr("argos.core.app.KokoroClient", UnavailableKokoro)
+    monkeypatch.setattr("argos.core.app_components.KokoroClient", UnavailableKokoro)
     app = ArgosApp(Settings(**{**_settings().__dict__, "dry_run": False}))
     app._voicevox.synthesize = _failing("接続できません")
 
@@ -2755,7 +2755,7 @@ def test_tts_reports_one_clear_error_when_kokoro_is_not_installed(monkeypatch):
 def test_tts_without_voicevox_and_kokoro_reports_unconfigured(monkeypatch):
     """VOICEVOXが未設定でKokoroも未導入なら、その旨を1つのエラーにする。"""
     _patch_app(monkeypatch)
-    monkeypatch.setattr("argos.core.app.KokoroClient", UnavailableKokoro)
+    monkeypatch.setattr("argos.core.app_components.KokoroClient", UnavailableKokoro)
     app = ArgosApp(Settings(**{**_settings().__dict__, "dry_run": False, "voicevox_url": ""}))
 
     with pytest.raises(RuntimeError):
@@ -2779,7 +2779,7 @@ def test_tts_reports_kokoro_failure_as_synthesis_error(monkeypatch):
 def test_notice_synthesis_does_not_report_errors_or_loop(monkeypatch):
     """通知の読み上げ用の合成は、失敗してもエラー通知を出さない（通知が通知を呼ぶ循環を防ぐ）。"""
     _patch_app(monkeypatch)
-    monkeypatch.setattr("argos.core.app.KokoroClient", UnavailableKokoro)
+    monkeypatch.setattr("argos.core.app_components.KokoroClient", UnavailableKokoro)
     app = ArgosApp(Settings(**{**_settings().__dict__, "dry_run": False}))
     app._voicevox.synthesize = _failing("接続できません")
 
@@ -2804,7 +2804,7 @@ def test_notice_synthesis_uses_the_given_speaker(monkeypatch):
 def test_transcribe_skips_missing_local_and_raises_one_clear_error(monkeypatch):
     """stt-gatewayが失敗し、faster-whisperが未導入なら、試さずに、理由をまとめたエラーにする。"""
     _patch_app(monkeypatch)
-    monkeypatch.setattr("argos.core.app.FasterWhisperClient", UnavailableLocalStt)
+    monkeypatch.setattr("argos.core.app_components.FasterWhisperClient", UnavailableLocalStt)
     app = ArgosApp(Settings(**{**_settings().__dict__, "dry_run": False, "stt_gateway_url": "http://stt"}))
     app._stt.transcribe = _failing("接続できません")
 
@@ -2817,7 +2817,7 @@ def test_transcribe_skips_missing_local_and_raises_one_clear_error(monkeypatch):
 def test_transcribe_without_gateway_and_local_reports_unconfigured(monkeypatch):
     """stt-gatewayが未設定でローカルも未導入なら、その旨を知らせる。"""
     _patch_app(monkeypatch)
-    monkeypatch.setattr("argos.core.app.FasterWhisperClient", UnavailableLocalStt)
+    monkeypatch.setattr("argos.core.app_components.FasterWhisperClient", UnavailableLocalStt)
     app = ArgosApp(Settings(**{**_settings().__dict__, "dry_run": False, "stt_gateway_url": ""}))
 
     with pytest.raises(RuntimeError, match="stt-gatewayが未設定"):
@@ -3161,23 +3161,3 @@ def test_stop_components_flushes_pending_volume_save(monkeypatch):
 
     assert saved == [app._audio.volume]
     assert app._volume_save_timer is None
-
-
-def test_create_lcd_display_passes_only_lcd_settings(monkeypatch):
-    """LCD を有効にすると、LCD の設定だけを表示器へ渡す。"""
-    import argos.core.app as app_module
-
-    received = []
-    monkeypatch.setattr(app_module.St7789TextDisplay, "create", classmethod(lambda cls, lcd: received.append(lcd) or "lcd"))
-    app = object.__new__(ArgosApp)
-    settings = dataclasses_replace(_settings(), lcd_enabled=True)
-
-    assert app._create_lcd_display(settings) == "lcd"
-    assert received == [settings.lcd]
-
-
-def test_create_lcd_display_returns_none_when_disabled():
-    """LCD が無効なら表示器を作らない。"""
-    app = object.__new__(ArgosApp)
-
-    assert app._create_lcd_display(dataclasses_replace(_settings(), lcd_enabled=False)) is None

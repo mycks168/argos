@@ -14,8 +14,7 @@ from argos.core.agent_progress import (
     ProgressTiming,
 )
 from argos.core.agent_prompt import FIRST_REPLY_AGENT_HINT
-from argos.core.app import ArgosApp, _uses_stt_stream
-from argos.hardware.audio_input_stream import AudioInputStream
+from argos.core.app import ArgosApp
 from argos.services.stt.stream_settings import SttStreamError
 
 
@@ -110,32 +109,6 @@ def _app(monkeypatch, *utterances):
     app._stt_stream = FakeStreamClient(*utterances)
     app._recorder = StreamingRecorder()
     return app
-
-
-def test_uses_stt_stream_requires_flag_url_and_real_run():
-    """有効化・URL・dry_run でないこと、のすべてがそろったときだけ使う。"""
-    base = {**_settings().__dict__, "dry_run": False, "stt_gateway_stream": True}
-    assert _uses_stt_stream(Settings(**base))
-    assert not _uses_stt_stream(Settings(**{**base, "stt_gateway_url": " "}))
-    assert not _uses_stt_stream(Settings(**{**base, "stt_gateway_stream": False}))
-    assert not _uses_stt_stream(Settings(**{**base, "dry_run": True}))
-
-
-def test_audio_input_stream_is_created_for_streaming_without_wakeword(monkeypatch):
-    """ウェイクワードを使わなくても、ストリーミングなら共有マイク入力を作る。"""
-    _patch_app(monkeypatch)
-    app = ArgosApp(_settings())
-    settings = Settings(
-        **{**_settings().__dict__, "dry_run": False, "wakeword_enabled": False, "stt_gateway_stream": True}
-    )
-    stream = app._create_audio_input_stream(settings, ("in",))
-    assert isinstance(stream, AudioInputStream)
-    # ウェイクワードを使わないので、録音が終わったらマイクを閉じる。
-    assert stream._stop_when_idle is True
-    with_wakeword = Settings(**{**settings.__dict__, "wakeword_enabled": True})
-    assert app._create_audio_input_stream(with_wakeword, ("in",))._stop_when_idle is False
-    off = Settings(**{**settings.__dict__, "stt_gateway_stream": False})
-    assert app._create_audio_input_stream(off, ("in",)) is None
 
 
 def test_ptt_press_streams_recording(monkeypatch):
@@ -529,7 +502,7 @@ def test_stream_client_sends_argos_options(monkeypatch, progress_voice):
             captured["options"] = options.start_options
             captured["delay"] = options.backchannel_start_delay_ms
 
-    monkeypatch.setattr("argos.core.app.SttStreamClient", CapturingClient)
+    monkeypatch.setattr("argos.core.app_components.SttStreamClient", CapturingClient)
     settings = Settings(
         **{
             **_settings().__dict__,
@@ -541,8 +514,7 @@ def test_stream_client_sends_argos_options(monkeypatch, progress_voice):
             "stt_gateway_backchannel_start_delay_ms": 1800,
         }
     )
-    monkeypatch.setattr(ArgosApp, "_create_audio_input_stream", lambda self, settings, devices: None)
-    monkeypatch.setattr(ArgosApp, "_create_lcd_display", lambda self, settings: None)
+    monkeypatch.setattr("argos.core.app.build_audio_input_stream", lambda settings, devices: None)
     ArgosApp(settings)
 
     options = captured["options"]

@@ -21,7 +21,6 @@ from pathlib import Path
 from typing import Protocol, cast
 
 from argos.config.agent_slot import AgentSlot
-from argos.config.input_profiles import parse_profiles, product_id
 from argos.config.ollama_endpoint import OllamaEndpoint
 from argos.config.settings import Settings, resolve_agent_slot_model
 from argos.core.agent_progress import (
@@ -39,6 +38,30 @@ from argos.core.android_notice_watcher import (
     NoticePolling,
     NoticeSelection,
     NoticeSummary,
+)
+from argos.core.app_components import (
+    UtteranceRecorder,
+    app_slot_key,
+    audio_input_devices,
+    build_addressing_judge,
+    build_audio_input_stream,
+    build_audio_player,
+    build_audio_priority,
+    build_auth_gate,
+    build_conversation_store,
+    build_dashboard_server_config,
+    build_fast_router,
+    build_kokoro,
+    build_lcd_display,
+    build_local_stt,
+    build_recorder,
+    build_stt_gateway,
+    build_stt_stream,
+    build_tool_registry,
+    build_tts_cache,
+    build_voicevox,
+    input_profiles_with_legacy_knob,
+    voicevox_speakers_by_slot_key,
 )
 from argos.core.auth_coordinator import AuthChecks, AuthCoordinator, AuthOutputs
 from argos.core.backchannel_player import BackchannelPlayer, BackchannelVoice
@@ -62,23 +85,15 @@ from argos.core.terminal_stream_turn import (
     TurnEvent,
 )
 from argos.core.terminal_turn_ids import TerminalTurnIds
-from argos.hardware.audio import AudioPlayer
-from argos.hardware.audio_input_stream import AudioInputStream
-from argos.hardware.audio_priority import PriorityStreamWatcher, PriorityTiming
 from argos.hardware.bluetooth_media import BluetoothMediaInput, MediaButtonHandlers
 from argos.hardware.button import ButtonPtt, PttHandlers
 from argos.hardware.gpio import GpioPttInput
 from argos.hardware.input_profiles import ProfileInput, matches_device
-from argos.hardware.lcd import St7789TextDisplay
 from argos.hardware.recording import (
     STT_LEADING_SILENCE_SECONDS,
-    Recorder,
-    StreamRecorder,
     check_audio_level,
     cleanup_stale_recordings,
 )
-from argos.router.fast_router import FastRouter
-from argos.router.registry import ToolRegistry
 from argos.router.tool_spec import ToolError
 from argos.services.acknowledgement.selector import AcknowledgementSelector
 from argos.services.agent import create_agent_client
@@ -89,13 +104,11 @@ from argos.services.agent.console.protocol import (
     ObservedTerminalInput,
     split_terminal_input,
 )
-from argos.services.agent.conversation_store import ConversationStore
 from argos.services.agent.runner.client import RunnerSlotBusyError
 from argos.services.agent.usage import AgentUsageProvider
 from argos.services.android_notice.rules import parse_apps, parse_mute_rules
 from argos.services.android_notice.summarizer import OllamaSummarizer
 from argos.services.audio.volume_state import AudioStateStore
-from argos.services.auth.access_gate import AuthGate
 from argos.services.auth.face_auth import FaceAuthVerifier
 from argos.services.auth.security_alert import SecurityAlertDispatcher
 from argos.services.bluetooth.chime import (
@@ -107,34 +120,21 @@ from argos.services.dashboard.dashboard_models import NotificationSpeech
 from argos.services.dashboard.server import DashboardServer
 from argos.services.dashboard.server_config import (
     DashboardHandlers,
-    DashboardServerConfig,
-    DashboardTlsConfig,
-    DashboardView,
-    LocationSource,
-    UploadStore,
 )
 from argos.services.dashboard.state import DashboardState
 from argos.services.greeting import GreetingManager
 from argos.services.network import read_wifi_status
 from argos.services.notice_speech import PhraseStore
 from argos.services.startup import build_alarm_sound, build_startup_chime
-from argos.services.stt.ack_options import build_start_options
 from argos.services.stt.debug_recording import save_debug_recording
-from argos.services.stt.gateway import SttGatewayClient
-from argos.services.stt.stream import SttStreamClient, SttStreamUtterance
-from argos.services.stt.stream_settings import StreamEndpoint, StreamOptions
-from argos.services.stt.whisper import FasterWhisperClient
-from argos.services.tts.cache import TTSCacheManager
+from argos.services.stt.stream import SttStreamUtterance
 from argos.services.tts.filter import TtsFilterClient
-from argos.services.tts.kokoro import KokoroClient
-from argos.services.tts.voicevox import VoicevoxClient, VoicevoxVoice
 from argos.services.wakeword import (
     WakeWordListener,
     save_false_positive_candidate,
     save_positive_candidate,
 )
 from argos.services.wakeword.addressing import (
-    OllamaAddressingJudge,
     last_conversation_turn,
 )
 from argos.services.wakeword.listener_settings import (
@@ -151,12 +151,13 @@ from argos.services.wakeword.verification import (
     RejectedUtterance,
     check_wakeword_utterance,
 )
-from argos.yaml_config import default_config_path
 
 log = logging.getLogger(__name__)
 
 
 TERMINAL_PROGRESS_AUDIO_ASSET_LIMIT = 64
+# 再起動を求められてから止まるまでの秒数。ダッシュボードへ応答を返す時間を残す。
+RESTART_DELAY_SECONDS = 0.5
 
 
 @dataclass
@@ -182,124 +183,57 @@ class ArgosApp:
     """PTT 録音からLLMエージェント応答の読み上げまでを束ねる。"""
 
     def __init__(self, settings: Settings) -> None:
-        """各サービスクライアントと状態機械を初期化する。"""
+        """設定から部品を作り、部品どうしをつなぐ。"""
         self._settings = settings
+        self._shutdown = threading.Event()
+        self._restart_requested = False
         cleanup_stale_recordings()
-        audio_devices = settings.audio.input_devices or (settings.audio.input_device,)
-        self._audio_input_stream = self._create_audio_input_stream(settings, audio_devices)
-        if self._audio_input_stream is not None:
-            self._recorder = StreamRecorder(self._audio_input_stream, settings.audio.sample_rate)
-        else:
-            self._recorder = Recorder(audio_devices, settings.audio.sample_rate)
-        self._stt = SttGatewayClient(
-            settings.stt.gateway_url,
-            settings.stt.language,
-            settings.stt.gateway_token,
-            settings.stt.gateway_use_opus,
-            settings.stt.gateway_opus_bitrate,
-        )
-        # stt-gateway の /stream。録音しながら送り、相槌と最初の返事を受け取る。
-        self._stt_stream = (
-            SttStreamClient(
-                StreamEndpoint(settings.stt.gateway_url, settings.stt.gateway_token, settings.stt.language),
-                settings.stt.gateway_opus_bitrate,
-                StreamOptions(
-                    start_options=build_start_options(
-                        # 最初の返事は進捗音声の開始メッセージとして読み上げる。読み上げないなら作らせない。
-                        ack_enabled=settings.agent_progress.voice,
-                        backchannel_phrases=settings.stt.gateway_backchannel_phrases,
-                        backchannel_min_interval_ms=settings.stt.gateway_backchannel_min_interval_ms,
-                        backchannel_silence_ms=settings.stt.gateway_backchannel_silence_ms,
-                    ),
-                    backchannel_start_delay_ms=settings.stt.gateway_backchannel_start_delay_ms,
-                ),
-            )
-            if _uses_stt_stream(settings)
-            else None
-        )
+        self._init_recognition(settings)
+        self._init_audio_output(settings)
+        self._init_dashboard(settings)
+        self._init_auth_and_buttons(settings)
+        self._init_speech(settings)
+        self._init_notices(settings)
+        self._init_runtime_state(settings)
+
+    def _init_recognition(self, settings: Settings) -> None:
+        """録音・文字起こし・高速振り分け・エージェントを作る。"""
+        audio_devices = audio_input_devices(settings)
+        self._audio_input_stream = build_audio_input_stream(settings, audio_devices)
+        self._recorder: UtteranceRecorder = build_recorder(settings, audio_devices, self._audio_input_stream)
+        self._stt = build_stt_gateway(settings)
+        self._stt_stream = build_stt_stream(settings)
         self._utterance_stream: SttStreamUtterance | None = None
         self._utterance_stream_lock = threading.Lock()
-        # 高速振り分け。ツール置き場は発話のたびに更新を確かめるので、ツールを足しても再起動は要らない。
-        self._tool_registry = ToolRegistry(
-            tuple(Path(d).expanduser() for d in settings.router.tool_dirs) if settings.router.tool_dirs else None,
-            overrides=settings.extensions.overrides,
-        )
-        self._fast_router: FastRouter | None = (
-            FastRouter(
-                self._tool_registry,
-                OllamaEndpoint(
-                    url=settings.router.url,
-                    model=settings.router.model,
-                    timeout_seconds=settings.router.timeout_seconds,
-                ),
-            )
-            if settings.router.enabled and not settings.dry_run
-            else None
-        )
+        self._tool_registry = build_tool_registry(settings)
+        self._fast_router = build_fast_router(settings, self._tool_registry)
         # ARGOSだけで済ませた会話（時刻, 発話, 返事）。次にエージェントへ頼むとき、会話履歴として付ける。
         self._local_turns: list[tuple[datetime.datetime, str, str]] = []
         self._local_turns_lock = threading.Lock()
-        self._local_stt = FasterWhisperClient(
-            settings.whisper.model_size,
-            settings.stt.language,
-            settings.whisper.device,
-            settings.whisper.compute_type,
-        )
+        self._local_stt = build_local_stt(settings)
         self._agent = create_agent_client(settings)
         self._agent_usage = AgentUsageProvider(
-            settings.agent_usage.commands,
-            settings.agent_usage.command_timeout_seconds,
+            settings.agent_usage.commands, settings.agent_usage.command_timeout_seconds
         )
+        self._addressing_judge = build_addressing_judge(settings)
+
+    def _init_audio_output(self, settings: Settings) -> None:
+        """音声合成の手段と、再生器・LCD を作る。"""
         self._tts_filter = TtsFilterClient(settings.tts.filter_url, settings.tts.filter_token)
         self._acknowledgement = AcknowledgementSelector()
-        self._voicevox = VoicevoxClient(
-            settings.voicevox.url,
-            VoicevoxVoice(
-                settings.voicevox.speaker,
-                settings.voicevox.sample_rate,
-                settings.voicevox.speed_scale,
-                settings.voicevox.volume_scale,
-            ),
-            settings.voicevox.bearer_token,
-            settings.voicevox.accept_opus,
-        )
-        self._voicevox_speakers_by_slot_key = {
-            _app_slot_key(slot.name, slot.provider): slot.voicevox_speaker
-            for slot in settings.agent.slots
-            if slot.voicevox_speaker is not None
-        }
-        self._kokoro = KokoroClient(
-            settings.kokoro.voice,
-            settings.kokoro.speed,
-            settings.kokoro.repo_id,
-            settings.kokoro.sample_rate,
-        )
-        self._tts_cache = TTSCacheManager(
-            settings.tts.cache_dir,
-            settings.tts.cache_max_chars,
-            settings.tts.cache_max_size_mb,
-        )
+        self._voicevox = build_voicevox(settings)
+        self._kokoro = build_kokoro(settings)
+        self._tts_cache = build_tts_cache(settings)
         self._audio_state = AudioStateStore(settings.audio.state_path)
-        saved_audio_state = self._audio_state.load()
-        initial_volume = saved_audio_state.volume if saved_audio_state.volume is not None else settings.audio.output_volume
-        self._audio = AudioPlayer(settings.audio.output_device, settings.audio.output_card, initial_volume)
-        # ナビ(Waydroid)など他アプリの音声が鳴っている間は、ARGOSの発話を保留して重ならないようにする。
-        self._audio_priority: PriorityStreamWatcher | None = None
-        if settings.audio.yield_to_apps and not settings.dry_run:
-            self._audio.set_max_hold_seconds(settings.audio.yield_max_hold_seconds)
-            self._audio_priority = PriorityStreamWatcher(
-                settings.audio.yield_to_apps,
-                self._audio.hold,
-                self._audio.release,
-                timing=PriorityTiming(release_delay=settings.audio.yield_release_seconds),
-            )
-        self._lcd = self._create_lcd_display(settings)
+        self._saved_audio_state = self._audio_state.load()
+        self._audio = build_audio_player(settings, self._saved_audio_state)
+        self._audio_priority = build_audio_priority(settings, self._audio)
+        self._lcd = build_lcd_display(settings)
+
+    def _init_dashboard(self, settings: Settings) -> None:
+        """ダッシュボードの表示状態・会話の履歴・サーバーを作り、保存してある状態を戻す。"""
         self._dashboard_state = DashboardState(max_messages=settings.conversation_history.max_messages)
-        self._conversation_store = ConversationStore(
-            Path(settings.conversation_history.path).expanduser(),
-            settings.conversation_history.enabled,
-            settings.conversation_history.max_messages,
-        )
+        self._conversation_store = build_conversation_store(settings)
         self._dashboard_state.set_audio_volume(self._audio.volume)
         self._dashboard_state.set_conversation_memory_enabled(settings.conversation_memory.enabled)
         self._dashboard_state.set_slots(
@@ -312,48 +246,39 @@ class ArgosApp:
         self._terminal_turn_ids = TerminalTurnIds()
         self._sync_agent_display()
         self._dashboard_server = self._create_dashboard_server(settings)
+
+    def _init_auth_and_buttons(self, settings: Settings) -> None:
+        """本人確認と、本体・Bluetooth の PTT ボタンを作る。"""
         self._greeting = GreetingManager(settings.greeting.state_path) if settings.greeting.enabled else None
-        self._auth = AuthGate(
-            settings.auth.enabled,
-            settings.auth.keyword_hash,
-            settings.auth.trust_seconds,
-            settings.auth.failure_threshold,
-        )
+        self._auth = build_auth_gate(settings)
         self._face_auth = FaceAuthVerifier.from_settings(settings.auth)
         self._security_alert = SecurityAlertDispatcher(settings.auth.alert_command)
-        self._button = ButtonPtt(
-            PttHandlers(
-                on_press=self._on_ptt_press,
-                on_release=self._on_ptt_release,
-                on_double_click=self._on_double_click,
-                on_cancel=self._on_cancel,
-            ),
-            should_record_short_press=self._is_auth_locked,
-            timing=settings.ptt.double_click,
-        )
-        self._bluetooth_button = ButtonPtt(
-            PttHandlers(
-                on_press=self._on_ptt_press,
-                on_release=self._on_ptt_release,
-                on_double_click=self._on_double_click,
-                on_cancel=self._on_cancel,
-            ),
-            should_record_short_press=self._is_auth_locked,
-            timing=settings.ptt.double_click,
-        )
-        self._shutdown = threading.Event()
-        self._restart_requested = False
-        # 再起動を求められてから止まるまでの秒数。ダッシュボードへ応答を返す時間を残す。
-        self._restart_delay_seconds = 0.5
+        self._button = self._create_ptt_button(settings)
+        self._bluetooth_button = self._create_ptt_button(settings)
         self._status = StatusController(self._dashboard_state, self._auth.is_authenticated)
-        initial_muted = saved_audio_state.muted if saved_audio_state.muted is not None else False
+
+    def _create_ptt_button(self, settings: Settings) -> ButtonPtt:
+        """押す・離す・2回押し・取り消しを ARGOS の操作につないだ PTT ボタンを作る。"""
+        return ButtonPtt(
+            PttHandlers(
+                on_press=self._on_ptt_press,
+                on_release=self._on_ptt_release,
+                on_double_click=self._on_double_click,
+                on_cancel=self._on_cancel,
+            ),
+            should_record_short_press=self._is_auth_locked,
+            timing=settings.ptt.double_click,
+        )
+
+    def _init_speech(self, settings: Settings) -> None:
+        """音声合成と読み上げの制御、スロット切り替えの案内、相槌を作る。"""
         synthesizer = SpeechSynthesizer(
             settings,
             TtsEngines(self._tts_filter, self._voicevox, self._kokoro, self._tts_cache),
             SlotVoices(
-                self._voicevox_speakers_by_slot_key,
+                voicevox_speakers_by_slot_key(settings),
                 settings.voicevox.speaker,
-                lambda: _app_slot_key(self._agent.current_name, self._agent.current_provider),
+                lambda: app_slot_key(self._agent.current_name, self._agent.current_provider),
             ),
             self._report_error,
         )
@@ -364,7 +289,9 @@ class ArgosApp:
             self._is_current_slot_key,
             self._shutdown,
         )
-        self._speech.set_muted(initial_muted)
+        is_muted = bool(self._saved_audio_state.muted)
+        self._speech.set_muted(is_muted)
+        self._dashboard_state.set_audio_muted(is_muted)
         self._slot_announcer = SlotAnnouncer(self._announce_slot_switch)
         self._backchannel = BackchannelPlayer(
             voice=BackchannelVoice(
@@ -376,11 +303,33 @@ class ArgosApp:
             volume=settings.stt.gateway_backchannel_volume,
             skip_rate=settings.stt.gateway_backchannel_skip_rate,
         )
+
+    def _init_notices(self, settings: Settings) -> None:
+        """通知の読み上げ・Android 通知の見張り・本人確認の流れを作る。"""
         # 自分から鳴らす音（通知・後から届いた応答）は、最後に音声で操作された端末の1か所で鳴らす。
         self._speech_route = SpeechRoute()
         self._terminal_notices = TerminalNoticeHub()
         # 通知を声でも知らせる。運転中など、画面を見られないときに、気づけるようにする。
-        self._notice_speaker = NoticeSpeaker(
+        self._notice_speaker = self._create_notice_speaker(settings)
+        self._dashboard_state.add_notification_listener(self._notice_speaker.submit)
+        self._android_notice = _build_android_notice_watcher(settings, self._post_android_notice)
+        self._auth_coord = AuthCoordinator(
+            settings=settings,
+            checks=AuthChecks(auth=self._auth, face_auth=self._face_auth, security_alert=self._security_alert),
+            outputs=AuthOutputs(
+                status=self._status,
+                dashboard_state=self._dashboard_state,
+                speak_status=lambda text: self._speech.speak_status(text),
+                audio=self._audio,
+                report_error=self._report_error,
+            ),
+            is_recording=lambda: self._recorder.is_recording,
+            shutdown=self._shutdown,
+        )
+
+    def _create_notice_speaker(self, settings: Settings) -> NoticeSpeaker:
+        """通知を、読み上げてよいときだけ声で知らせる読み上げ役を作る。"""
+        return NoticeSpeaker(
             enabled=settings.notice.speak_enabled and not settings.dry_run,
             voice=NoticeVoice(
                 synthesize=self._speech.synthesize_for_notice,
@@ -401,21 +350,9 @@ class ArgosApp:
                 min_interval=settings.notice.speak_interval_seconds,
             ),
         )
-        self._dashboard_state.add_notification_listener(self._notice_speaker.submit)
-        self._android_notice = _build_android_notice_watcher(settings, self._post_android_notice)
-        self._auth_coord = AuthCoordinator(
-            settings=settings,
-            checks=AuthChecks(auth=self._auth, face_auth=self._face_auth, security_alert=self._security_alert),
-            outputs=AuthOutputs(
-                status=self._status,
-                dashboard_state=self._dashboard_state,
-                speak_status=lambda text: self._speech.speak_status(text),
-                audio=self._audio,
-                report_error=self._report_error,
-            ),
-            is_recording=lambda: self._recorder.is_recording,
-            shutdown=self._shutdown,
-        )
+
+    def _init_runtime_state(self, settings: Settings) -> None:
+        """動いている間に変わる状態（スレッド・ウェイクワードの印・入力機器）を初期値にする。"""
         self._microphone_enabled = True
         self._pending_slot_speech: dict[str, str] = {}
         self._pending_speech_thread: threading.Thread | None = None
@@ -431,100 +368,26 @@ class ArgosApp:
         self._wakeword_awaiting_verification = threading.Event()
         # ウェイクワードの録音中にPTTが押されたか。押したなら話す意思がはっきりしているので確かめない。
         self._wakeword_confirmed_by_ptt = threading.Event()
-        self._addressing_judge = (
-            OllamaAddressingJudge(
-                url=settings.wakeword.intent_ollama_url,
-                model=settings.wakeword.intent_model,
-                timeout_seconds=settings.wakeword.intent_timeout_seconds,
-            )
-            if settings.wakeword.verify == "intent"
-            else None
-        )
         self._gpio: GpioPttInput | None = None
         self._bluetooth_media: BluetoothMediaInput | None = None
         self._profile_inputs: list[ProfileInput] = []
         self._profile_buttons: dict[str, ButtonPtt] = {}
         self._input_recording_owner: str | None = None
-        self._input_profiles = settings.ptt.devices
-        if settings.ptt.knob_device:
-            legacy_id = product_id(settings.ptt.knob_device)
-            if not any(profile.id == legacy_id for profile in self._input_profiles):
-                self._input_profiles += parse_profiles(json.dumps([{"id": legacy_id, "preset": "media_knob"}]))
+        self._input_profiles = input_profiles_with_legacy_knob(settings)
         # ノブで回した音量は、回し終わってからまとめて保存し、書き込み回数を減らす。
         self._volume_save_timer: threading.Timer | None = None
         self._volume_save_lock = threading.Lock()
-        self._dashboard_state.set_audio_muted(initial_muted)
-
-    def _create_audio_input_stream(self, settings: Settings, audio_devices: Iterable[str]) -> AudioInputStream | None:
-        """ウェイクワード有効時にPTTと共有するマイク入力を作成する。
-
-        stt-gateway へストリーミングで送るときも作る。録りながら音声を渡せるのは、
-        共有マイク入力から録る StreamRecorder だけのため。このときは常時聞く処理が無いため、
-        録音が終わって購読者がいなくなったらマイクを閉じる。
-        """
-        if settings.dry_run or not (settings.wakeword.enabled or _uses_stt_stream(settings)):
-            return None
-        return AudioInputStream(
-            audio_devices,
-            settings.wakeword.capture_sample_rate,
-            settings.audio.sample_rate,
-            chunk_ms=settings.wakeword.chunk_ms,
-            # ウェイクワードを使わないときは、PTTの録音中だけマイクを開く。
-            stop_when_idle=not settings.wakeword.enabled,
-        )
-
-    def _create_lcd_display(self, settings: Settings) -> St7789TextDisplay | None:
-        """設定に応じてLCD表示器を初期化する。"""
-        if not settings.lcd.enabled:
-            return None
-        try:
-            return St7789TextDisplay.create(settings.lcd)
-        except Exception:
-            log.exception("LCD表示を初期化できないため無効化します")
-            return None
 
     def _create_dashboard_server(self, settings: Settings) -> DashboardServer | None:
         """設定に応じてHDMIダッシュボードサーバーを作成する。"""
         if not settings.dashboard.enabled:
             return None
-        dashboard = settings.dashboard
-        config = DashboardServerConfig(
-            host=dashboard.host,
-            port=dashboard.port,
-            token=dashboard.token,
-            view=DashboardView(
-                view_key=dashboard.view_key,
-                screensaver_seconds=dashboard.screensaver_seconds,
-                sp_notice_seconds=dashboard.sp_notice_seconds,
-                default_font_size=dashboard.default_font_size,
-                default_layout=dashboard.default_layout,
-                idle_url=dashboard.idle_url,
-            ),
-            location=LocationSource(
-                provider=settings.location_provider,
-                remote_url=settings.remote_location.url,
-                remote_timeout_seconds=settings.remote_location.timeout_seconds,
-                remote_token=settings.remote_location.token,
-            ),
-            uploads=UploadStore(
-                directory=Path(dashboard.upload_dir).expanduser(),
-                max_bytes=dashboard.upload_max_bytes,
-                keep=dashboard.upload_keep,
-            ),
-            camera_snapshot_path=Path(settings.camera_snapshot_path).expanduser(),
-            config_path=default_config_path(),
-            tls=DashboardTlsConfig(
-                is_enabled=dashboard.ssl,
-                certificate_path=Path(dashboard.ssl_cert_path),
-                key_path=Path(dashboard.ssl_key_path),
-            ),
-        )
         handlers = DashboardHandlers(
             control=self._handle_dashboard_control,
             event=self._handle_dashboard_event,
             terminal=_TerminalGateway(self),
         )
-        return DashboardServer(self._dashboard_state, config, handlers)
+        return DashboardServer(self._dashboard_state, build_dashboard_server_config(settings), handlers)
 
     def run(self) -> None:
         """ARGOS を起動し、終了シグナルまで待機する。"""
@@ -658,7 +521,7 @@ class ArgosApp:
             self._deliver_background_result(job_id, (slot_name, provider), result, response_target == "background_local")
             return
         if response_target == "terminal":
-            slot_key = _app_slot_key(slot_name, provider)
+            slot_key = app_slot_key(slot_name, provider)
             was_reconciled = self._dashboard_state.reconcile_runner_result(
                 slot_name,
                 provider,
@@ -676,7 +539,7 @@ class ArgosApp:
             log.info("Terminal向け未配信応答を画面だけへ反映しました: job_id=%s", job_id)
             self._save_conversation_history()
             return
-        slot_key = _app_slot_key(slot_name, provider)
+        slot_key = app_slot_key(slot_name, provider)
         self._dashboard_state.add_message_to_slot(slot_name, provider, "assistant", result)
         if response_target == "terminal":
             if not self._is_current_slot_key(slot_key):
@@ -713,10 +576,10 @@ class ArgosApp:
             self._dashboard_state.merge_slot_messages(name, provider, [{
                 "id":message_id, "role":"assistant", "text":result, "streaming":False, "created_at":"",
             }])
-            self._dashboard_state.set_slot_unread(name, provider, not self._is_current_slot_key(_app_slot_key(name, provider)))
+            self._dashboard_state.set_slot_unread(name, provider, not self._is_current_slot_key(app_slot_key(name, provider)))
             self._dashboard_state.add_notification(f"{name} 後続応答完了", "後から届いた回答を回収しました。", source="ARGOS")
         if is_local and not has_message:
-            key = _app_slot_key(name, provider)
+            key = app_slot_key(name, provider)
             previous = self._pending_slot_speech.get(key, "")
             self._pending_slot_speech[key] = previous + "\n" + result if previous else result
         self._conversation_store.save_histories(self._dashboard_state.export_histories())
@@ -1479,7 +1342,7 @@ class ArgosApp:
         switch = self._terminal_next_slot if is_next else self._terminal_previous_slot
         listing = switch(speaks_on_terminal=True)
         name = self._agent.current_name
-        slot_key = _app_slot_key(name, self._agent.current_provider)
+        slot_key = app_slot_key(name, self._agent.current_provider)
         announcement = f"{name}に切り替えました"
         yield {"event": "slot", "text": announcement, **listing}
         yield from self._unread_response_events(announcement, slot_key, want_audio)
@@ -1491,7 +1354,7 @@ class ArgosApp:
         利用者は画面で選び先を見ているので、切替の案内は付けない。
         """
         listing = self._terminal_select_slot(name, provider, speaks_on_terminal=True)
-        slot_key = _app_slot_key(self._agent.current_name, self._agent.current_provider)
+        slot_key = app_slot_key(self._agent.current_name, self._agent.current_provider)
         yield {"event": "slot", "text": "", **listing}
         yield from self._unread_response_events("", slot_key, want_audio)
 
@@ -1685,7 +1548,7 @@ class ArgosApp:
         ):
             yield {"event": "error", "message": "エージェントスロットが見つかりません"}
             return
-        slot_key = _app_slot_key(slot_name, slot_provider)
+        slot_key = app_slot_key(slot_name, slot_provider)
         # 端末ターンの進行を母艦ダッシュボードの状態枠へも反映する。
         token = self._status.current_generation()
         # 端末PTTでもキオスク画面のスクリーンセーバーを解除する。
@@ -2191,7 +2054,7 @@ class ArgosApp:
         log.info("ユーザ発話: %s", text)
         slot_name = self._agent.current_name
         slot_provider = self._agent.current_provider
-        slot_key = _app_slot_key(slot_name, slot_provider)
+        slot_key = app_slot_key(slot_name, slot_provider)
         handle_generation = self._current_cancel_generation()
         self._dashboard_state.add_message("user", text)
         if self._route_with_tools(text, handle_generation, discard_first_reply):
@@ -2442,11 +2305,11 @@ class ArgosApp:
 
     def _is_current_slot_key(self, slot_key: str) -> bool:
         """指定スロットが現在表示中ならTrueを返す。"""
-        return slot_key == _app_slot_key(self._agent.current_name, self._agent.current_provider)
+        return slot_key == app_slot_key(self._agent.current_name, self._agent.current_provider)
 
     def _take_pending_slot_response(self) -> str:
         """現在スロットの未読応答を取り出し、未読表示を解除する。なければ空文字を返す。"""
-        slot_key = _app_slot_key(self._agent.current_name, self._agent.current_provider)
+        slot_key = app_slot_key(self._agent.current_name, self._agent.current_provider)
         response = self._pending_slot_speech.pop(slot_key, "")
         if response:
             self._dashboard_state.set_slot_unread(self._agent.current_name, self._agent.current_provider, False)
@@ -2469,7 +2332,7 @@ class ArgosApp:
         if self._speech_route.is_terminal():
             self._send_pending_slot_response_to_terminal()
             return
-        slot_key = _app_slot_key(self._agent.current_name, self._agent.current_provider)
+        slot_key = app_slot_key(self._agent.current_name, self._agent.current_provider)
         response = self._take_pending_slot_response()
         if response:
             self._pending_speech_thread = threading.Thread(
@@ -2487,7 +2350,7 @@ class ArgosApp:
         if not self._terminal_notices.has_listeners():
             self._dashboard_state.set_slot_unread(self._agent.current_name, self._agent.current_provider, True)
             return
-        slot_key = _app_slot_key(self._agent.current_name, self._agent.current_provider)
+        slot_key = app_slot_key(self._agent.current_name, self._agent.current_provider)
         response = self._take_pending_slot_response()
         if response:
             self._pending_speech_thread = threading.Thread(
@@ -2568,7 +2431,7 @@ class ArgosApp:
             raise ValueError("dry-runでは再起動できません")
         log.info("ダッシュボードから再起動を求められました")
         self._restart_requested = True
-        timer = threading.Timer(self._restart_delay_seconds, self._stop_components)
+        timer = threading.Timer(RESTART_DELAY_SECONDS, self._stop_components)
         timer.daemon = True
         timer.start()
         return {"restarting": True}
@@ -2759,7 +2622,7 @@ class _TerminalGateway:
                     }])
                 self._app._save_conversation_history()
                 if want_audio:
-                    for kind, payload in self._app._speech.synthesize_response_stream([text], _app_slot_key(slot_name, slot_provider)):
+                    for kind, payload in self._app._speech.synthesize_response_stream([text], app_slot_key(slot_name, slot_provider)):
                         if kind == "text":
                             yield {"event":"text", "delta":str(payload)}
                         elif isinstance(payload, bytes):
@@ -2796,13 +2659,3 @@ def _build_android_notice_watcher(
         polling=NoticePolling(interval_seconds=settings.android_notice.interval_seconds),
         summary=NoticeSummary(summarize=summarizer, min_chars=settings.android_notice.summarize_min_chars),
     )
-
-
-def _uses_stt_stream(settings: Settings) -> bool:
-    """stt-gateway の /stream で、録音しながら送る設定ならTrueを返す。"""
-    return settings.stt.gateway_stream and bool(settings.stt.gateway_url.strip()) and not settings.dry_run
-
-
-def _app_slot_key(name: str, provider: str) -> str:
-    """アプリ内部で使うスロットキーを作る。"""
-    return f"{provider}\0{name}"
