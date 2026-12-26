@@ -9,7 +9,8 @@ import threading
 from test_app import _patch_app, _settings
 
 from argos.config.loading import load_settings
-from argos.core.app import ArgosApp, _format_local_turns, _relative_time
+from argos.core.agent_prompt import format_local_turns, relative_time
+from argos.core.app import ArgosApp
 from argos.router.fast_router import RouteDecision
 from argos.router.tool_spec import ToolError, ToolResult, ToolSpec
 
@@ -166,11 +167,11 @@ def test_shadow_log_without_router_is_noop(monkeypatch):
 def test_relative_time_and_format():
     """何分前・何時間前・何日前を短く書き、会話履歴の行を作る。"""
     now = datetime.datetime(2026, 11, 22, 10, 0)
-    assert _relative_time(now - datetime.timedelta(seconds=30), now) == "1分以内"
-    assert _relative_time(now - datetime.timedelta(minutes=5), now) == "5分前"
-    assert _relative_time(now - datetime.timedelta(hours=3), now) == "3時間前"
-    assert _relative_time(now - datetime.timedelta(days=3), now) == "3日前"
-    text = _format_local_turns([(datetime.datetime(2026, 11, 22, 9, 41), "地図拡大して", "拡大したよ。")], now)
+    assert relative_time(now - datetime.timedelta(seconds=30), now) == "1分以内"
+    assert relative_time(now - datetime.timedelta(minutes=5), now) == "5分前"
+    assert relative_time(now - datetime.timedelta(hours=3), now) == "3時間前"
+    assert relative_time(now - datetime.timedelta(days=3), now) == "3日前"
+    text = format_local_turns([(datetime.datetime(2026, 11, 22, 9, 41), "地図拡大して", "拡大したよ。")], now)
     assert text == "（前の会話：\n- 11月22日 9:41（19分前） 利用者「地図拡大して」 ARGOS「拡大したよ。」\n）\n"
 
 

@@ -8,12 +8,13 @@ import pytest
 from test_app import _patch_app, _settings
 
 from argos.config.settings import Settings
-from argos.core.app import (
-    FIRST_REPLY_AGENT_HINT,
+from argos.core.agent_progress import (
     AgentProgressAnnouncer,
-    ArgosApp,
-    _uses_stt_stream,
+    ProgressOpening,
+    ProgressTiming,
 )
+from argos.core.agent_prompt import FIRST_REPLY_AGENT_HINT
+from argos.core.app import ArgosApp, _uses_stt_stream
 from argos.hardware.audio_input_stream import AudioInputStream
 from argos.services.stt.stream_settings import SttStreamError
 
@@ -104,7 +105,7 @@ def _app(monkeypatch, *utterances):
     """ストリーミングを使う ARGOS を作る。"""
     _patch_app(monkeypatch)
     monkeypatch.setattr("argos.core.app.check_audio_level", lambda wav: 100)
-    monkeypatch.setattr("argos.core.app.random.choice", lambda phrases: phrases[0])
+    monkeypatch.setattr("random.choice", lambda phrases: phrases[0])
     app = ArgosApp(_settings())
     app._stt_stream = FakeStreamClient(*utterances)
     app._recorder = StreamingRecorder()
@@ -439,8 +440,8 @@ def test_prewarm_backchannel_runs_only_when_streaming(monkeypatch):
 def test_announcer_prefers_first_reply(monkeypatch, first_reply, expected):
     """開始メッセージには最初の返事を使い、無ければ候補から選ぶ。"""
     spoken = []
-    monkeypatch.setattr("argos.core.app.random.choice", lambda phrases: phrases[0])
-    announcer = AgentProgressAnnouncer(spoken.append, 10, 10, first_reply=first_reply)
+    monkeypatch.setattr("random.choice", lambda phrases: phrases[0])
+    announcer = AgentProgressAnnouncer(spoken.append, ProgressTiming(10, 10), opening=ProgressOpening(first_reply=first_reply))
 
     announcer.start()
     announcer.stop()
@@ -452,13 +453,13 @@ def test_announcer_prefers_first_reply(monkeypatch, first_reply, expected):
 def test_announcer_falls_back_when_first_reply_fails(monkeypatch):
     """最初の返事の取得に失敗しても、候補から選んで読み上げる。"""
     spoken = []
-    monkeypatch.setattr("argos.core.app.random.choice", lambda phrases: phrases[0])
+    monkeypatch.setattr("random.choice", lambda phrases: phrases[0])
 
     def broken():
         """失敗する取得。"""
         raise RuntimeError("boom")
 
-    announcer = AgentProgressAnnouncer(spoken.append, 10, 10, first_reply=broken)
+    announcer = AgentProgressAnnouncer(spoken.append, ProgressTiming(10, 10), opening=ProgressOpening(first_reply=broken))
     announcer.start()
     announcer.stop()
 

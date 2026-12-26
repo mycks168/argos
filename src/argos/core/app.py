@@ -8,7 +8,6 @@ import hashlib
 import json
 import logging
 import queue
-import random
 import signal
 import tempfile
 import threading
@@ -22,13 +21,18 @@ from pathlib import Path
 from typing import Protocol, cast
 
 from argos.config.agent_slot import AgentSlot
-from argos.config.defaults import (
-    DEFAULT_AGENT_PROGRESS_START_PHRASES,
-    DEFAULT_AGENT_PROGRESS_WAIT_PHRASES,
-)
 from argos.config.input_profiles import parse_profiles, product_id
 from argos.config.ollama_endpoint import OllamaEndpoint
 from argos.config.settings import Settings, resolve_agent_slot_model
+from argos.core.agent_progress import (
+    AgentProgressAnnouncer,
+    ProgressOpening,
+    ProgressPhrases,
+    ProgressTiming,
+    select_progress_start_phrase,
+    select_progress_wait_phrase,
+)
+from argos.core.agent_prompt import format_local_turns, prompt_after_first_reply
 from argos.core.android_notice_watcher import (
     AndroidNotice,
     AndroidNoticeWatcher,
@@ -152,9 +156,6 @@ from argos.yaml_config import default_config_path
 log = logging.getLogger(__name__)
 
 
-# 旧名の後方互換エイリアス。既定フレーズは config 側に集約した。
-CODEX_PROGRESS_START_PHRASES = DEFAULT_AGENT_PROGRESS_START_PHRASES
-CODEX_PROGRESS_WAIT_PHRASES = DEFAULT_AGENT_PROGRESS_WAIT_PHRASES
 TERMINAL_PROGRESS_AUDIO_ASSET_LIMIT = 64
 
 
@@ -175,139 +176,6 @@ class RunnerDeliveryAcknowledger(Protocol):
 
     def mark_delivered(self, job_id: str) -> None:
         """指定したRunnerジョブを配信済みにする。"""
-
-
-def _select_progress_start_phrase(
-    user_text: str,
-    acknowledgement: AcknowledgementSelector | None,
-    phrases: tuple[str, ...],
-) -> str:
-    """発話内容を考慮して処理開始時の短い案内文を選ぶ。"""
-    candidates = phrases or DEFAULT_AGENT_PROGRESS_START_PHRASES
-    if acknowledgement is not None and user_text:
-        return acknowledgement.select_phrase(user_text, candidates)
-    return random.choice(candidates)
-
-
-def _select_progress_wait_phrase(phrases: tuple[str, ...]) -> str:
-    """長時間処理中に使う短い案内文を候補から選ぶ。"""
-    return random.choice(phrases or DEFAULT_AGENT_PROGRESS_WAIT_PHRASES)
-
-
-# 最初の返事（stt-gateway の ack）を読み上げたときに、エージェントへの依頼の末尾に付ける補足。
-# 付けないと、本回答が「うん、〜なんだね」と同じ受け止めを繰り返し、返事が 2 回続いて不自然になる。
-# 返事の言葉そのものは書かない。書くと、エージェントがその言葉の良し悪しを語り始めることがあった
-# （今日の発話 7 件を Codex で比べた結果。docs/basic_design.md の「最初の返事」）。
-FIRST_REPLY_AGENT_HINT = (
-    "（音声会話の補足：あなたの回答の前に、ARGOSがすでに短い返事をしています。"
-    "回答は受け止めや相槌の言葉から始めず、本題から話してください。）"
-)
-
-
-def _relative_time(then: datetime.datetime, now: datetime.datetime) -> str:
-    """何分前・何時間前かを、短い日本語で返す。"""
-    minutes = int((now - then).total_seconds() // 60)
-    if minutes < 1:
-        return "1分以内"
-    if minutes < 60:
-        return f"{minutes}分前"
-    hours = minutes // 60
-    return f"{hours}時間前" if hours < 48 else f"{hours // 24}日前"
-
-
-def _format_local_turns(turns: list[tuple[datetime.datetime, str, str]], now: datetime.datetime) -> str:
-    """エージェントが知らない、ARGOSだけで済ませた会話を、時刻付きの会話履歴として書く。"""
-    lines = [
-        f"- {then.month}月{then.day}日 {then.hour}:{then.minute:02d}（{_relative_time(then, now)}） "
-        f"利用者「{user}」 ARGOS「{reply}」"
-        for then, user, reply in turns
-    ]
-    return "（前の会話：\n" + "\n".join(lines) + "\n）\n"
-
-
-def _prompt_after_first_reply(text: str) -> str:
-    """最初の返事を読み上げた後にエージェントへ渡す依頼を作る。"""
-    return f"{text}\n\n{FIRST_REPLY_AGENT_HINT}"
-
-
-class AgentProgressAnnouncer:
-    """LLMエージェント待機中の進捗音声を管理する。"""
-
-    def __init__(
-        self,
-        speak_status,
-        first_delay_seconds: float,
-        interval_seconds: float,
-        user_text: str = "",
-        acknowledgement: AcknowledgementSelector | None = None,
-        start_phrases: tuple[str, ...] = DEFAULT_AGENT_PROGRESS_START_PHRASES,
-        wait_phrases: tuple[str, ...] = DEFAULT_AGENT_PROGRESS_WAIT_PHRASES,
-        first_reply: Callable[[], str | None] | None = None,
-    ) -> None:
-        """読み上げ関数と通知間隔、進捗フレーズを初期化する。
-
-        first_reply を渡すと、開始メッセージにその戻り値（stt-gateway が作った最初の返事）を使う。
-        None や空文字が返ったときは、従来どおり候補から選ぶ。
-        """
-        self._speak_status = speak_status
-        self._first_delay_seconds = first_delay_seconds
-        self._interval_seconds = interval_seconds
-        self._user_text = user_text
-        self._acknowledgement = acknowledgement
-        self._start_phrases = start_phrases or DEFAULT_AGENT_PROGRESS_START_PHRASES
-        self._wait_phrases = wait_phrases or DEFAULT_AGENT_PROGRESS_WAIT_PHRASES
-        self._first_reply = first_reply
-        # 開始メッセージに最初の返事を使ったか。使ったときは、エージェントへ補足を付ける。
-        self.used_first_reply = False
-        self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
-
-    def start(self) -> None:
-        """開始メッセージを読み上げ、待機通知スレッドを起動する。"""
-        phrase = self._take_first_reply()
-        self.used_first_reply = bool(phrase)
-        if not phrase:
-            phrase = _select_progress_start_phrase(
-                self._user_text,
-                self._acknowledgement,
-                self._start_phrases,
-            )
-        self._speak_status(phrase)
-        self._thread = threading.Thread(target=self._run, daemon=True)
-        self._thread.start()
-
-    def _take_first_reply(self) -> str:
-        """最初の返事を取り出す。取り出せなければ空文字を返す。"""
-        if self._first_reply is None:
-            return ""
-        try:
-            return (self._first_reply() or "").strip()
-        except Exception:
-            log.exception("最初の返事を取得できませんでした")
-            return ""
-
-    def stop(self) -> None:
-        """待機通知を停止する。"""
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join()
-
-    def _run(self) -> None:
-        """一定時間ごとに待機中メッセージを読み上げる。"""
-        if self._stop.wait(self._first_delay_seconds):
-            return
-        while not self._stop.is_set():
-            self._speak_random(self._wait_phrases)
-            if self._stop.wait(self._interval_seconds):
-                return
-
-    def _speak_random(self, phrases: tuple[str, ...]) -> None:
-        """候補からランダムに1つ読み上げる。"""
-        self._speak_status(_select_progress_wait_phrase(phrases))
-
-
-# 旧名の後方互換エイリアス。
-CodexProgressAnnouncer = AgentProgressAnnouncer
 
 
 class ArgosApp:
@@ -1721,7 +1589,7 @@ class ArgosApp:
             try:
                 item = stream_state.events.get(timeout=timeout_seconds)
             except queue.Empty:
-                phrase = _select_progress_wait_phrase(self._settings.agent_progress.wait_phrases)
+                phrase = select_progress_wait_phrase(self._settings.agent_progress.wait_phrases)
                 progress_event = None if has_left_slot() else self._terminal_progress_event(phrase, slot_key)
                 if progress_event is not None:
                     yield progress_event
@@ -1763,7 +1631,7 @@ class ArgosApp:
         target_name, target_provider = target_slot
         if not want_audio or not self._settings.agent_progress.voice:
             return self._terminal_agent_stream(prompt, target_name, target_provider), None
-        start_phrase = (first_reply() if first_reply is not None else None) or _select_progress_start_phrase(
+        start_phrase = (first_reply() if first_reply is not None else None) or select_progress_start_phrase(
             prompt,
             self._acknowledgement,
             self._settings.agent_progress.start_phrases,
@@ -2335,7 +2203,7 @@ class ArgosApp:
         # ダッシュボードと会話の記録には、補足のない元の発話を残す。
         prompt = text
         if announcer is not None and announcer.used_first_reply:
-            prompt = _prompt_after_first_reply(text)
+            prompt = prompt_after_first_reply(text)
         prompt = self._with_local_turns(prompt)
         dashboard_message_id = self._dashboard_state.add_message("assistant", "", streaming=True)
         try:
@@ -2435,7 +2303,7 @@ class ArgosApp:
             turns, self._local_turns = self._local_turns, []
         if not turns:
             return prompt
-        return _format_local_turns(turns, datetime.datetime.now()) + prompt
+        return format_local_turns(turns, datetime.datetime.now()) + prompt
 
     def _save_conversation_history(self) -> None:
         """有効時だけ現在の全スロット表示履歴を永続化する。"""
@@ -2498,15 +2366,12 @@ class ArgosApp:
             """現在スロットの待機通知だけ読み上げる。"""
             if not slot_key or self._is_current_slot_key(slot_key):
                 self._speech.speak_status(text)
+        progress = self._settings.agent_progress
         announcer = AgentProgressAnnouncer(
-            speak_status=speak_if_current,
-            first_delay_seconds=self._settings.agent_progress.first_delay_seconds,
-            interval_seconds=self._settings.agent_progress.interval_seconds,
-            user_text=user_text,
-            acknowledgement=self._acknowledgement,
-            start_phrases=self._settings.agent_progress.start_phrases,
-            wait_phrases=self._settings.agent_progress.wait_phrases,
-            first_reply=first_reply,
+            speak_if_current,
+            ProgressTiming(progress.first_delay_seconds, progress.interval_seconds),
+            ProgressPhrases(progress.start_phrases, progress.wait_phrases),
+            ProgressOpening(user_text, self._acknowledgement, first_reply),
         )
         announcer.start()
         return announcer

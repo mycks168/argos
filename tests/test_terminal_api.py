@@ -574,7 +574,7 @@ def test_app_terminal_process_turn_streams_wait_progress(monkeypatch):
     )
     app = ArgosApp(settings)
     monkeypatch.setattr(app._acknowledgement, "select_phrase", lambda *_args: "開始案内")
-    monkeypatch.setattr("argos.core.app._select_progress_wait_phrase", lambda _phrases: "待機案内")
+    monkeypatch.setattr("argos.core.app.select_progress_wait_phrase", lambda _phrases: "待機案内")
     monkeypatch.setattr(app._speech, "synthesize_status_audio", lambda text, _slot_key: text.encode())
 
     def delayed_response(_prompt):

@@ -10,7 +10,8 @@ import pytest
 
 from argos.config.agent_slot import AgentSlot
 from argos.config.settings import Settings
-from argos.core.app import ArgosApp, CodexProgressAnnouncer
+from argos.core.agent_progress import AgentProgressAnnouncer, ProgressTiming
+from argos.core.app import ArgosApp
 from argos.services.auth.access_gate import hash_keyword
 from argos.services.wakeword.addressing import (
     AddressingDecision,
@@ -285,7 +286,7 @@ def _patch_app(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_handle_text_dry_run(monkeypatch, capsys):
     _patch_app(monkeypatch)
-    monkeypatch.setattr("argos.core.app.random.choice", lambda phrases: phrases[0])
+    monkeypatch.setattr("random.choice", lambda phrases: phrases[0])
     app = ArgosApp(_settings())
 
     app._handle_text("依頼")
@@ -882,7 +883,7 @@ def test_mute_does_not_override_listening_status(monkeypatch):
 def test_process_recording_uses_stt_and_returns_idle(monkeypatch, capsys):
     _patch_app(monkeypatch)
     monkeypatch.setattr("argos.core.app.check_audio_level", lambda wav: 100)
-    monkeypatch.setattr("argos.core.app.random.choice", lambda phrases: phrases[0])
+    monkeypatch.setattr("random.choice", lambda phrases: phrases[0])
     app = ArgosApp(_settings())
 
     app._process_recording()
@@ -1567,11 +1568,10 @@ def test_repeated_auth_failure_dispatches_security_alert(monkeypatch):
 
 def test_codex_progress_announcer_speaks_start_and_wait(monkeypatch):
     spoken = []
-    monkeypatch.setattr("argos.core.app.random.choice", lambda phrases: phrases[0])
-    announcer = CodexProgressAnnouncer(
+    monkeypatch.setattr("random.choice", lambda phrases: phrases[0])
+    announcer = AgentProgressAnnouncer(
         speak_status=spoken.append,
-        first_delay_seconds=0.01,
-        interval_seconds=10,
+        timing=ProgressTiming(first_delay_seconds=0.01, interval_seconds=10),
     )
 
     announcer.start()
@@ -1591,7 +1591,7 @@ def test_codex_progress_stop_waits_for_current_status(monkeypatch):
     calls = []
     speaking = threading.Event()
     allow_finish = threading.Event()
-    monkeypatch.setattr("argos.core.app.random.choice", lambda phrases: phrases[0])
+    monkeypatch.setattr("random.choice", lambda phrases: phrases[0])
 
     def speak_status(text):
         calls.append(text)
@@ -1599,10 +1599,9 @@ def test_codex_progress_stop_waits_for_current_status(monkeypatch):
             speaking.set()
             allow_finish.wait(timeout=1)
 
-    announcer = CodexProgressAnnouncer(
+    announcer = AgentProgressAnnouncer(
         speak_status=speak_status,
-        first_delay_seconds=0.01,
-        interval_seconds=10,
+        timing=ProgressTiming(first_delay_seconds=0.01, interval_seconds=10),
     )
 
     announcer.start()
