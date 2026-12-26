@@ -7,6 +7,7 @@ import pytest
 from test_app import _patch_app, _settings
 
 from argos.core.app import ArgosApp, _TerminalGateway
+from argos.core.runner_delivery import RunnerDeliveryMonitor, RunnerJob
 
 
 def test_background_history_matches_browser(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -17,17 +18,17 @@ def test_background_history_matches_browser(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(app._conversation_store, "save_histories", save)
     event_id = "a" * 64
     text = "後続の回答です。\n合成した回答"
-    app._deliver_runner_result(event_id, "作業", "codex", text, "background")
+    app._runner_delivery.deliver_result(RunnerJob(event_id, "作業", "codex", result=text, response_target="background"))
     gateway = _TerminalGateway(app)
     gateway._console = Mock()
     gateway._console.background.return_value = nullcontext(text)
     list(gateway.background_turn(event_id, False, "作業", "codex"))
-    app._deliver_runner_result(event_id, "作業", "codex", text, "background")
+    app._runner_delivery.deliver_result(RunnerJob(event_id, "作業", "codex", result=text, response_target="background"))
     messages = app._dashboard_state.slot_messages("作業", "codex")
     assert len(messages) == 1
     assert messages[0]["id"] == "subagent-" + event_id
     assert messages[0]["text"] == text
-    assert not app._pending_slot_speech
+    assert app._pending_slot_speech.is_empty()
     assert save.call_count >= 2
 
 
@@ -38,10 +39,10 @@ def test_local_replies_queue_without_overwriting(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(app._conversation_store, "save_histories", Mock())
     start = Mock()
     monkeypatch.setattr(app, "_start_pending_slot_response", start)
-    app._deliver_runner_result("a" * 64, "作業", "codex", "最初", "background_local")
-    app._deliver_runner_result("b" * 64, "作業", "codex", "次", "background_local")
-    app._deliver_runner_result("a" * 64, "作業", "codex", "最初", "background_local")
-    assert list(app._pending_slot_speech.values()) == ["最初\n次"]
+    app._runner_delivery.deliver_result(RunnerJob("a" * 64, "作業", "codex", result="最初", response_target="background_local"))
+    app._runner_delivery.deliver_result(RunnerJob("b" * 64, "作業", "codex", result="次", response_target="background_local"))
+    app._runner_delivery.deliver_result(RunnerJob("a" * 64, "作業", "codex", result="最初", response_target="background_local"))
+    assert app._pending_slot_speech.peek("codex\0作業") == "最初\n次"
     assert len(app._dashboard_state.slot_messages("作業", "codex")) == 2
     start.assert_not_called()
 
@@ -53,8 +54,8 @@ def test_background_history_save_failure_is_retryable(monkeypatch: pytest.Monkey
     save = Mock(side_effect=[OSError("模擬保存失敗"), None])
     monkeypatch.setattr(app._conversation_store, "save_histories", save)
     with pytest.raises(OSError, match="模擬保存失敗"):
-        app._deliver_runner_result("a" * 64, "作業", "codex", "保存対象", "background")
-    app._deliver_runner_result("a" * 64, "作業", "codex", "保存対象", "background")
+        app._runner_delivery.deliver_result(RunnerJob("a" * 64, "作業", "codex", result="保存対象", response_target="background"))
+    app._runner_delivery.deliver_result(RunnerJob("a" * 64, "作業", "codex", result="保存対象", response_target="background"))
     assert save.call_count == 2
     assert len(app._dashboard_state.slot_messages("作業", "codex")) == 1
 
@@ -69,14 +70,10 @@ def test_monitor_acknowledges_only_persisted_current_reply(monkeypatch: pytest.M
         "job_id":"a" * 64, "slot_name":"作業", "provider":"codex", "status":"completed",
         "result":"後続の回答", "response_target":"background", "session_id":"test-generation",
     }]
-    app._agent = agent
-    monkeypatch.setattr(app, "_matches_reply_generation", lambda *_arguments: not is_stale)
+    monkeypatch.setattr(app._runner_delivery, "_matches_generation", lambda *_arguments: not is_stale)
     monkeypatch.setattr(app._conversation_store, "save_histories", Mock(side_effect=OSError("模擬障害") if has_save_failure else None))
-    monkeypatch.setattr(app, "_is_speech_busy", lambda: True)
     start = Mock()
-    monkeypatch.setattr(app, "_start_pending_slot_response", start)
-    monkeypatch.setattr(app._shutdown, "wait", lambda _timeout: app._shutdown.set())
-    app._run_agent_delivery_monitor()
+    RunnerDeliveryMonitor(agent, app._runner_delivery, lambda: False, start).poll_once()
     if is_stale:
         agent.mark_delivered.assert_called_once_with("a" * 64)
         assert not app._dashboard_state.slot_messages("作業", "codex")

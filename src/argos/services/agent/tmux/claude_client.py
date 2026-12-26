@@ -79,6 +79,12 @@ class ClaudeTmuxClient:
         return state.session_name if state is not None else ""
 
     @property
+    def saved_session_id(self) -> str:
+        """保存してある今の会話の世代IDを返す。まだ無ければ空文字。"""
+        state = self._session.saved_state()
+        return state.session_id if state is not None else ""
+
+    @property
     def current_name(self) -> str:
         """既存のスロット選択へ表示する名前を返す。"""
         return self._slot.name

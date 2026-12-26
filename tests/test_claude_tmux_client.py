@@ -77,8 +77,10 @@ def test_turn_and_routing(client_setup: tuple[ClaudeTmuxClient, Mock, ClaudeTmux
     client, session, _state = client_setup
     session.saved_state.return_value = None
     assert client.terminal_session_name == ""
+    assert client.saved_session_id == ""
     session.saved_state.return_value = _state
     assert client.terminal_session_name == "name"
+    assert client.saved_session_id == _state.session_id
     append_event(session.journal_path, "SessionStart")
     append_event(session.journal_path, "Stop", "前回")
     session.transport.return_value.submit = Mock(side_effect=lambda: append_event(session.journal_path, "Stop", "今回"))

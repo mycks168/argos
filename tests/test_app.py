@@ -12,6 +12,8 @@ from argos.config.agent_slot import AgentSlot
 from argos.config.settings import Settings
 from argos.core.agent_progress import AgentProgressAnnouncer, ProgressTiming
 from argos.core.app import ArgosApp
+from argos.core.runner_delivery import RunnerJob
+from argos.core.slot_lookup import usage_provider
 from argos.services.auth.access_gate import hash_keyword
 from argos.services.wakeword.addressing import (
     AddressingDecision,
@@ -124,11 +126,9 @@ def test_current_agent_usage_provider_uses_remote_provider():
         remote_name="作業",
         remote_provider="codex",
     )
-    app = object.__new__(ArgosApp)
-    app._settings = Settings(**{**_settings().__dict__, "agent_slots": (remote_slot,)})
-    app._agent = type("Agent", (), {"current_name": "mint-codex", "current_provider": "remote"})()
+    settings = Settings(**{**_settings().__dict__, "agent_slots": (remote_slot,)})
 
-    assert app._current_agent_usage_provider() == "codex"
+    assert usage_provider(settings, "mint-codex", "remote") == "codex"
 
 
 class FakeRecorder:
@@ -373,14 +373,14 @@ def test_deliver_runner_result_speaks_current_slot_response(monkeypatch, capsys)
     _patch_app(monkeypatch)
     app = ArgosApp(_settings())
 
-    app._deliver_runner_result("job-1", "作業", "codex", "Runner応答")
+    app._runner_delivery.deliver_result(RunnerJob("job-1", "作業", "codex", result="Runner応答"))
     assert app._pending_speech_thread is not None
     app._pending_speech_thread.join(timeout=1)
 
     snapshot = app._dashboard_state.snapshot()
     assert snapshot["messages"][-1]["text"] == "Runner応答"
     assert snapshot["notifications"][-1]["title"] == "作業 応答完了"
-    assert "codex\0作業" not in app._pending_slot_speech
+    assert app._pending_slot_speech.peek("codex\0作業") == ""
     assert "Runner応答" in capsys.readouterr().out
 
 
@@ -389,13 +389,13 @@ def test_deliver_runner_result_keeps_other_slot_unread(monkeypatch):
     _patch_app(monkeypatch)
     app = ArgosApp(_settings())
 
-    app._deliver_runner_result("job-1", "調査", "antigravity", "Runner応答")
+    app._runner_delivery.deliver_result(RunnerJob("job-1", "調査", "antigravity", result="Runner応答"))
 
     snapshot = app._dashboard_state.snapshot()
     slots = {(slot["provider"], slot["name"]): slot for slot in snapshot["slots"]}
     assert snapshot["notifications"][-1]["title"] == "調査 応答完了"
     assert slots[("antigravity", "調査")]["unread"] is True
-    assert app._pending_slot_speech["antigravity\0調査"] == "Runner応答"
+    assert app._pending_slot_speech.peek("antigravity\0調査") == "Runner応答"
 
     app._dashboard_state.set_agent("調査", "antigravity")
     assert app._dashboard_state.snapshot()["messages"][-1]["text"] == "Runner応答"
@@ -406,12 +406,12 @@ def test_deliver_terminal_runner_result_only_updates_dashboard(monkeypatch):
     _patch_app(monkeypatch)
     app = ArgosApp(_settings())
 
-    app._deliver_runner_result("job-1", "作業", "codex", "Terminal応答", "terminal")
+    app._runner_delivery.deliver_result(RunnerJob("job-1", "作業", "codex", result="Terminal応答", response_target="terminal"))
 
     snapshot = app._dashboard_state.snapshot()
     assert snapshot["messages"][-1]["text"] == "Terminal応答"
     assert snapshot["notifications"][-1]["title"] == "作業 端末応答完了"
-    assert app._pending_slot_speech == {}
+    assert app._pending_slot_speech.is_empty()
 
 
 def test_deliver_terminal_runner_result_completes_partial_message(
@@ -422,13 +422,7 @@ def test_deliver_terminal_runner_result_completes_partial_message(
     app = ArgosApp(_settings())
     app._dashboard_state.add_message_to_slot("作業", "codex", "assistant", "回答の途中")
 
-    app._deliver_runner_result(
-        "job-1",
-        "作業",
-        "codex",
-        "回答の途中から最後まで",
-        "terminal",
-    )
+    app._runner_delivery.deliver_result(RunnerJob("job-1", "作業", "codex", result="回答の途中から最後まで", response_target="terminal"))
 
     assistant_messages = [
         message
@@ -463,7 +457,7 @@ def test_deliver_runner_error_adds_notification(monkeypatch):
     _patch_app(monkeypatch)
     app = ArgosApp(_settings())
 
-    app._deliver_runner_error("job-1", "作業", "codex", "失敗しました")
+    app._runner_delivery.deliver_error(RunnerJob("job-1", "作業", "codex", status="failed", error="失敗しました"))
 
     snapshot = app._dashboard_state.snapshot()
     assert snapshot["notifications"][-1]["source"] == "作業 Runner"
@@ -2387,7 +2381,7 @@ def test_cancel_during_stream_keeps_background_slot_response(monkeypatch):
     snapshot = app._dashboard_state.snapshot()
     slots = {slot["name"]: slot for slot in snapshot["slots"]}
     assert slots["作業"]["unread"] is True
-    assert app._pending_slot_speech["codex\0作業"] == "前半。後半。"
+    assert app._pending_slot_speech.peek("codex\0作業") == "前半。後半。"
     app._dashboard_state.set_agent("作業", "codex")
     assert [message["text"] for message in app._dashboard_state.snapshot()["messages"]] == ["依頼", "前半。後半。"]
 
@@ -2397,7 +2391,7 @@ def test_pending_slot_response_uses_chunked_cancelable_tts(monkeypatch):
     _patch_app(monkeypatch)
     settings = Settings(**{**_settings().__dict__, "dry_run": False})
     app = ArgosApp(settings)
-    app._pending_slot_speech["codex\0作業"] = "一文目。二文目です。"
+    app._pending_slot_speech.put("codex\0作業", "一文目。二文目です。")
 
     app._start_pending_slot_response()
     assert app._pending_speech_thread is not None

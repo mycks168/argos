@@ -612,7 +612,7 @@ def test_app_terminal_turn_defers_reply_when_slot_is_switched(monkeypatch):
     assert audio == ["正規化:一文目。".encode()]
     assert "".join(str(event["delta"]) for event in events if event["event"] == "text") == "一文目。二文目。三文目。"
     assert events[-1] == {"event": "done", "text": "一文目。二文目。三文目。", "deferred": True}
-    assert app._pending_slot_speech["codex\0作業"] == "一文目。二文目。三文目。"
+    assert app._pending_slot_speech.peek("codex\0作業") == "一文目。二文目。三文目。"
     assert app._dashboard_state.has_unread_slot("作業")
     assert app._audio.played == []
 
@@ -917,7 +917,7 @@ def test_app_terminal_slot_switch_speaks_unread_response_on_terminal(monkeypatch
     """端末の切替は、案内と未読応答を端末向けの音声で返し、母艦では読まない。"""
     _patch_app(monkeypatch)
     app = ArgosApp(Settings(**{**_settings().__dict__, "dry_run": False}))
-    app._pending_slot_speech["antigravity\0次"] = "一文目。二文目です。"
+    app._pending_slot_speech.put("antigravity\0次", "一文目。二文目です。")
     app._dashboard_state.set_slot_unread("次", "antigravity", True)
     started = []
     monkeypatch.setattr(app, "_start_pending_slot_response", lambda: started.append(True))
@@ -931,7 +931,7 @@ def test_app_terminal_slot_switch_speaks_unread_response_on_terminal(monkeypatch
     assert base64.b64decode(str(events[3]["data"])) == "正規化:一文目。".encode()
     assert events[-1] == {"event": "done", "text": "一文目。二文目です。"}
     assert started == []
-    assert app._pending_slot_speech == {}
+    assert app._pending_slot_speech.is_empty()
     assert app._audio.played == []
     assert not app._dashboard_state.has_unread_slot("次")
 
@@ -940,7 +940,7 @@ def test_app_terminal_slot_switch_without_audio_returns_text_only(monkeypatch):
     """音声を求めない切替は、案内と未読応答の文だけを返す。未読がなければ本文は空。"""
     _patch_app(monkeypatch)
     app = ArgosApp(Settings(**{**_settings().__dict__, "dry_run": False}))
-    app._pending_slot_speech["antigravity\0次"] = "未読です。"
+    app._pending_slot_speech.put("antigravity\0次", "未読です。")
 
     events = list(app._terminal_switch_slot_events(True, False))
 
@@ -975,7 +975,7 @@ def test_app_slot_select_plays_unread_response_only_on_the_selecting_screen(monk
     """画面で選んだときは、未読応答を選んだ画面向けに返して未読を消し、母艦や通知の受け口では鳴らさない。"""
     _patch_app(monkeypatch)
     app = ArgosApp(Settings(**{**_settings().__dict__, "dry_run": False}))
-    app._pending_slot_speech["antigravity\0次"] = "一文目。"
+    app._pending_slot_speech.put("antigravity\0次", "一文目。")
     app._dashboard_state.set_slot_unread("次", "antigravity", True)
     gateway = _TerminalGateway(app)
     gateway.use_terminal_speech()
@@ -995,7 +995,7 @@ def test_app_slot_select_without_receiver_stays_silent(monkeypatch):
     """結果を音で受け取らない選択（ほかの ARGOS など）では、どこでも鳴らさず、未読の印は消す。"""
     _patch_app(monkeypatch)
     app = ArgosApp(Settings(**{**_settings().__dict__, "dry_run": False}))
-    app._pending_slot_speech["antigravity\0次"] = "一文目。"
+    app._pending_slot_speech.put("antigravity\0次", "一文目。")
     app._dashboard_state.set_slot_unread("次", "antigravity", True)
     gateway = _TerminalGateway(app)
     gateway.use_terminal_speech()
@@ -1006,7 +1006,7 @@ def test_app_slot_select_without_receiver_stays_silent(monkeypatch):
     assert app._audio.played == []
     assert listener.empty()
     assert not app._dashboard_state.has_unread_slot("次")
-    assert app._pending_slot_speech == {}
+    assert app._pending_slot_speech.is_empty()
 
 
 def test_app_muted_slot_switch_returns_text_without_audio(monkeypatch):
@@ -1014,7 +1014,7 @@ def test_app_muted_slot_switch_returns_text_without_audio(monkeypatch):
     _patch_app(monkeypatch)
     app = ArgosApp(Settings(**{**_settings().__dict__, "dry_run": False}))
     app._speech.set_muted(True)
-    app._pending_slot_speech["antigravity\0次"] = "未読です。"
+    app._pending_slot_speech.put("antigravity\0次", "未読です。")
     app._dashboard_state.set_slot_unread("次", "antigravity", True)
 
     events = list(app._terminal_switch_slot_events(True, True))
@@ -1076,10 +1076,10 @@ def test_app_sends_late_response_to_terminal(monkeypatch):
     app = ArgosApp(Settings(**{**_settings().__dict__, "dry_run": False}))
     gateway = _TerminalGateway(app)
     gateway.use_terminal_speech()
-    app._pending_slot_speech["codex\0作業"] = "一文目。二文目です。"
+    app._pending_slot_speech.put("codex\0作業", "一文目。二文目です。")
 
     app._start_pending_slot_response()
-    assert app._pending_slot_speech["codex\0作業"] == "一文目。二文目です。"
+    assert app._pending_slot_speech.peek("codex\0作業") == "一文目。二文目です。"
     assert app._dashboard_state.has_unread_slot("作業")
 
     listener = gateway.subscribe_notices()
@@ -1090,7 +1090,7 @@ def test_app_sends_late_response_to_terminal(monkeypatch):
     assert [notice["text"] for notice in notices] == ["一文目。二文目です。", ""]
     assert base64.b64decode(str(notices[1]["data"])) == "正規化:二文目です。".encode()
     assert app._audio.played == []
-    assert app._pending_slot_speech == {}
+    assert app._pending_slot_speech.is_empty()
     assert not app._dashboard_state.has_unread_slot("作業")
 
 

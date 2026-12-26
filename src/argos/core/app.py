@@ -73,12 +73,22 @@ from argos.core.notice_speaker import (
     NoticeSpeaker,
     NoticeVoice,
 )
+from argos.core.pending_speech import PendingSlotSpeech
 from argos.core.periodic_monitor import PeriodicMonitor
+from argos.core.runner_delivery import (
+    DeliveryPorts,
+    RunnerDeliveryMonitor,
+    RunnerJobSource,
+    RunnerResultDelivery,
+    matches_reply_generation,
+)
 from argos.core.slot_announcer import SlotAnnouncer
+from argos.core.slot_lookup import slot_model, usage_provider
 from argos.core.speech_controller import SpeechController, SpeechOutputs
 from argos.core.speech_route import SpeechRoute, TerminalNoticeHub
 from argos.core.speech_synthesis import SlotVoices, SpeechSynthesizer, TtsEngines
 from argos.core.status_controller import StatusController
+from argos.core.status_monitors import AgentUsageMonitor, DeviceStatusMonitor
 from argos.core.terminal_stream_turn import (
     TerminalStreamPorts,
     TerminalStreamTurn,
@@ -115,7 +125,6 @@ from argos.services.bluetooth.chime import (
     BluetoothConnectionChime,
     build_bluetooth_chime,
 )
-from argos.services.bluetooth.devices import read_connected_bluetooth_types
 from argos.services.dashboard.dashboard_models import NotificationSpeech
 from argos.services.dashboard.server import DashboardServer
 from argos.services.dashboard.server_config import (
@@ -123,7 +132,6 @@ from argos.services.dashboard.server_config import (
 )
 from argos.services.dashboard.state import DashboardState
 from argos.services.greeting import GreetingManager
-from argos.services.network import read_wifi_status
 from argos.services.notice_speech import PhraseStore
 from argos.services.startup import build_alarm_sound, build_startup_chime
 from argos.services.stt.debug_recording import save_debug_recording
@@ -215,6 +223,7 @@ class ArgosApp:
         self._agent_usage = AgentUsageProvider(
             settings.agent_usage.commands, settings.agent_usage.command_timeout_seconds
         )
+        self._pending_slot_speech = PendingSlotSpeech()
         self._addressing_judge = build_addressing_judge(settings)
 
     def _init_audio_output(self, settings: Settings) -> None:
@@ -240,6 +249,21 @@ class ArgosApp:
             [(slot.name, slot.provider, resolve_agent_slot_model(settings, slot)) for slot in settings.agent.slots]
         )
         self._dashboard_state.restore_histories(self._conversation_store.load_histories())
+        self._agent_usage_monitor = AgentUsageMonitor(self._agent_usage, self._dashboard_state)
+        self._device_status = DeviceStatusMonitor(self._dashboard_state)
+        self._runner_delivery = RunnerResultDelivery(
+            DeliveryPorts(
+                dashboard=self._dashboard_state,
+                pending=self._pending_slot_speech,
+                is_current_slot_key=self._is_current_slot_key,
+                start_pending_response=self._start_pending_slot_response,
+                save_history=self._save_conversation_history,
+                save_history_strict=lambda: self._conversation_store.save_histories(
+                    self._dashboard_state.export_histories()
+                ),
+            ),
+            lambda name, provider, generation: matches_reply_generation(settings, name, provider, generation),
+        )
         self._terminal_progress_audio_assets: OrderedDict[str, bytes] = OrderedDict()
         self._terminal_progress_audio_lock = threading.Lock()
         # 端末の発話のうち、エージェントへ渡したもの。送り直しで二重に渡さないため。
@@ -354,12 +378,8 @@ class ArgosApp:
     def _init_runtime_state(self, settings: Settings) -> None:
         """動いている間に変わる状態（スレッド・ウェイクワードの印・入力機器）を初期値にする。"""
         self._microphone_enabled = True
-        self._pending_slot_speech: dict[str, str] = {}
         self._pending_speech_thread: threading.Thread | None = None
-        self._agent_delivery_thread: threading.Thread | None = None
-        self._agent_usage_monitor: PeriodicMonitor | None = None
-        self._wifi_status_monitor: PeriodicMonitor | None = None
-        self._bluetooth_status_monitor: PeriodicMonitor | None = None
+        self._monitors: list[PeriodicMonitor] = []
         self._worker: threading.Thread | None = None
         self._wakeword_listener: WakeWordListener | None = None
         self._wakeword_recording = threading.Event()
@@ -428,10 +448,7 @@ class ArgosApp:
         self._prewarm_backchannel()
         self._auth_coord.announce_required()
         self._auth_coord.start_status_monitor()
-        self._start_agent_delivery_monitor()
-        self._start_agent_usage_monitor()
-        self._start_wifi_status_monitor()
-        self._start_bluetooth_status_monitor()
+        self._start_monitors()
         if self._settings.dry_run:
             self._run_text_loop()
             return
@@ -462,153 +479,24 @@ class ArgosApp:
                 self._greet_on_interaction()
                 self._handle_text(text)
 
-    def _start_agent_delivery_monitor(self) -> None:
-        """Runner側で完了した未配信ジョブをダッシュボードへ反映する。"""
-        if not hasattr(self._agent, "list_undelivered") or not hasattr(self._agent, "mark_delivered"):
-            return
-        self._agent_delivery_thread = threading.Thread(target=self._run_agent_delivery_monitor, daemon=True)
-        self._agent_delivery_thread.start()
-
-    def _run_agent_delivery_monitor(self) -> None:
-        """Agent Runnerの未配信結果を定期的に回収する。"""
-        while not self._shutdown.is_set():
-            try:
-                self._recover_runner_results()
-                if not self._is_speech_busy() and not (self._pending_speech_thread and self._pending_speech_thread.is_alive()):
-                    self._start_pending_slot_response()
-            except Exception:
-                log.exception("Agent Runner未配信ジョブの確認に失敗しました")
-            self._shutdown.wait(5)
-
-    def _recover_runner_results(self) -> None:
-        """一回分の未配信結果を、履歴保存後だけ既読にする。"""
-        list_undelivered = getattr(self._agent, "list_undelivered", None)
-        mark_delivered = getattr(self._agent, "mark_delivered", None)
-        if not callable(list_undelivered) or not callable(mark_delivered):
-            raise RuntimeError("Agent Runnerの未配信回収機能がありません")
-        for job in list_undelivered():
-            if not isinstance(job, dict):
-                continue
-            job_id = str(job.get("job_id", ""))
-            slot_name = str(job.get("slot_name", ""))
-            provider = str(job.get("provider", ""))
-            status = str(job.get("status", ""))
-            result = str(job.get("result", "")).strip()
-            error = str(job.get("error", "")).strip()
-            response_target = str(job.get("response_target", "local"))
-            generation = str(job.get("session_id", ""))
-            if response_target in {"background", "background_local"} and generation and not self._matches_reply_generation(slot_name, provider, generation):
-                log.info("以前の会話の後続回答を再生対象外にしました: job_id=%s", job_id)
-                mark_delivered(job_id)
-                continue
-            if status == "completed" and result:
-                self._deliver_runner_result(job_id, slot_name, provider, result, response_target)
-                mark_delivered(job_id)
-            elif status == "failed":
-                self._deliver_runner_error(job_id, slot_name, provider, error, response_target)
-                mark_delivered(job_id)
-
-    def _deliver_runner_result(
-        self,
-        job_id: str,
-        slot_name: str,
-        provider: str,
-        result: str,
-        response_target: str = "local",
-    ) -> None:
-        """Runnerで完了した応答を会話履歴と通知へ反映する。"""
-        if response_target in {"background", "background_local"}:
-            self._deliver_background_result(job_id, (slot_name, provider), result, response_target == "background_local")
-            return
-        if response_target == "terminal":
-            slot_key = app_slot_key(slot_name, provider)
-            was_reconciled = self._dashboard_state.reconcile_runner_result(
-                slot_name,
-                provider,
-                result,
+    def _start_monitors(self) -> None:
+        """Runner の未配信の回収と、利用枠・Wi-Fi・Bluetooth の見張りを起動する。"""
+        if isinstance(self._agent, RunnerJobSource):
+            delivery = RunnerDeliveryMonitor(
+                self._agent, self._runner_delivery, self._can_start_pending_response, self._start_pending_slot_response
             )
-            if not was_reconciled:
-                self._dashboard_state.add_message_to_slot(slot_name, provider, "assistant", result)
-            if not self._is_current_slot_key(slot_key):
-                self._dashboard_state.set_slot_unread(slot_name, provider, True)
-            self._dashboard_state.add_notification(
-                f"{slot_name} 端末応答完了",
-                "端末へ返せなかった応答を会話履歴に反映しました。",
-                source="ARGOS",
-            )
-            log.info("Terminal向け未配信応答を画面だけへ反映しました: job_id=%s", job_id)
-            self._save_conversation_history()
-            return
-        slot_key = app_slot_key(slot_name, provider)
-        self._dashboard_state.add_message_to_slot(slot_name, provider, "assistant", result)
-        if response_target == "terminal":
-            if not self._is_current_slot_key(slot_key):
-                self._dashboard_state.set_slot_unread(slot_name, provider, True)
-            self._dashboard_state.add_notification(
-                f"{slot_name} 端末応答完了",
-                "端末へ返せなかった応答を会話履歴に反映しました。",
-                source="ARGOS",
-            )
-            log.info(
-                "Terminal向け未配信応答を画面だけに反映しました: job_id=%s",
-                job_id,
-            )
-            return
-        self._pending_slot_speech[slot_key] = result
-        if self._is_current_slot_key(slot_key):
-            self._start_pending_slot_response()
-        else:
-            self._dashboard_state.set_slot_unread(slot_name, provider, True)
-        self._dashboard_state.add_notification(
-            f"{slot_name} 応答完了",
-            "Runnerで完了した応答を会話履歴に反映しました。",
-            source="ARGOS",
-        )
-        self._save_conversation_history()
-        log.info("Agent Runner未配信応答を反映しました: job_id=%s slot=%s provider=%s", job_id, slot_name, provider)
+            self._monitors.append(delivery.start(self._shutdown))
+        usage = self._agent_usage_monitor.start(self._settings.agent_usage.refresh_seconds, self._shutdown)
+        if usage is not None:
+            self._monitors.append(usage)
+        # Wi-Fi と Bluetooth の状態はダッシュボードにだけ出すので、画面が無ければ取らない。
+        if self._dashboard_server is not None:
+            self._monitors.extend(self._device_status.start(self._settings.wifi_status_refresh_seconds, self._shutdown))
 
-    def _deliver_background_result(self, job_id: str, slot: tuple[str, str], result: str, is_local: bool) -> None:
-        """後続回答の履歴IDをブラウザとそろえ、再回収でも表示を重ねない。"""
-        name, provider = slot
-        message_id = "subagent-" + job_id
-        has_message = any(item.get("id") == message_id for item in self._dashboard_state.slot_messages(name, provider))
-        if not has_message:
-            self._dashboard_state.merge_slot_messages(name, provider, [{
-                "id":message_id, "role":"assistant", "text":result, "streaming":False, "created_at":"",
-            }])
-            self._dashboard_state.set_slot_unread(name, provider, not self._is_current_slot_key(app_slot_key(name, provider)))
-            self._dashboard_state.add_notification(f"{name} 後続応答完了", "後から届いた回答を回収しました。", source="ARGOS")
-        if is_local and not has_message:
-            key = app_slot_key(name, provider)
-            previous = self._pending_slot_speech.get(key, "")
-            self._pending_slot_speech[key] = previous + "\n" + result if previous else result
-        self._conversation_store.save_histories(self._dashboard_state.export_histories())
-
-    def _matches_reply_generation(self, name: str, provider: str, generation: str) -> bool:
-        """会話リセット後に旧世代の回答を新しい会話へ混ぜない。"""
-        from argos.services.agent.tmux.claude_client import ClaudeTmuxClient
-
-        slot = next((slot for slot in self._settings.agent.slots if slot.name == name and slot.provider == provider), None)
-        if slot is None or slot.slot_type == "remote" or slot.execution_mode != "tmux":
-            return False
-        state = ClaudeTmuxClient(self._settings, slot)._session.saved_state()
-        return state is not None and state.session_id == generation
-
-    def _deliver_runner_error(
-        self,
-        job_id: str,
-        slot_name: str,
-        provider: str,
-        error: str,
-        response_target: str = "local",
-    ) -> None:
-        """Runnerで失敗したジョブを通知へ反映する。"""
-        if response_target == "terminal":
-            log.info("Terminal向け未配信エラーの母艦通知を抑止しました: job_id=%s", job_id)
-            return
-        text = error or "Agent Runnerジョブに失敗しました"
-        self._dashboard_state.add_error_notification(f"{slot_name} Runner", text[:300])
-        log.info("Agent Runner未配信エラーを反映しました: job_id=%s slot=%s provider=%s", job_id, slot_name, provider)
+    def _can_start_pending_response(self) -> bool:
+        """読み上げ中でも、預かった応答の読み上げ中でもなければTrueを返す。"""
+        is_pending_running = self._pending_speech_thread is not None and self._pending_speech_thread.is_alive()
+        return not self._is_speech_busy() and not is_pending_running
 
     def _run_startup_sequence(self) -> None:
         """起動状態を画面へ出し、設定に応じて起動音を鳴らす。"""
@@ -643,8 +531,8 @@ class ArgosApp:
         self._dashboard_state.set_agent(
             self._agent.current_name,
             self._agent.current_provider,
-            self._current_agent_model(),
-            self._current_agent_usage_provider(),
+            slot_model(self._settings, self._agent.current_name, self._agent.current_provider),
+            usage_provider(self._settings, self._agent.current_name, self._agent.current_provider),
         )
         load_history = getattr(self._agent, "load_current_history", None)
         if callable(load_history) and self._agent.current_provider == "remote":
@@ -659,95 +547,8 @@ class ArgosApp:
                     self._save_conversation_history()
             except Exception:
                 log.exception("リモートArgosの会話履歴を取得できませんでした")
-        self._publish_agent_usage_pending()
-        self._refresh_agent_usage()
-
-    def _current_agent_model(self) -> str:
-        """現在のスロット設定から表示・実行対象モデルを返す。"""
-        for slot in self._settings.agent.slots:
-            if slot.name == self._agent.current_name and slot.provider == self._agent.current_provider:
-                return resolve_agent_slot_model(self._settings, slot)
-        return ""
-
-    def _current_agent_usage_provider(self) -> str:
-        """現在スロットの利用枠取得に使うプロバイダを返す。"""
-        for slot in self._settings.agent.slots:
-            if slot.name == self._agent.current_name and slot.provider == self._agent.current_provider:
-                if slot.slot_type == "remote" and slot.remote_provider.strip():
-                    return slot.remote_provider.strip().lower()
-                return slot.provider.strip().lower()
-        return self._agent.current_provider.strip().lower()
-
-    def _start_agent_usage_monitor(self) -> None:
-        """現在エージェントの利用枠を定期的に取得する。"""
-        if not self._agent_usage.providers:
-            return
-        self._agent_usage_monitor = PeriodicMonitor(
-            "agent-usage",
-            max(10.0, self._settings.agent_usage.refresh_seconds),
-            self._refresh_agent_usage,
-            self._shutdown,
-        )
-        self._agent_usage_monitor.start()
-
-    def _publish_agent_usage_pending(self) -> None:
-        """取得対象プロバイダをすべて取得待ちとして初期表示する。"""
-        for provider in self._agent_usage.providers:
-            if self._dashboard_state.has_agent_usage(provider):
-                continue
-            self._dashboard_state.set_agent_usage(
-                provider,
-                {
-                    "provider": provider.lower(),
-                    "available": False,
-                    "label": "取得待ち",
-                    "five_hour": None,
-                    "weekly": None,
-                    "other_text": "",
-                    "error": "",
-                },
-            )
-
-    def _refresh_agent_usage(self) -> None:
-        """設定済みプロバイダの利用枠を取得してダッシュボードへ反映する。"""
-        for provider in self._agent_usage.providers:
-            snapshot = self._agent_usage.fetch(provider)
-            self._dashboard_state.set_agent_usage(provider, snapshot.to_dict())
-
-    def _start_wifi_status_monitor(self) -> None:
-        """Wi-Fi接続状態を定期的にダッシュボードへ反映する。"""
-        if self._dashboard_server is None:
-            return
-        self._wifi_status_monitor = PeriodicMonitor(
-            "wifi-status",
-            max(2.0, self._settings.wifi_status_refresh_seconds),
-            self._refresh_wifi_status,
-            self._shutdown,
-        )
-        self._wifi_status_monitor.start()
-
-    def _refresh_wifi_status(self) -> None:
-        """現在のWi-Fi状態をダッシュボード状態へ反映する。"""
-        try:
-            self._dashboard_state.set_wifi_status(read_wifi_status().to_dict())
-        except Exception:
-            log.exception("Wi-Fi状態の取得に失敗しました")
-
-    def _start_bluetooth_status_monitor(self) -> None:
-        """接続中Bluetooth機器の種類を定期的に更新する。"""
-        if self._dashboard_server is None:
-            return
-        self._bluetooth_status_monitor = PeriodicMonitor(
-            "bluetooth-status", 5.0, self._refresh_bluetooth_status, self._shutdown
-        )
-        self._bluetooth_status_monitor.start()
-
-    def _refresh_bluetooth_status(self) -> None:
-        """OSが認識するBluetooth接続種別をダッシュボードへ反映する。"""
-        try:
-            self._dashboard_state.set_bluetooth_devices(read_connected_bluetooth_types())
-        except Exception:
-            log.exception("Bluetooth接続状態の取得に失敗しました")
+        self._agent_usage_monitor.publish_pending()
+        self._agent_usage_monitor.refresh()
 
     def _play_bluetooth_chime(self, connected: bool) -> None:
         """発話ミュート・録音・他アプリ優先中は避けて短い接続音を鳴らす。"""
@@ -1266,7 +1067,7 @@ class ArgosApp:
         """PiZero端末向けにエージェントスロット一覧と現在スロットを返す。"""
         current_name = self._agent.current_name
         current_provider = self._agent.current_provider
-        current_model = self._current_agent_model()
+        current_model = slot_model(self._settings, current_name, current_provider)
         slots = [
             {
                 "name": slot.name,
@@ -1654,7 +1455,7 @@ class ArgosApp:
                 is_deferred = bool(full_response) and is_cut
                 if is_deferred:
                     # 切り替えた先から戻ったときに、ARGOS 本体と同じく、未読応答として読み上げる。
-                    self._pending_slot_speech[slot_key] = full_response
+                    self._pending_slot_speech.put(slot_key, full_response)
                 if full_response and not self._is_current_slot_key(slot_key):
                     self._dashboard_state.set_slot_unread(slot_name, slot_provider, True)
                     self._dashboard_state.add_notification(
@@ -2077,7 +1878,7 @@ class ArgosApp:
             )
             log.info("エージェント応答: %s", response[:300])
             if response and not self._is_current_slot_key(slot_key):
-                self._pending_slot_speech[slot_key] = response
+                self._pending_slot_speech.put(slot_key, response)
                 self._dashboard_state.set_slot_unread(slot_name, slot_provider, True)
                 self._dashboard_state.add_notification(f"{slot_name} 応答完了", "スロットを切り替えると読み上げます。", source="ARGOS")
         except RunnerSlotBusyError as exc:
@@ -2310,7 +2111,7 @@ class ArgosApp:
     def _take_pending_slot_response(self) -> str:
         """現在スロットの未読応答を取り出し、未読表示を解除する。なければ空文字を返す。"""
         slot_key = app_slot_key(self._agent.current_name, self._agent.current_provider)
-        response = self._pending_slot_speech.pop(slot_key, "")
+        response = self._pending_slot_speech.take(slot_key)
         if response:
             self._dashboard_state.set_slot_unread(self._agent.current_name, self._agent.current_provider, False)
         return response
