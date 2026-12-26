@@ -104,10 +104,12 @@ def _app(monkeypatch, *utterances):
     """ストリーミングを使う ARGOS を作る。"""
     _patch_app(monkeypatch)
     monkeypatch.setattr("argos.core.app.check_audio_level", lambda wav: 100)
+    monkeypatch.setattr("argos.core.wakeword_flow.check_audio_level", lambda wav: 100)
     monkeypatch.setattr("random.choice", lambda phrases: phrases[0])
     app = ArgosApp(_settings())
     app._stt_stream = FakeStreamClient(*utterances)
     app._recorder = StreamingRecorder()
+    app._wakeword = app._create_wakeword_flow(app._settings)
     return app
 
 
@@ -237,7 +239,7 @@ def test_wakeword_detection_streams_with_pre_roll(monkeypatch):
     app._recorder.recording = False
     app._dashboard_state.set_status("ready", "待機中")
 
-    assert app._on_wakeword_detected() is True
+    assert app._wakeword.on_detected() is True
     app._on_wakeword_recording_audio(b"pre", pre_roll=True)
     app._on_wakeword_recording_audio(b"live")
 
@@ -255,17 +257,18 @@ def test_wakeword_recording_ready_hands_stream_to_worker(monkeypatch, tmp_path):
     class FakeThread:
         """起動した処理を記録するスレッドの偽物。"""
 
-        def __init__(self, target, args, daemon):
-            """処理と引数を記録する。"""
-            started.append((target, args))
+        def __init__(self, target, daemon):
+            """処理を記録する。"""
+            started.append(target)
 
         def start(self):
             """何もしない。"""
 
     monkeypatch.setattr("argos.core.app.threading.Thread", FakeThread)
-    app._on_wakeword_recording_ready(str(tmp_path / "w.wav"))
+    app._wakeword.on_recording_ready(str(tmp_path / "w.wav"))
 
-    assert started == [(app._process_wakeword_recording, (str(tmp_path / "w.wav"), False, utterance))]
+    [target] = started
+    assert (target.func, target.args) == (app._wakeword.process_recording, (str(tmp_path / "w.wav"), False, utterance))
     assert app._utterance_stream is None
 
 
@@ -276,7 +279,7 @@ def test_wakeword_recording_ready_closes_stream_when_mic_off(monkeypatch, tmp_pa
     app._open_utterance_stream(16000)
     app._microphone_enabled = False
 
-    app._on_wakeword_recording_ready(str(tmp_path / "w.wav"))
+    app._wakeword.on_recording_ready(str(tmp_path / "w.wav"))
 
     assert utterance.closed
 
@@ -288,7 +291,7 @@ def test_wakeword_processing_uses_stream_transcript_and_ack(monkeypatch, tmp_pat
     utterance = FakeUtterance(transcript="アルゴス、今日の天気は")
     app = _app(monkeypatch, utterance)
 
-    app._process_wakeword_recording(str(wav_path), False, utterance)
+    app._wakeword.process_recording(str(wav_path), False, utterance)
 
     assert app._agent.asked == [f"今日の天気は\n\n{FIRST_REPLY_AGENT_HINT}"]
     assert "ARGOS> 天気ね、見てみるね。" in capsys.readouterr().out
@@ -300,6 +303,7 @@ def test_can_play_backchannel_only_while_listening(monkeypatch):
     """相槌は、録音中で、ほかの音を鳴らしていないときだけ鳴らす。"""
     app = _app(monkeypatch)
     app._settings = Settings(**{**app._settings.__dict__, "dry_run": False})
+    app._wakeword = app._create_wakeword_flow(app._settings)
     app._audio.is_held = False
     app._dashboard_state.set_status("listening", "録音中")
     assert app._can_play_backchannel()
@@ -320,6 +324,7 @@ def _listening_app_with_verify(monkeypatch, verify: str):
     """呼びかけの確かめ方を指定し、相槌を鳴らせる状態の ARGOS を作る。"""
     app = _app(monkeypatch, FakeUtterance())
     app._settings = Settings(**{**app._settings.__dict__, "dry_run": False, "wakeword_verify": verify})
+    app._wakeword = app._create_wakeword_flow(app._settings)
     app._audio.is_held = False
     app._recorder.recording = False
     app._dashboard_state.set_status("ready", "待機中")
@@ -330,7 +335,7 @@ def test_backchannel_waits_for_wakeword_verification(monkeypatch):
     """呼びかけを確かめる設定では、ウェイクワードで受け付けた録音中に相槌を鳴らさない。"""
     app = _listening_app_with_verify(monkeypatch, "wakeword")
 
-    assert app._on_wakeword_detected() is True
+    assert app._wakeword.on_detected() is True
 
     assert app._dashboard_state.status_code() == "listening"
     assert app._backchannel_block_reason() == "呼びかけを確かめる前"
@@ -339,19 +344,19 @@ def test_backchannel_waits_for_wakeword_verification(monkeypatch):
 def test_backchannel_plays_after_wakeword_without_verification(monkeypatch):
     """確かめない設定と追いかけ受付では、今までどおり相槌を鳴らせる。"""
     app = _listening_app_with_verify(monkeypatch, "off")
-    assert app._on_wakeword_detected() is True
+    assert app._wakeword.on_detected() is True
     assert app._can_play_backchannel()
 
     app = _listening_app_with_verify(monkeypatch, "wakeword")
     app._dashboard_state.set_status("followup", "継続受付中")
-    assert app._on_wakeword_detected(followup=True) is True
+    assert app._wakeword.on_detected(followup=True) is True
     assert app._can_play_backchannel()
 
 
 def test_ptt_during_wakeword_recording_skips_verification(monkeypatch, tmp_path):
     """ウェイクワードの録音中にPTTを押したら、相槌を鳴らし、呼びかけを確かめずに処理する。"""
     app = _listening_app_with_verify(monkeypatch, "wakeword")
-    assert app._on_wakeword_detected() is True
+    assert app._wakeword.on_detected() is True
 
     app._on_ptt_press()
 
@@ -359,21 +364,21 @@ def test_ptt_during_wakeword_recording_skips_verification(monkeypatch, tmp_path)
     wav_path = tmp_path / "wake.wav"
     wav_path.write_bytes(b"dummy")
     app._stt.transcribe = lambda _wav: "今日の天気は"
-    app._process_wakeword_recording(str(wav_path))
+    app._wakeword.process_recording(str(wav_path))
     assert app._agent.asked == ["今日の天気は"]
 
 
 def test_wakeword_recording_ready_clears_verification_on_shutdown(monkeypatch, tmp_path):
     """停止中に録音が届いたら、確かめ待ちを解いて録音を捨てる。"""
     app = _listening_app_with_verify(monkeypatch, "wakeword")
-    assert app._on_wakeword_detected() is True
+    assert app._wakeword.on_detected() is True
     app._shutdown.set()
     wav_path = tmp_path / "wake.wav"
     wav_path.write_bytes(b"dummy")
 
-    app._on_wakeword_recording_ready(str(wav_path))
+    app._wakeword.on_recording_ready(str(wav_path))
 
-    assert not app._wakeword_awaiting_verification.is_set()
+    assert not app._flags.awaiting_verification.is_set()
     assert not wav_path.exists()
 
 
@@ -388,6 +393,8 @@ def test_prewarm_backchannel_runs_only_when_streaming(monkeypatch):
     assert not called.wait(0.05)
 
     app._settings = Settings(**{**app._settings.__dict__, "dry_run": False})
+
+    app._wakeword = app._create_wakeword_flow(app._settings)
     app._prewarm_backchannel()
     assert called.wait(5)
     # stt-gateway へ送るのと同じ文言を合成しておく。
@@ -452,6 +459,8 @@ def test_debug_recording_is_saved_when_configured(monkeypatch, tmp_path):
     assert saved == []
 
     app._settings = Settings(**{**app._settings.__dict__, "stt_gateway_debug_recording_dir": str(tmp_path)})
+
+    app._wakeword = app._create_wakeword_flow(app._settings)
     app._on_ptt_press()
     app._process_recording()
     assert saved[0][0] == str(tmp_path)
@@ -471,9 +480,10 @@ def test_debug_recording_for_wakeword(monkeypatch, tmp_path):
     wav_path.write_bytes(b"dummy")
     app = _app(monkeypatch)
     app._settings = Settings(**{**app._settings.__dict__, "stt_gateway_debug_recording_dir": str(tmp_path / "d")})
+    app._wakeword = app._create_wakeword_flow(app._settings)
     utterance = FakeUtterance(transcript="アルゴス、こんにちは")
 
-    app._process_wakeword_recording(str(wav_path), True, utterance)
+    app._wakeword.process_recording(str(wav_path), True, utterance)
 
     assert saved[0][0]["wav_leading_silence_ms"] == 0
     assert saved[0][1] == "followup"
@@ -484,6 +494,7 @@ def test_backchannel_block_reasons(monkeypatch):
     app = _app(monkeypatch)
     assert app._backchannel_block_reason() == "dry_run"
     app._settings = Settings(**{**app._settings.__dict__, "dry_run": False})
+    app._wakeword = app._create_wakeword_flow(app._settings)
     app._audio.is_held = True
     assert app._backchannel_block_reason() == "他アプリの音声を優先して保留中"
 

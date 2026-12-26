@@ -12,10 +12,10 @@ from argos.config.agent_slot import AgentSlot
 from argos.config.loading import load_settings
 from argos.config.settings import Settings
 from argos.services.agent.background.answers import BackgroundAnswers
+from argos.services.agent.client import create_provider_client
 from argos.services.agent.tmux.claude_client import ClaudeTmuxClient, claude_command
 from argos.services.agent.tmux.claude_events import record_event
 from argos.services.agent.tmux.claude_session import ClaudeTmuxState
-from argos.services.agent.client import create_provider_client
 
 
 @pytest.fixture

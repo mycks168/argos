@@ -10,9 +10,9 @@ from test_tmux_wakeup_live import PROMPT
 
 from argos.config.agent_slot import AgentSlot
 from argos.config.loading import load_settings
+from argos.services.agent.runner.job_store import AgentJobStore
 from argos.services.agent.tmux.claude_client import ClaudeTmuxClient
 from argos.services.agent.tmux.claude_session import run_tmux
-from argos.services.agent.runner.job_store import AgentJobStore
 from argos.services.agent.tmux.reply_collector import TmuxReplyCollector
 
 COLLECTION_TIMEOUT_SECONDS = 90

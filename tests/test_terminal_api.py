@@ -1064,7 +1064,7 @@ def test_app_marks_mothership_on_ptt_wakeword_and_previous_slot(monkeypatch):
     """母艦のPTT・ウェイクワード・前スロットの操作で、鳴らす先を母艦へ戻す。"""
     _patch_app(monkeypatch)
     app = ArgosApp(_settings())
-    for operate in (app._on_ptt_press, app._on_wakeword_detected, app._on_previous_slot):
+    for operate in (app._on_ptt_press, app._wakeword.on_detected, app._on_previous_slot):
         app._speech_route.use_terminal()
         operate()
         assert app._speech_route.is_terminal() is False

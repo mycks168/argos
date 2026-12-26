@@ -12,7 +12,6 @@ import signal
 import tempfile
 import threading
 import time
-import wave
 from collections import OrderedDict
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from contextlib import nullcontext
@@ -65,6 +64,7 @@ from argos.core.app_components import (
 )
 from argos.core.auth_coordinator import AuthChecks, AuthCoordinator, AuthOutputs
 from argos.core.backchannel_player import BackchannelPlayer, BackchannelVoice
+from argos.core.input_handlers import InputActions, ProfileInputs, VolumeSaveDebouncer
 from argos.core.notice_speaker import (
     BUSY_STATUS_CODES,
     CONVERSATION_STATUS_CODES,
@@ -95,10 +95,12 @@ from argos.core.terminal_stream_turn import (
     TurnEvent,
 )
 from argos.core.terminal_turn_ids import TerminalTurnIds
+from argos.core.utterance_flags import UtteranceFlags
+from argos.core.wakeword_flow import WakewordFlow, WakewordHooks, WakewordParts
 from argos.hardware.bluetooth_media import BluetoothMediaInput, MediaButtonHandlers
 from argos.hardware.button import ButtonPtt, PttHandlers
 from argos.hardware.gpio import GpioPttInput
-from argos.hardware.input_profiles import ProfileInput, matches_device
+from argos.hardware.input_profiles import matches_device
 from argos.hardware.recording import (
     STT_LEADING_SILENCE_SECONDS,
     check_audio_level,
@@ -137,28 +139,6 @@ from argos.services.startup import build_alarm_sound, build_startup_chime
 from argos.services.stt.debug_recording import save_debug_recording
 from argos.services.stt.stream import SttStreamUtterance
 from argos.services.tts.filter import TtsFilterClient
-from argos.services.wakeword import (
-    WakeWordListener,
-    save_false_positive_candidate,
-    save_positive_candidate,
-)
-from argos.services.wakeword.addressing import (
-    last_conversation_turn,
-)
-from argos.services.wakeword.listener_settings import (
-    SAMPLE_RATE as WAKEWORD_SAMPLE_RATE,
-)
-from argos.services.wakeword.listener_settings import (
-    SpeechEndpoint,
-    UtteranceRecording,
-    WakeWordCallbacks,
-    WakeWordDetection,
-    WakeWordInput,
-)
-from argos.services.wakeword.verification import (
-    RejectedUtterance,
-    check_wakeword_utterance,
-)
 
 log = logging.getLogger(__name__)
 
@@ -378,25 +358,64 @@ class ArgosApp:
     def _init_runtime_state(self, settings: Settings) -> None:
         """動いている間に変わる状態（スレッド・ウェイクワードの印・入力機器）を初期値にする。"""
         self._microphone_enabled = True
+        self._flags = UtteranceFlags()
         self._pending_speech_thread: threading.Thread | None = None
         self._monitors: list[PeriodicMonitor] = []
         self._worker: threading.Thread | None = None
-        self._wakeword_listener: WakeWordListener | None = None
-        self._wakeword_recording = threading.Event()
-        self._wakeword_ptt_hold = threading.Event()
-        # 呼びかけを文字起こしで確かめるまでの間。誤検知で相槌を鳴らさないよう、この間は鳴らさない。
-        self._wakeword_awaiting_verification = threading.Event()
-        # ウェイクワードの録音中にPTTが押されたか。押したなら話す意思がはっきりしているので確かめない。
-        self._wakeword_confirmed_by_ptt = threading.Event()
         self._gpio: GpioPttInput | None = None
         self._bluetooth_media: BluetoothMediaInput | None = None
-        self._profile_inputs: list[ProfileInput] = []
-        self._profile_buttons: dict[str, ButtonPtt] = {}
-        self._input_recording_owner: str | None = None
         self._input_profiles = input_profiles_with_legacy_knob(settings)
+        self._profile_inputs = ProfileInputs(
+            InputActions(
+                press=self._on_ptt_press,
+                release=self._on_ptt_release,
+                cancel=self._on_cancel,
+                next_slot=self._on_double_click,
+                previous_slot=self._on_previous_slot,
+                change_volume=self._on_knob_volume,
+                is_recording=self._is_ptt_recording,
+                is_auth_locked=self._is_auth_locked,
+            ),
+            settings.ptt.double_click,
+        )
         # ノブで回した音量は、回し終わってからまとめて保存し、書き込み回数を減らす。
-        self._volume_save_timer: threading.Timer | None = None
-        self._volume_save_lock = threading.Lock()
+        self._volume_saver = VolumeSaveDebouncer(self._save_audio_state)
+        self._wakeword = self._create_wakeword_flow(settings)
+
+    def _create_wakeword_flow(self, settings: Settings) -> WakewordFlow:
+        """ウェイクワードの検知から会話へ渡すまでの流れを作る。"""
+        parts = WakewordParts(
+            dashboard=self._dashboard_state,
+            status=self._status,
+            speech=self._speech,
+            audio=self._audio,
+            recorder=self._recorder,
+            speech_route=self._speech_route,
+            auth=self._auth_coord,
+            judge=self._addressing_judge,
+        )
+        hooks = WakewordHooks(
+            is_microphone_enabled=self._is_microphone_enabled,
+            is_auth_locked=self._is_auth_locked,
+            cancel_active_audio=self._cancel_active_audio,
+            open_utterance_stream=self._open_utterance_stream,
+            take_utterance_stream=self._take_utterance_stream,
+            on_recording_audio=self._on_wakeword_recording_audio if self._stt_stream is not None else None,
+            transcribe=self._transcribe_recording,
+            handle_transcript=self._handle_transcript,
+            greet=self._greet_on_interaction,
+            report_error=self._report_error,
+            remove_recording_file=self._remove_recording_file,
+            save_stream_debug=self._save_stream_debug_recording,
+            set_ready_or_locked=self._set_ready_or_locked,
+            start_worker=self._start_worker,
+        )
+        return WakewordFlow(settings, parts, hooks, self._flags, self._shutdown)
+
+    def _start_worker(self, target: Callable[[], None]) -> None:
+        """発話の処理を、別のスレッドで始める。"""
+        self._worker = threading.Thread(target=target, daemon=True)
+        self._worker.start()
 
     def _create_dashboard_server(self, settings: Settings) -> DashboardServer | None:
         """設定に応じてHDMIダッシュボードサーバーを作成する。"""
@@ -443,8 +462,8 @@ class ArgosApp:
                 should_ignore_device=lambda path: matches_device(path, self._input_profiles),
             )
         if not self._settings.dry_run:
-            self._start_profile_inputs()
-        self._start_wakeword_listener()
+            self._profile_inputs.start(self._input_profiles, self._shutdown)
+        self._wakeword.start(self._audio_input_stream)
         self._prewarm_backchannel()
         self._auth_coord.announce_required()
         self._auth_coord.start_status_monitor()
@@ -562,20 +581,19 @@ class ArgosApp:
     def _on_ptt_press(self) -> None:
         """PTT 押下時に録音を開始する。"""
         self._speech_route.use_mothership()
-        self._input_recording_owner = None
+        self._profile_inputs.recording_owner = None
         if not self._is_microphone_enabled():
             # マイクOFFでも録音・認証はしないが、スクリーンセーバーだけは解除する。
             log.info("マイクOFFのためPTT押下を無視します（画面のみ起こす）")
             self._dashboard_state.wake_display()
             return
         log.info("PTT ON: 録音開始")
-        if self._wakeword_listener is not None:
-            self._wakeword_listener.disarm_followup()
-        if self._wakeword_recording.is_set():
+        self._wakeword.disarm_followup()
+        if self._flags.wakeword_recording.is_set():
             log.info("ウェイクワード録音中のPTT押下を発話継続として扱います")
-            self._wakeword_ptt_hold.set()
-            self._wakeword_confirmed_by_ptt.set()
-            self._wakeword_awaiting_verification.clear()
+            self._flags.ptt_hold.set()
+            self._flags.confirmed_by_ptt.set()
+            self._flags.awaiting_verification.clear()
             generation = self._cancel_active_audio()
             if self._is_auth_locked():
                 self._status.set(generation, "auth_listening")
@@ -601,17 +619,16 @@ class ArgosApp:
             log.info("マイクOFFのためPTT解放を無視します")
             return
         log.info("PTT OFF: 録音停止と処理開始")
-        if self._wakeword_ptt_hold.is_set():
+        if self._flags.ptt_hold.is_set():
             log.info("ウェイクワード録音のPTT継続を解除します")
-            self._wakeword_ptt_hold.clear()
+            self._flags.ptt_hold.clear()
             return
         generation = self._status.current_generation()
         if self._is_auth_locked():
             self._status.set(generation, "authenticating")
         else:
             self._status.set(generation, "transcribing")
-        self._worker = threading.Thread(target=self._process_recording, daemon=True)
-        self._worker.start()
+        self._start_worker(self._process_recording)
 
     def _on_double_click(self) -> None:
         """ダブルクリックでエージェントスロットを切り替える。"""
@@ -664,393 +681,22 @@ class ArgosApp:
 
     def _is_ptt_recording(self) -> bool:
         """PTTの録音中、またはウェイクワード録音をPTTで継続中ならTrueを返す。"""
-        return bool(self._recorder.is_recording or self._wakeword_ptt_hold.is_set())
-
-    def _start_profile_inputs(self) -> None:
-        """製品ID別の設定で、USB・Bluetooth共通の入力監視を起動する。"""
-        for profile in self._input_profiles:
-            identity = profile.id
-            self._profile_buttons[identity] = ButtonPtt(
-                PttHandlers(
-                    on_press=lambda identity=identity: self._profile_record(identity, True),
-                    on_release=lambda identity=identity: self._profile_record(identity, False),
-                    on_double_click=self._on_double_click,
-                    on_cancel=lambda identity=identity: self._cancel_profile_record(identity),
-                ),
-                should_record_short_press=self._is_auth_locked,
-                timing=self._settings.ptt.double_click,
-            )
-            profile_input = ProfileInput(
-                profile,
-                lambda action, value, amount, identity=identity: self._on_profile_action(identity, action, value, amount),
-                lambda identity=identity: self._profile_disconnected(identity),
-                self._shutdown,
-            )
-            profile_input.start()
-            self._profile_inputs.append(profile_input)
-
-    def _profile_record(self, identity: str, pressed: bool) -> None:
-        """別機器で始めた録音を奪わず、所有する機器だけが停止・送信する。"""
-        if pressed:
-            if self._is_ptt_recording():
-                return
-            self._on_ptt_press()
-            if self._is_ptt_recording():
-                self._input_recording_owner = identity
-        elif self._input_recording_owner == identity:
-            self._input_recording_owner = None
-            self._on_ptt_release()
-
-    def _cancel_profile_record(self, identity: str) -> None:
-        """その機器で始めた録音だけを取り消す。"""
-        if self._input_recording_owner == identity:
-            self._input_recording_owner = None
-            self._on_cancel()
-
-    def _profile_disconnected(self, identity: str) -> None:
-        """切断時はPTTタイマーと、その機器の録音を取り消す。"""
-        self._profile_buttons[identity].cancel()
-        self._cancel_profile_record(identity)
-
-    def _on_profile_action(self, identity: str, action: str, value: int, amount: int) -> None:
-        """入力方式によらない共通操作を、既存のアプリ機能へ渡す。"""
-        if action == "ptt":
-            button = self._profile_buttons[identity]
-            (button.handle_press if value else button.handle_release)()
-        elif action == "record_toggle":
-            self._profile_record(identity, not self._is_ptt_recording())
-        elif action in {"volume_up", "volume_down"}:
-            self._on_knob_volume(amount if action == "volume_up" else -amount)
-        elif action == "slot_next":
-            self._on_double_click()
-        elif action == "slot_previous":
-            self._on_previous_slot()
-        elif action == "cancel":
-            self._on_cancel()
-
-    def _on_knob_toggle(self) -> None:
-        """ノブの押し込みごとに、録音の開始と停止・送信を切り替える。"""
-        if self._is_ptt_recording():
-            self._on_ptt_release()
-        else:
-            self._on_ptt_press()
-
-    def _on_knob_disconnect(self) -> None:
-        """ノブが抜かれたら、ノブで始めた可能性のある録音を破棄する。"""
-        if self._recorder.is_recording:
-            self._on_cancel()
+        return bool(self._recorder.is_recording or self._flags.ptt_hold.is_set())
 
     def _on_knob_volume(self, delta: int) -> None:
         """ノブの回転でARGOSの読み上げ音量を上げ下げする。"""
         volume = self._audio.set_volume(self._audio.volume + delta)
         self._dashboard_state.set_audio_volume(volume)
-        with self._volume_save_lock:
-            if self._volume_save_timer is not None:
-                self._volume_save_timer.cancel()
-            self._volume_save_timer = threading.Timer(1.0, self._save_audio_state)
-            self._volume_save_timer.daemon = True
-            self._volume_save_timer.start()
+        self._volume_saver.schedule()
 
     def _on_cancel(self) -> None:
         """処理中の音声入出力をキャンセルする。"""
-        self._input_recording_owner = None
+        self._profile_inputs.recording_owner = None
         log.info("キャンセル要求: 録音破棄と再生停止")
         self._recorder.cancel()
         self._discard_utterance_stream()
         self._cancel_active_audio()
         self._set_ready_or_locked()
-
-    def _start_wakeword_listener(self) -> None:
-        """設定されていればLiveKitウェイクワード監視を開始する。"""
-        if not self._settings.wakeword.enabled or self._settings.dry_run:
-            return
-        try:
-            wakeword = self._settings.wakeword
-            self._wakeword_listener = WakeWordListener(
-                WakeWordInput(
-                    devices=self._settings.audio.input_devices or (self._settings.audio.input_device,),
-                    capture_sample_rate=wakeword.capture_sample_rate,
-                    audio_source=self._audio_input_stream,
-                ),
-                WakeWordDetection(
-                    model_dir=wakeword.model_dir,
-                    threshold=wakeword.threshold,
-                    listen_mode=self._settings.listen_mode,
-                    interval_seconds=wakeword.interval_seconds,
-                    chunk_ms=wakeword.chunk_ms,
-                    min_actual_seconds=wakeword.min_actual_seconds,
-                    score_log_path=wakeword.score_log_path,
-                    embedding_hef_path=wakeword.embedding_hef,
-                ),
-                WakeWordCallbacks(
-                    on_recording_ready=self._on_wakeword_recording_ready,
-                    on_detected=self._on_wakeword_detected,
-                    on_followup_expired=self._on_wakeword_followup_expired,
-                    should_continue_recording=self._should_continue_wakeword_recording,
-                    on_recording_audio=self._on_wakeword_recording_audio if self._stt_stream is not None else None,
-                ),
-                UtteranceRecording(
-                    min_seconds=wakeword.record_min_seconds,
-                    max_seconds=wakeword.record_max_seconds,
-                    silence_seconds=wakeword.record_silence_seconds,
-                    pre_roll_seconds=wakeword.pre_roll_seconds,
-                    silence_rms_threshold=self._settings.silence_rms_threshold,
-                    followup_seconds=wakeword.followup_seconds,
-                ),
-                SpeechEndpoint(
-                    mode=wakeword.endpoint_mode,
-                    vad_model_path=wakeword.vad_model_path,
-                    vad_threshold=wakeword.vad_threshold,
-                    vad_start_seconds=wakeword.vad_start_seconds,
-                    vad_min_silence_seconds=wakeword.vad_min_silence_seconds,
-                    vad_check_seconds=wakeword.vad_check_seconds,
-                ),
-            )
-            self._wakeword_listener.start()
-            label = "VAD常時受付" if self._settings.listen_mode == "vad" else "ウェイクワード監視"
-            self._dashboard_state.add_notification("音声入力", f"{label}を開始しました。", source="ARGOS")
-        except Exception as exc:
-            log.exception("ウェイクワード監視を開始できません")
-            self._report_error("ウェイクワード", exc)
-
-    def _on_wakeword_detected(self, followup: bool = False) -> bool:
-        """ウェイクワード検知時に画面状態と音声出力を録音向けへ切り替える。
-
-        followup=True は追いかけ受付窓の中でウェイクワード無しに検知した発話を表す。
-        この場合は継続受付状態からの遷移を許し、TTS直後のクールダウンも無視する。
-        """
-        if self._shutdown.is_set():
-            return False
-        self._speech_route.use_mothership()
-        if not self._is_microphone_enabled():
-            log.info("マイクOFFのためウェイクワード検知を無視します")
-            return False
-        if self._recorder.is_recording:
-            log.info("PTT録音中のためウェイクワード検知を無視します")
-            return False
-        # バージイン: AEC前提でTTS読み上げ中でも割り込みを許可する（追いかけ受付は対象外）。
-        bargein = self._settings.wakeword.bargein_enabled and not followup
-        acceptable_status = ["ready", "locked"]
-        if followup:
-            acceptable_status.append("followup")
-        if bargein:
-            acceptable_status.append("speaking")
-        status_code = self._dashboard_state.snapshot().get("status", {}).get("code")
-        if status_code not in acceptable_status:
-            log.info("受付可能状態ではないためウェイクワード検知を無視します: status=%s", status_code)
-            return False
-        if getattr(self._audio, "is_playing", False) or status_code == "speaking":
-            if not bargein:
-                log.info("読み上げ中のためウェイクワード検知を無視します")
-                return False
-            if self._speech.is_speaking_wakeword():
-                log.info("自己ウェイクワード読み上げ中のためバージインを抑止します")
-                return False
-            log.info("バージイン: 読み上げを止めて録音へ切り替えます")
-        if not followup and not bargein and self._speech.is_tts_cooldown_active():
-            log.info("読み上げ直後のためウェイクワード検知を無視します")
-            return False
-        log.info("追いかけ受付の発話を受け取りました" if followup else "ウェイクワード検知を受け取りました")
-        self._wakeword_recording.set()
-        self._wakeword_ptt_hold.clear()
-        self._wakeword_confirmed_by_ptt.clear()
-        if followup or self._settings.wakeword.verify == "off":
-            self._wakeword_awaiting_verification.clear()
-        else:
-            self._wakeword_awaiting_verification.set()
-        generation = self._cancel_active_audio()
-        if self._is_auth_locked():
-            self._status.set(generation, "auth_listening")
-        else:
-            self._status.set(generation, "listening")
-        self._open_utterance_stream(WAKEWORD_SAMPLE_RATE)
-        return True
-
-    def _on_wakeword_recording_ready(self, wav_path: str, followup: bool = False) -> None:
-        """ウェイクワード後に録音されたWAVを処理スレッドへ渡す。"""
-        self._wakeword_recording.clear()
-        self._wakeword_ptt_hold.clear()
-        stream = self._take_utterance_stream()
-        if self._shutdown.is_set() or not self._is_microphone_enabled():
-            if stream is not None:
-                stream.close()
-            self._wakeword_awaiting_verification.clear()
-            self._remove_recording_file(wav_path)
-            return
-        generation = self._status.current_generation()
-        if self._is_auth_locked():
-            self._status.set(generation, "authenticating")
-        else:
-            self._status.set(generation, "transcribing")
-        self._worker = threading.Thread(
-            target=self._process_wakeword_recording, args=(wav_path, followup, stream), daemon=True
-        )
-        self._worker.start()
-
-    def _on_wakeword_followup_expired(self) -> None:
-        """追いかけ受付窓が無音のまま締め切られたら通常の待機表示へ戻す。"""
-        if self._shutdown.is_set():
-            return
-        if self._dashboard_state.status_code() == "followup":
-            self._set_ready_or_locked()
-
-    def _arm_followup_window(self) -> None:
-        """応答のTTS後、認証済みなら追いかけ受付窓を開いて継続受付表示にする。"""
-        if self._wakeword_listener is None or self._settings.wakeword.followup_seconds <= 0:
-            return
-        if self._shutdown.is_set() or not self._is_microphone_enabled() or self._is_auth_locked():
-            return
-        # 直後に別の録音が始まっていたら継続受付窓は開かない
-        if self._recorder.is_recording or self._wakeword_recording.is_set():
-            return
-        self._wakeword_listener.arm_followup()
-        self._status.set(self._status.current_generation(), "followup")
-
-    def _process_wakeword_recording(
-        self, wav_path: str, followup: bool = False, stream: SttStreamUtterance | None = None
-    ) -> None:
-        """ウェイクワード検知後のWAVをSTT、LLMエージェント、TTSの順に処理する。
-
-        stream はストリーミングで送った同じ発話。あればその文字起こしと最初の返事を使う。
-        """
-        token = self._status.current_generation()
-        handled = False
-        try:
-            level = check_audio_level(wav_path)
-            log.info("ウェイクワード後録音音量: RMS=%.1f", level)
-            try:
-                transcript = self._transcribe_recording(wav_path, stream)
-            except Exception as exc:
-                log.exception("ウェイクワード後の文字起こしに失敗しました")
-                self._report_error("文字起こし", exc)
-                return
-            if not transcript:
-                log.info("ウェイクワード後の文字起こし結果が空でした: wav=%s RMS=%.1f", wav_path, level)
-                # ロック中なら無言でも顔認証で解除を試す（PTT短押し想定）。
-                if self._is_auth_locked():
-                    self._auth_coord.ensure_authenticated("", token)
-                    return
-                if not followup:
-                    self._save_wakeword_false_positive(wav_path, "stt_empty", level)
-                self._dashboard_state.add_error_notification("文字起こし", "音声を認識できませんでした。")
-                return
-            # 追いかけ受付ではウェイクワードを言っていないため、呼びかけの確かめと除去は行わない
-            if not followup:
-                verify_mode = "off" if self._wakeword_confirmed_by_ptt.is_set() else self._settings.wakeword.verify
-                checked = check_wakeword_utterance(transcript, self._settings.wakeword.aliases, verify_mode)
-                if isinstance(checked, RejectedUtterance):
-                    self._reject_wakeword_utterance(wav_path, checked.reason, level)
-                    return
-                if checked.is_verified:
-                    # 話題に出しただけの「アルゴス」も、音としては本物の呼びかけなので正例にする
-                    log.info("文字起こしで呼びかけを確かめました: near_sound=%s", checked.is_near_sound)
-                    self._save_wakeword_positive(wav_path)
-                if verify_mode == "intent" and not self._is_addressed_to_argos(checked.transcript):
-                    log.info("ARGOSへの話しかけではないため、ウェイクワードの検知を破棄します")
-                    return
-                transcript = checked.text
-            elif self._settings.wakeword.verify == "intent" and not self._continues_conversation(transcript):
-                # 応答のあとに家族へ返した言葉を、依頼として拾わない。呼びかけを含まないので候補にもしない
-                log.info("追いかけ受付の発話はARGOSとの会話の続きではないため破棄します")
-                return
-            if self._auth_coord.ensure_authenticated(transcript, token):
-                self._greet_on_interaction()
-                self._handle_transcript(transcript, stream)
-                handled = True
-        except Exception as exc:
-            log.exception("ウェイクワード後の音声処理に失敗しました")
-            self._report_error("録音", exc)
-            self._speech.speak_status(f"処理に失敗しました。{exc}")
-        finally:
-            if stream is not None:
-                stream.close()
-                self._save_stream_debug_recording(wav_path, stream, "followup" if followup else "wakeword")
-            self._wakeword_recording.clear()
-            self._wakeword_ptt_hold.clear()
-            self._wakeword_awaiting_verification.clear()
-            self._remove_recording_file(wav_path)
-            self._status.finish(token)
-        # 応答が完了したら、次の発話を待つ追いかけ受付窓を開く（継続会話）
-        if handled:
-            self._arm_followup_window()
-
-    def _is_addressed_to_argos(self, transcript: str) -> bool:
-        """発話がARGOSへの話しかけかを判定する。判定できなかったときは受け付ける。
-
-        判定のLLMが止まっていても、呼びかけには応答できるようにするため。
-        """
-        if self._addressing_judge is None:
-            return True
-        decision = self._addressing_judge.judge(transcript)
-        log.info(
-            "話しかけの判定: addressed=%s reason=%s elapsed=%.0fms",
-            decision.is_addressed,
-            decision.reason,
-            decision.elapsed_ms,
-        )
-        return decision.is_addressed is not False
-
-    def _continues_conversation(self, transcript: str) -> bool:
-        """応答直後の発話が、直前のやりとりの続きかを判定する。判定できなかったときは受け付ける。"""
-        if self._addressing_judge is None:
-            return True
-        previous = last_conversation_turn(self._dashboard_state.snapshot()["messages"])
-        if previous is None:
-            return True
-        decision = self._addressing_judge.judge_followup(previous, transcript)
-        log.info(
-            "会話の続きの判定: continues=%s reason=%s elapsed=%.0fms",
-            decision.is_addressed,
-            decision.reason,
-            decision.elapsed_ms,
-        )
-        return decision.is_addressed is not False
-
-    def _reject_wakeword_utterance(self, wav_path: str, reason: str, rms: float) -> None:
-        """呼びかけを確かめられなかった発話を破棄し、誤検知の候補として残す。
-
-        呼びかけが無いときは、テレビや会話への誤反応なので、読み上げも通知もせずに待機へ戻す。
-        """
-        # 文字起こしの本文は家族や仕事の会話を含むため、ログに出さない
-        log.info("ウェイクワードの検知を破棄します: reason=%s RMS=%.1f", reason, rms)
-        self._save_wakeword_false_positive(wav_path, reason, rms)
-        if reason == "wakeword_only":
-            self._dashboard_state.add_error_notification("文字起こし", "呼びかけ以外の音声を認識できませんでした。")
-
-    def _save_wakeword_false_positive(self, wav_path: str, reason: str, rms: float) -> None:
-        """破棄したウェイクワード録音を再学習候補として退避する。"""
-        if not self._settings.wakeword.false_positive_capture:
-            return
-        try:
-            saved_dir = save_false_positive_candidate(
-                wav_path,
-                self._settings.wakeword.false_positive_dir,
-                reason=reason,
-                rms=rms,
-            )
-            log.info("ウェイクワード誤検知候補を保存しました: %s", saved_dir)
-        except (OSError, ValueError) as exc:
-            log.warning("ウェイクワード誤検知候補を保存できませんでした: %s", exc)
-
-    def _save_wakeword_positive(self, wav_path: str) -> None:
-        """呼びかけと確かめた録音の検知直前の音声を、正例の候補として退避する。"""
-        if not self._settings.wakeword.positive_capture:
-            return
-        listener = self._wakeword_listener
-        try:
-            saved_dir = save_positive_candidate(
-                wav_path,
-                self._settings.wakeword.false_positive_dir,
-                pre_roll_seconds=self._settings.wakeword.pre_roll_seconds,
-                score=listener.last_detected_score if listener is not None else None,
-            )
-            log.info("ウェイクワード正例候補を保存しました: %s", saved_dir)
-        except (OSError, ValueError, EOFError, wave.Error) as exc:
-            log.warning("ウェイクワード正例候補を保存できませんでした: %s", exc)
-
-    def _should_continue_wakeword_recording(self) -> bool:
-        """PTT押下でウェイクワード後録音を継続するか返す。"""
-        return self._wakeword_ptt_hold.is_set()
 
     def _cancel_active_audio(self) -> int:
         """再生中と未再生の読み上げチャンクを無効化し、新しい世代を返す。"""
@@ -1691,8 +1337,7 @@ class ArgosApp:
                 self._remove_recording_file(wav_path)
             self._button.mark_idle()
             self._bluetooth_button.mark_idle()
-            for button in self._profile_buttons.values():
-                button.mark_idle()
+            self._profile_inputs.mark_idle()
             self._status.finish(token)
 
     def _remove_recording_file(self, wav_path: str) -> None:
@@ -1784,7 +1429,7 @@ class ArgosApp:
             return "他アプリの音声を優先して保留中"
         if self._audio.is_playing:
             return "ほかの音を再生中"
-        if self._wakeword_awaiting_verification.is_set():
+        if self._flags.awaiting_verification.is_set():
             return "呼びかけを確かめる前"
         status = self._dashboard_state.status_code()
         if status not in ("listening", "auth_listening"):
@@ -2083,8 +1728,8 @@ class ArgosApp:
         if not enabled:
             self._recorder.cancel()
             self._discard_utterance_stream()
-            self._wakeword_recording.clear()
-            self._wakeword_ptt_hold.clear()
+            self._flags.wakeword_recording.clear()
+            self._flags.ptt_hold.clear()
             self._set_ready_or_locked()
         self._dashboard_state.set_microphone_enabled(enabled)
         if changed:
@@ -2249,15 +1894,9 @@ class ArgosApp:
             self._greeting.mark_active()
         self._recorder.cancel()
         self._discard_utterance_stream()
-        with self._volume_save_lock:
-            pending_volume_save = self._volume_save_timer
-            self._volume_save_timer = None
-        if pending_volume_save is not None and pending_volume_save.is_alive():
-            # 保存待ちの音量を、終了前に書き込んでおく。
-            pending_volume_save.cancel()
-            self._save_audio_state()
-        if self._wakeword_listener is not None:
-            self._wakeword_listener.stop()
+        # 保存待ちの音量を、終了前に書き込んでおく。
+        self._volume_saver.flush()
+        self._wakeword.stop()
         if self._audio_input_stream is not None:
             self._audio_input_stream.stop()
         if self._audio_priority is not None:

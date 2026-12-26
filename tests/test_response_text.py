@@ -1,12 +1,12 @@
 """応答本文の引用除去と読み上げ整形を確認する。"""
 
-from argos.services.dashboard.state import DashboardState
 from argos.services.agent.response_text import (
     CitationStreamFilter,
     SpeechStreamFilter,
     strip_citations,
     text_for_speech,
 )
+from argos.services.dashboard.state import DashboardState
 
 
 def test_strip_citations_removes_multiple_source_marker() -> None:
