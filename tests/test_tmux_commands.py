@@ -15,6 +15,7 @@ from argos.services.agent.tmux.commands import (
     codex_hooks,
     interactive_command,
 )
+from argos.services.agent.voice_hint import ANTIGRAVITY_VOICE_AGENT, CODEX_VOICE_CONFIG
 
 
 def test_codex_command(tmp_path: Path) -> None:
@@ -64,6 +65,14 @@ def test_update_check_is_disabled_only_for_codex_startup(tmp_path: Path, provide
     if provider == "codex":
         assert command[command.index(override) - 1] == "--config"
         assert command.count(override) == 1
+    # 音声で話す指示は、Codex は設定で、Antigravity はエージェントで、Claude はシステム指示で起動時に渡す。
+    voice_arguments = {
+        "codex": ["--config", CODEX_VOICE_CONFIG],
+        "antigravity": ["--agent", ANTIGRAVITY_VOICE_AGENT],
+        "claude": ["--append-system-prompt"],
+    }[provider]
+    position = command.index(voice_arguments[0], command.index(voice_arguments[0]) + 1) if provider == "codex" else command.index(voice_arguments[0])
+    assert list(command[position:position + len(voice_arguments)]) == voice_arguments
 
 
 def test_agy_environment(tmp_path: Path) -> None:

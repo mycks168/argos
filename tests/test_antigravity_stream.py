@@ -235,8 +235,11 @@ def test_build_command_options(tmp_path: Path, fake_agy: Path) -> None:
     client = _client(tmp_path, fake_agy, _ProcessRegistry())
     client._settings = replace(client._settings, antigravity_skip_permissions=False, antigravity_sandbox=True, antigravity_extra_args=())
     assert client.build_command("") == [
-        str(fake_agy), "--sandbox", "--input-format", "stream-json", "--output-format", "stream-json", "--print=",
+        str(fake_agy), "--sandbox", "--agent", "argos-voice", "--input-format", "stream-json", "--output-format", "stream-json", "--print=",
     ]
+    # 利用者が追加の引数でエージェントを選んでいれば、ARGOS からは付けない。
+    client._settings = replace(client._settings, antigravity_extra_args=("--agent", "mine"))
+    assert client.build_command("")[2:4] == ["--agent", "mine"]
 
 
 def test_rejects_other_provider(tmp_path: Path) -> None:

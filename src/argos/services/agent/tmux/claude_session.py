@@ -20,7 +20,11 @@ from argos.services.agent.tmux.transport import (
     TmuxSlotIdentity,
     TmuxTransport,
 )
-from argos.services.agent.voice_hint import VOICE_SYSTEM_INSTRUCTION
+from argos.services.agent.voice_hint import (
+    CODEX_VOICE_CONFIG,
+    VOICE_SYSTEM_INSTRUCTION,
+    ensure_antigravity_voice_agent,
+)
 
 QUESTION_INSTRUCTION = (
     "ユーザーへの確認や質問は通常の文章で返してください。"
@@ -235,10 +239,11 @@ class ClaudeTmuxSession:
             resume = ("resume", resume_id) if resume_id else ()
             # 常駐端末を更新案内で止めず、CLI更新は運用側で行う。
             return (*self._spec.command, *resume, "--config", "check_for_update_on_startup=false",
-                    *codex_hooks(self.directory, session_id), bootstrap), ()
+                    "--config", CODEX_VOICE_CONFIG, *codex_hooks(self.directory, session_id), bootstrap), ()
         if self._spec.provider == "antigravity":
             resume = ("--conversation", resume_id) if resume_id else ()
-            return ((*self._spec.command, *resume, "--prompt-interactive", bootstrap),
+            agent = ("--agent", ensure_antigravity_voice_agent())
+            return ((*self._spec.command, *resume, *agent, "--prompt-interactive", bootstrap),
                     agy_environment(self.directory, session_id, self._spec.cwd))
         hook_command = shlex.join([
             sys.executable, "-m", "argos.tools.claude_tmux_hook", str(self.journal_path),

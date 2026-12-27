@@ -82,15 +82,12 @@ class AgentProgressAnnouncer:
         self._start_phrases = phrases.start or DEFAULT_AGENT_PROGRESS_START_PHRASES
         self._wait_phrases = phrases.wait or DEFAULT_AGENT_PROGRESS_WAIT_PHRASES
         self._first_reply = opening.first_reply
-        # 開始メッセージに最初の返事を使ったか。使ったときは、エージェントへ補足を付ける。
-        self.used_first_reply = False
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
     def start(self) -> None:
         """開始メッセージを読み上げ、待機通知スレッドを起動する。"""
         phrase = self._take_first_reply()
-        self.used_first_reply = bool(phrase)
         if not phrase:
             phrase = select_progress_start_phrase(
                 self._user_text,

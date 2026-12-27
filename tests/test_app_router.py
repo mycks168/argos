@@ -13,7 +13,6 @@ from argos.core.agent_prompt import format_local_turns, relative_time
 from argos.core.app import ArgosApp
 from argos.router.fast_router import RouteDecision
 from argos.router.tool_spec import ToolError, ToolResult, ToolSpec
-from argos.services.agent.voice_hint import voice_prompt
 
 
 class FakeRouter:
@@ -102,9 +101,9 @@ def test_local_turns_are_prepended_to_next_agent_request(monkeypatch):
     first, second = app._agent.asked
     assert first.startswith("（前の会話：\n- ")
     assert "利用者「地図拡大して」 ARGOS「地図を拡大したよ。」" in first
-    assert first.endswith("）\n" + voice_prompt("さっきの続きだけど", has_first_reply=False))
+    assert first.endswith("）\nさっきの続きだけど")
     assert "振り分け" not in first  # エージェントには振り分けのことを言わない
-    assert second == voice_prompt("もう一つ", has_first_reply=False)
+    assert second == "もう一つ"
 
 
 def test_local_turns_are_limited(monkeypatch):
@@ -119,7 +118,7 @@ def test_local_turns_are_limited(monkeypatch):
     app._voice_turn.handle_text("拡大")
     app._fast_router.decision = RouteDecision(None)
     app._voice_turn.handle_text("質問")
-    assert app._agent.asked == [voice_prompt("質問", has_first_reply=False)]
+    assert app._agent.asked == ["質問"]
 
 
 def test_failures_fall_back_to_agent_unchanged(monkeypatch):
@@ -135,7 +134,7 @@ def test_failures_fall_back_to_agent_unchanged(monkeypatch):
     for router, registry in cases:
         app = _app(monkeypatch, router, registry)
         app._voice_turn.handle_text("地図拡大して")
-        assert app._agent.asked == [voice_prompt("地図拡大して", has_first_reply=False)]
+        assert app._agent.asked == ["地図拡大して"]
         # ダッシュボードの発話は1回だけ（振り分けの分と二重にしない）。
         assert _messages(app, "user") == ["地図拡大して"]
 
@@ -151,7 +150,7 @@ def test_shadow_mode_only_logs(monkeypatch, caplog):
         for thread in threading.enumerate():
             if thread.name == "router-shadow":
                 thread.join(2)
-    assert app._agent.asked == [voice_prompt("地図拡大して", has_first_reply=False)]
+    assert app._agent.asked == ["地図拡大して"]
     assert registry.ran == []
     assert any("振り分け（様子見）" in record.message and "map_zoom" in record.message for record in caplog.records)
 

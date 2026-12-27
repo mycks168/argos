@@ -5,6 +5,7 @@ from argos.config.agent_slot import AgentSlot
 from argos.config.settings import Settings
 from argos.services.agent.providers.claude.cli import ClaudeCliClient
 from argos.services.agent.session_store import slot_key as session_slot_key
+from argos.services.agent.voice_hint import VOICE_SYSTEM_INSTRUCTION
 
 
 def _settings(tmp_path: Path) -> Settings:
@@ -153,6 +154,9 @@ def test_claude_uses_slot_command_and_extra_args(monkeypatch, tmp_path):
     assert ClaudeCliClient(settings).ask("確認") == "完了"
     assert calls[0][0] == "claude-ollama"
     assert calls[0][calls[0].index("--mcp-config") + 1] == "/tmp/searxng.json"
+    # 音声で話す指示は、呼び出しのたびにシステム指示として渡す（依頼の文には混ぜない）。
+    assert calls[0][calls[0].index("--append-system-prompt") + 1] == VOICE_SYSTEM_INSTRUCTION
+    assert calls[0][-1] == "確認"
 
 
 def test_claude_uses_result_when_stream_has_no_text(monkeypatch, tmp_path):

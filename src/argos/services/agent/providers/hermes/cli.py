@@ -21,6 +21,7 @@ from argos.config.settings import (
 )
 from argos.services.agent.session_store import SlotSessionStore, slot_key
 from argos.services.agent.slot_conversations import SlotConversationClient
+from argos.services.agent.voice_hint import hermes_prompt
 
 log = logging.getLogger(__name__)
 SESSION_ID_PATTERN = re.compile(r"session[ _-]?id\s*[:=]\s*([A-Za-z0-9_.:-]+)", re.IGNORECASE)
@@ -104,7 +105,7 @@ class HermesCliClient(SlotConversationClient[HermesConversation]):
             resolve_agent_slot_command(self._settings, conversation.slot),
             "chat",
             "-q",
-            prompt,
+            hermes_prompt(prompt),
             "-Q",
             "--source",
             self._settings.hermes.source,
