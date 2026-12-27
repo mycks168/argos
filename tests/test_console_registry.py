@@ -103,6 +103,57 @@ def test_registry_single_observer_hides_pending_turn(registry: ConsoleRegistry, 
     registry.close()
 
 
+def test_registry_leaves_pending_turn_to_submitter(registry: ConsoleRegistry, monkeypatch: pytest.MonkeyPatch) -> None:
+    """文字を送った直後は、送った画面にだけ回収待ちを伝える。時間が過ぎるか回収が終われば、ほかの画面にも伝える。"""
+    terminal, client = Mock(), Mock()
+    terminal.is_closed = False
+    terminal.read.return_value = TerminalChunk(b"", 0, False)
+    client.has_pending_manual_turn.return_value = True
+    client.background_ids.return_value = ()
+    client.console_input.side_effect = lambda _target, write: write()
+    monkeypatch.setattr("argos.services.agent.console.registry.ClaudeTmuxClient", Mock(return_value=client))
+    monkeypatch.setattr("argos.services.agent.console.registry.TerminalPty", Mock(return_value=terminal))
+    monkeypatch.setattr("argos.services.agent.console.registry.run_tmux", Mock())
+    now = [100.0]
+    monkeypatch.setattr("argos.services.agent.console.registry.time.monotonic", lambda: now[0])
+    typing_screen = registry.execute(OpenConsole("試験", "claude", TerminalSize(90, 30)))
+    other_screen = registry.execute(OpenConsole("試験", "claude", TerminalSize(90, 30)))
+    assert isinstance(typing_screen, ConsoleOpened) and isinstance(other_screen, ConsoleOpened)
+
+    def has_pending(opened: ConsoleOpened) -> bool:
+        """その画面へ回収待ちを伝えるかを返す。"""
+        read = registry.execute(ReadConsole(opened.connection_id, 0))
+        assert isinstance(read, ConsoleRead)
+        return read.has_pending_turn
+
+    # tmux を直接操作したとき（どの画面も送っていない）は、どの画面にも伝える。
+    assert has_pending(typing_screen) and has_pending(other_screen)
+    # 打っている途中の文字では変えない。
+    registry.execute(WriteConsole(typing_screen.connection_id, b"x"))
+    assert has_pending(other_screen)
+
+    registry.execute(WriteConsole(typing_screen.connection_id, b"hi\r"))
+    assert has_pending(typing_screen)
+    assert not has_pending(other_screen)
+    now[0] += 10.0
+    assert has_pending(other_screen)
+
+    registry.execute(WriteConsole(typing_screen.connection_id, b"\r"))
+    with registry.observation("試験", "claude") as is_owner:
+        assert is_owner
+    assert has_pending(other_screen)
+
+    registry.execute(WriteConsole(typing_screen.connection_id, b"\r"))
+    registry.execute(CloseConsole(typing_screen.connection_id))
+    assert has_pending(other_screen)
+
+    # つないでいるスロットが分からない画面の送信は覚えない。
+    registry._connection_slots.pop(other_screen.connection_id)
+    registry.execute(WriteConsole(other_screen.connection_id, b"\r"))
+    assert registry._submitters == {}
+    registry.close()
+
+
 def test_registry_limits_and_modes(registry: ConsoleRegistry, monkeypatch: pytest.MonkeyPatch) -> None:
     """未定義・従来方式・接続上限を明示的に拒否する。"""
     with pytest.raises(ValueError):

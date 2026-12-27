@@ -14,7 +14,6 @@ from argos.core.agent_progress import (
     ProgressPhrases,
     ProgressTiming,
 )
-from argos.core.agent_prompt import voice_prompt
 from argos.core.app_components import UtteranceRecorder
 from argos.core.auth_coordinator import AuthCoordinator
 from argos.core.fast_route import FastRoute, LocalTurns
@@ -173,7 +172,7 @@ class VoiceTurn:
         announcer = self.start_agent_progress(text, runtime_slot_key(name, provider), first_reply)
         message_id = parts.dashboard.add_message("assistant", "", streaming=True)
         try:
-            self._speak_agent_response(self._prompt_for(text, announcer), (name, provider), announcer, message_id)
+            self._speak_agent_response(self._prompt_for(text), (name, provider), announcer, message_id)
         except RunnerSlotBusyError as exc:
             log.info("エージェントスロットが処理中です: %s", exc)
             parts.speech.speak_status("前の応答がまだ処理中だよ。少し待ってね。")
@@ -189,10 +188,9 @@ class VoiceTurn:
                 announcer.stop()
             parts.status.finish(generation)
 
-    def _prompt_for(self, text: str, announcer: AgentProgressAnnouncer | None) -> str:
-        """エージェントへ渡す依頼を作る。ダッシュボードと会話の記録には、補足のない元の発話を残す。"""
-        prompt = voice_prompt(text, has_first_reply=announcer is not None and announcer.used_first_reply)
-        return self._parts.local_turns.prefix(prompt)
+    def _prompt_for(self, text: str) -> str:
+        """エージェントへ渡す依頼を作る。ARGOS だけで済ませた会話があれば前に足す。"""
+        return self._parts.local_turns.prefix(text)
 
     def _speak_agent_response(
         self, prompt: str, slot: tuple[str, str], announcer: AgentProgressAnnouncer | None, message_id: str

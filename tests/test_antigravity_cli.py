@@ -159,6 +159,8 @@ def test_antigravity_ask_stream_saves_conversation(monkeypatch, tmp_path):
         "30s",
         "--model",
         "Gemini Test",
+        "--agent",
+        "argos-voice",
         "--output-format",
         "json",
         "--x",

@@ -32,6 +32,10 @@ from argos.services.agent.providers.antigravity.cli import (
     AntigravitySessionStore,
 )
 from argos.services.agent.session_store import slot_key
+from argos.services.agent.voice_hint import (
+    ensure_antigravity_voice_agent,
+    without_option,
+)
 
 log = logging.getLogger(__name__)
 
@@ -299,7 +303,10 @@ class AntigravityStreamClient:
             command.extend(["--model", model])
         if conversation_id:
             command.extend(["--conversation", conversation_id])
-        command.extend(_strip_io_args(resolve_agent_slot_extra_args(self._settings, self._slot)))
+        extra_args = _strip_io_args(resolve_agent_slot_extra_args(self._settings, self._slot))
+        if without_option(extra_args, "--agent"):
+            command.extend(["--agent", ensure_antigravity_voice_agent()])
+        command.extend(extra_args)
         command.extend(["--input-format", "stream-json", "--output-format", "stream-json", "--print="])
         return command
 

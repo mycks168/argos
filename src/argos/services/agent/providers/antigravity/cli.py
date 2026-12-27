@@ -21,6 +21,10 @@ from argos.config.settings import (
 )
 from argos.services.agent.session_store import SlotSessionStore, slot_key
 from argos.services.agent.slot_conversations import SlotConversationClient
+from argos.services.agent.voice_hint import (
+    ensure_antigravity_voice_agent,
+    without_option,
+)
 from argos.value_types.json_types import JsonObject
 
 log = logging.getLogger(__name__)
@@ -144,6 +148,8 @@ class AntigravityCliClient(SlotConversationClient[AntigravityConversation]):
         if self._settings.antigravity.continue_session and conversation.conversation_id:
             command.extend(["--conversation", conversation.conversation_id])
         extra_args = resolve_agent_slot_extra_args(self._settings, conversation.slot)
+        if without_option(extra_args, "--agent"):
+            command.extend(["--agent", ensure_antigravity_voice_agent()])
         if not any(arg == "--output-format" or arg.startswith("--output-format=") for arg in extra_args):
             command.extend(["--output-format", "json"])
         command.extend(extra_args)

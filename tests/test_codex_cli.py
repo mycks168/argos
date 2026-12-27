@@ -5,6 +5,7 @@ from argos.config.agent_slot import AgentSlot
 from argos.config.settings import Settings
 from argos.services.agent.providers.codex.cli import CodexCliClient
 from argos.services.agent.session_store import slot_key as session_slot_key
+from argos.services.agent.voice_hint import CODEX_VOICE_CONFIG
 
 
 def _settings(tmp_path, stream_mode="stream"):
@@ -116,9 +117,9 @@ def test_ask_starts_and_resumes(monkeypatch, tmp_path):
     assert client.ask("こんにちは") == "応答です"
     assert client.ask("続き") == "応答です"
 
-    assert calls[0][0][:2] == ["codex", "exec"]
+    assert calls[0][0][:4] == ["codex", "exec", "-c", CODEX_VOICE_CONFIG]
     assert "resume" not in calls[0][0]
-    assert calls[1][0][:3] == ["codex", "exec", "resume"]
+    assert calls[1][0][:5] == ["codex", "exec", "-c", CODEX_VOICE_CONFIG, "resume"]
     assert "--last" not in calls[1][0]
     assert "019e71e4-27fb-74d1-82a2-9b0ab58f0846" in calls[1][0]
     assert "-a" not in calls[0][0]
@@ -190,7 +191,7 @@ def test_ask_resumes_persisted_session_after_restart(monkeypatch, tmp_path):
     assert CodexCliClient(settings).ask("再起動後") == "応答です"
 
     assert "resume" not in calls[0][0]
-    assert calls[1][0][:3] == ["codex", "exec", "resume"]
+    assert calls[1][0][:5] == ["codex", "exec", "-c", CODEX_VOICE_CONFIG, "resume"]
     assert "019e71e4-27fb-74d1-82a2-9b0ab58f0846" in calls[1][0]
     assert calls[1][1] == "再起動後"
 
@@ -267,7 +268,7 @@ def test_ask_saves_session_id_from_session_file(monkeypatch, tmp_path):
     assert CodexCliClient(settings).ask("再起動後") == "応答です"
 
     assert "resume" not in calls[0][0]
-    assert calls[1][0][:3] == ["codex", "exec", "resume"]
+    assert calls[1][0][:5] == ["codex", "exec", "-c", CODEX_VOICE_CONFIG, "resume"]
     assert session_id in calls[1][0]
 
 

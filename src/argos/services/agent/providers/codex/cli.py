@@ -34,6 +34,7 @@ from argos.services.agent.providers.codex.events import (
 from argos.services.agent.response_text import CitationStreamFilter, strip_citations
 from argos.services.agent.session_store import SlotSessionStore, slot_key
 from argos.services.agent.slot_conversations import SlotConversationClient
+from argos.services.agent.voice_hint import CODEX_VOICE_CONFIG
 from argos.value_types.json_types import JsonObject
 
 log = logging.getLogger(__name__)
@@ -292,7 +293,8 @@ class CodexCliClient(SlotConversationClient[CodexConversation]):
 
     def _exec_base(self, slot: AgentSlot) -> list[str]:
         """Codex exec の共通起動オプションを返す。"""
-        base = [resolve_agent_slot_command(self._settings, slot), "exec"]
+        # 音声で話す指示。Codex は会話を始めたときの指示を続きの会話でも使う。
+        base = [resolve_agent_slot_command(self._settings, slot), "exec", "-c", CODEX_VOICE_CONFIG]
         if self._settings.codex.bypass_sandbox:
             base.append("--dangerously-bypass-approvals-and-sandbox")
         return base

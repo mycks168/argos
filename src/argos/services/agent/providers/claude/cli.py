@@ -26,6 +26,7 @@ from argos.config.settings import (
 )
 from argos.services.agent.session_store import SlotSessionStore, slot_key
 from argos.services.agent.slot_conversations import SlotConversationClient
+from argos.services.agent.voice_hint import VOICE_SYSTEM_INSTRUCTION
 
 log = logging.getLogger(__name__)
 
@@ -194,6 +195,8 @@ class ClaudeCliClient(SlotConversationClient[ClaudeConversation]):
             "--include-partial-messages",
             # 確認ダイアログを出さずに自動で進めるためのオプション
             "--permission-mode", "bypassPermissions",
+            # 音声で話す指示。システム指示なので会話の履歴に残らず、要約されても消えない。
+            "--append-system-prompt", VOICE_SYSTEM_INSTRUCTION,
         ]
         model = resolve_agent_slot_model(self._settings, conversation.slot)
         if model:

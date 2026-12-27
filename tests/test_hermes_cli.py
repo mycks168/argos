@@ -9,6 +9,7 @@ from argos.services.agent.providers.hermes.cli import (
     _extract_session_id,
     _strip_session_info,
 )
+from argos.services.agent.voice_hint import hermes_prompt
 
 
 def _settings(tmp_path: Path) -> Settings:
@@ -105,7 +106,7 @@ def test_hermes_ask_stream_saves_session_id(monkeypatch, tmp_path):
         "/tmp/hermes",
         "chat",
         "-q",
-        "依頼",
+        hermes_prompt("依頼"),
         "-Q",
         "--source",
         "argos-test",
