@@ -6,8 +6,8 @@ import logging
 from pathlib import Path
 
 from argos.config.loading import load_settings
-from argos.services.agent.runner.job_store import AgentJobStore
 from argos.services.agent.runner.agent_runner import AgentRunner
+from argos.services.agent.runner.job_store import AgentJobStore
 from argos.services.agent.runner.server import AgentRunnerServer
 
 

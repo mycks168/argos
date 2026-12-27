@@ -12,9 +12,9 @@ import requests
 
 from argos.config.agent_slot import AgentSlot
 from argos.config.settings import Settings
-from argos.services.agent.runner.job_store import AgentJobStore
 from argos.services.agent.runner.agent_runner import AgentRunner, AgentSlotBusyError
 from argos.services.agent.runner.client import RunnerAgentClient, RunnerSlotBusyError
+from argos.services.agent.runner.job_store import AgentJobStore
 from argos.services.agent.runner.server import AgentRunnerServer
 
 

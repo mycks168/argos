@@ -22,7 +22,7 @@ DEFAULT_LAYOUT = "standard"
 
 # 画面の操作（/api/control）と外部表示イベント（/api/events）を ARGOS 本体へ渡す口
 ControlHandler = Callable[[Mapping[str, object]], Mapping[str, object]]
-EventHandler = Callable[[Mapping[str, object], Mapping[str, object]], None]
+EventHandler = Callable[[Mapping[str, object]], None]
 
 
 @dataclass(frozen=True)

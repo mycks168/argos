@@ -103,7 +103,7 @@ class SettingsRoutes(DashboardRequestBase):
             payload = self._read_json(MAX_BODY_BYTES)
             response = apply_event(self.context.state, payload)
             if event_handler is not None:
-                event_handler(payload, response)
+                event_handler(payload)
         except ValueError as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
             return

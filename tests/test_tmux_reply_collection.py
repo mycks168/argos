@@ -16,13 +16,13 @@ from test_agent_runner import _settings
 from argos.config.agent_slot import AgentSlot
 from argos.config.settings import Settings
 from argos.services.agent.background.answers import BackgroundAnswer, BackgroundAnswers
+from argos.services.agent.background.parent_replies import ParentReplies
+from argos.services.agent.runner.agent_runner import AgentRunner
+from argos.services.agent.runner.job_store import AgentJobStore
+from argos.services.agent.runner.server import AgentRunnerServer
 from argos.services.agent.tmux.claude_client import ClaudeTmuxClient
 from argos.services.agent.tmux.claude_events import read_events, record_event
 from argos.services.agent.tmux.claude_session import ClaudeTmuxState
-from argos.services.agent.runner.job_store import AgentJobStore
-from argos.services.agent.background.parent_replies import ParentReplies
-from argos.services.agent.runner.agent_runner import AgentRunner
-from argos.services.agent.runner.server import AgentRunnerServer
 from argos.services.agent.tmux.reply_collector import TmuxReplyCollector
 from argos.services.agent.tmux.transport import TmuxSlotIdentity
 

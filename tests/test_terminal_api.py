@@ -18,13 +18,20 @@ from test_app import _patch_app, _settings
 
 from argos.config.agent_slot import AgentSlot
 from argos.config.settings import Settings
-from argos.core.app import ArgosApp, _TerminalGateway
+from argos.core.app import ArgosApp
+from argos.core.terminal_turn import TurnRequest, TurnTarget
 from argos.services.dashboard.server import DashboardServer
 from argos.services.dashboard.server_config import (
     DashboardHandlers,
     DashboardServerConfig,
 )
 from argos.services.dashboard.state import DashboardState
+
+
+def _process_turn(app, wav_bytes=None, **options):
+    """端末のターンを、TurnRequest を組み立てて進める。"""
+    return app._terminal_turns.run(TurnRequest(wav_bytes, **options))
+
 
 
 def _read_sse_events(response):
@@ -545,7 +552,7 @@ def test_app_terminal_process_turn_streams_and_records(monkeypatch):
         "synthesize_response_stream",
         lambda deltas, slot_key="": iter([("text", "".join(deltas)), ("audio", b"WAV")]),
     )
-    events = list(app._terminal_process_turn(b"RIFFDATA"))
+    events = list(_process_turn(app, b"RIFFDATA"))
     names = [e["event"] for e in events]
     assert names == ["transcript", "progress", "text", "audio", "done"]
     assert events[0]["text"] == "こんにちは"  # FakeStt
@@ -574,7 +581,7 @@ def test_app_terminal_process_turn_streams_wait_progress(monkeypatch):
     )
     app = ArgosApp(settings)
     monkeypatch.setattr(app._acknowledgement, "select_phrase", lambda *_args: "開始案内")
-    monkeypatch.setattr("argos.core.app._select_progress_wait_phrase", lambda _phrases: "待機案内")
+    monkeypatch.setattr("argos.core.terminal_agent_stream.select_progress_wait_phrase", lambda _phrases: "待機案内")
     monkeypatch.setattr(app._speech, "synthesize_status_audio", lambda text, _slot_key: text.encode())
 
     def delayed_response(_prompt):
@@ -584,7 +591,7 @@ def test_app_terminal_process_turn_streams_wait_progress(monkeypatch):
 
     monkeypatch.setattr(app._agent, "ask_stream", delayed_response)
 
-    events = list(app._terminal_process_turn(b"RIFFDATA"))
+    events = list(_process_turn(app, b"RIFFDATA"))
     progress_texts = [event["text"] for event in events if event["event"] == "progress"]
 
     assert progress_texts == ["開始案内", "待機案内"]
@@ -606,13 +613,13 @@ def test_app_terminal_turn_defers_reply_when_slot_is_switched(monkeypatch):
 
     monkeypatch.setattr(app._agent, "ask_stream", switching_response)
 
-    events = list(app._terminal_process_turn(b"RIFFDATA"))
+    events = list(_process_turn(app, b"RIFFDATA"))
 
     audio = [base64.b64decode(str(event["data"])) for event in events if event["event"] == "audio"]
     assert audio == ["正規化:一文目。".encode()]
     assert "".join(str(event["delta"]) for event in events if event["event"] == "text") == "一文目。二文目。三文目。"
     assert events[-1] == {"event": "done", "text": "一文目。二文目。三文目。", "deferred": True}
-    assert app._pending_slot_speech["codex\0作業"] == "一文目。二文目。三文目。"
+    assert app._pending_slot_speech.peek("codex\0作業") == "一文目。二文目。三文目。"
     assert app._dashboard_state.has_unread_slot("作業")
     assert app._audio.played == []
 
@@ -639,7 +646,7 @@ def test_app_terminal_turn_skips_wait_progress_after_slot_switch(monkeypatch):
 
     monkeypatch.setattr(app._agent, "ask_stream", switched_while_thinking)
 
-    events = list(app._terminal_process_turn(b"RIFFDATA"))
+    events = list(_process_turn(app, b"RIFFDATA"))
 
     assert [event["text"] for event in events if event["event"] == "progress"] == ["開始案内"]
     assert not [event for event in events if event["event"] == "audio"]
@@ -651,8 +658,8 @@ def test_app_terminal_turn_for_explicit_slot_ignores_slot_switch(monkeypatch):
     _patch_app(monkeypatch)
     app = ArgosApp(_settings())
 
-    assert app._terminal_slot_left_check("codex\0作業", True)() is False
-    left = app._terminal_slot_left_check("codex\0作業", False)
+    assert app._terminal_turns._slot_left_check(TurnTarget("作業", "codex", True))() is False
+    left = app._terminal_turns._slot_left_check(TurnTarget("作業", "codex", False))
     assert left() is False
     app._agent.next_slot()
     assert left() is True
@@ -664,7 +671,7 @@ def test_app_terminal_process_turn_acknowledges_runner_after_done(monkeypatch: p
     app = ArgosApp(_settings())
     delivered_jobs = _configure_deferred_runner_delivery(app, monkeypatch, "job-long")
 
-    events = list(app._terminal_process_turn(b"RIFFDATA"))
+    events = list(_process_turn(app, b"RIFFDATA"))
 
     assert events[-1] == {"event": "done", "text": "完成回答"}
     assert delivered_jobs == ["job-long"]
@@ -678,7 +685,7 @@ def test_app_terminal_process_turn_leaves_job_undelivered_when_stream_closes(
     app = ArgosApp(_settings())
     delivered_jobs = _configure_deferred_runner_delivery(app, monkeypatch, "job-disconnected")
 
-    turn = app._terminal_process_turn(b"RIFFDATA")
+    turn = _process_turn(app, b"RIFFDATA")
     while next(turn)["event"] != "text":
         pass
     turn.close()
@@ -690,23 +697,23 @@ def test_app_terminal_process_turn_leaves_job_undelivered_when_stream_closes(
 def test_app_terminal_progress_audio_uses_content_hash_and_lru(monkeypatch):
     """同じ音声は同じURLになり、進捗音声のメモリ保持数は上限内に収まる。"""
     _patch_app(monkeypatch)
+    monkeypatch.setattr("argos.core.terminal_agent_stream.PROGRESS_AUDIO_ASSET_LIMIT", 2)
     app = ArgosApp(_settings())
-    monkeypatch.setattr("argos.core.app.TERMINAL_PROGRESS_AUDIO_ASSET_LIMIT", 2)
     monkeypatch.setattr(app._speech, "synthesize_status_audio", lambda text, _slot_key: text.encode())
 
-    first_event = app._terminal_progress_event("一つ目", "codex\0作業")
-    duplicate_event = app._terminal_progress_event("一つ目", "codex\0作業")
-    app._terminal_progress_event("二つ目", "codex\0作業")
-    app._terminal_progress_event("三つ目", "codex\0作業")
+    first_event = app._terminal_turns.progress_event("一つ目", "codex\0作業")
+    duplicate_event = app._terminal_turns.progress_event("一つ目", "codex\0作業")
+    app._terminal_turns.progress_event("二つ目", "codex\0作業")
+    app._terminal_turns.progress_event("三つ目", "codex\0作業")
 
     assert first_event is not None
     assert duplicate_event is not None
     assert first_event["url"] == duplicate_event["url"]
-    assert len(app._terminal_progress_audio_assets) == 2
+    assert len(app._progress_audio) == 2
     first_asset_id = str(first_event["url"]).removeprefix("/api/terminal/progress-audio/").removesuffix(".wav")
-    assert app._terminal_progress_audio(first_asset_id) is None
-    latest_asset_id = next(reversed(app._terminal_progress_audio_assets))
-    assert app._terminal_progress_audio(latest_asset_id) == "三つ目".encode()
+    assert app._progress_audio.get(first_asset_id) is None
+    latest_asset_id = next(reversed(app._progress_audio._assets))
+    assert app._progress_audio.get(latest_asset_id) == "三つ目".encode()
 
 
 def test_app_terminal_progress_skips_failed_synthesis(monkeypatch):
@@ -715,7 +722,7 @@ def test_app_terminal_progress_skips_failed_synthesis(monkeypatch):
     app = ArgosApp(_settings())
     monkeypatch.setattr(app._speech, "synthesize_status_audio", lambda *_args: None)
 
-    events = list(app._terminal_process_turn(b"RIFFDATA"))
+    events = list(_process_turn(app, b"RIFFDATA"))
 
     assert all(event["event"] != "progress" for event in events)
     assert events[-1] == {"event": "done", "text": "応答"}
@@ -727,7 +734,7 @@ def test_app_terminal_process_turn_handles_empty_agent_stream(monkeypatch):
     app = ArgosApp(_settings())
     monkeypatch.setattr(app._agent, "ask_stream", lambda _prompt: iter(()))
 
-    events = list(app._terminal_process_turn(b"RIFFDATA"))
+    events = list(_process_turn(app, b"RIFFDATA"))
 
     assert events[1]["event"] == "progress"
     assert events[-1] == {"event": "done", "text": ""}
@@ -737,9 +744,9 @@ def test_app_terminal_process_text_turn_skips_stt_and_tts(monkeypatch):
     """文字入出力ではSTTとTTSを呼ばず、応答差分を記録する。"""
     _patch_app(monkeypatch)
     app = ArgosApp(_settings())
-    monkeypatch.setattr(app, "_transcribe_wav", lambda path: pytest.fail("STTは呼ばない"))
+    monkeypatch.setattr(app._transcriber, "transcribe_wav", lambda path: pytest.fail("STTは呼ばない"))
     monkeypatch.setattr(app._speech, "synthesize_response_stream", lambda *args: pytest.fail("TTSは呼ばない"))
-    events = list(app._terminal_process_turn(text=" 質問です ", want_audio=False))
+    events = list(_process_turn(app, text=" 質問です ", want_audio=False))
     assert [event["event"] for event in events] == ["transcript", "text", "done"]
     assert events[0]["text"] == "質問です"
     assert events[-1]["text"] == "応答"
@@ -751,7 +758,7 @@ def test_app_terminal_process_turn_targets_slot_without_selecting(monkeypatch):
     app = ArgosApp(_settings())
 
     events = list(
-        app._terminal_process_turn(
+        _process_turn(app, 
             text="対象へ送信",
             want_audio=False,
             slot_name="作業",
@@ -774,7 +781,7 @@ def test_app_terminal_process_turn_updates_dashboard_status(monkeypatch):
         lambda deltas, slot_key="": iter([("text", "応答"), ("audio", b"WAV")]),
     )
     codes = []
-    for _ in app._terminal_process_turn(b"RIFFDATA"):
+    for _ in _process_turn(app, b"RIFFDATA"):
         codes.append(app._dashboard_state.status_code())
     # 文字起こし中→読み上げ中を経由し、完了で待機(ready)へ戻る。
     assert "transcribing" in codes
@@ -785,9 +792,9 @@ def test_app_terminal_process_turn_updates_dashboard_status(monkeypatch):
 def test_app_terminal_process_turn_empty_transcript(monkeypatch):
     """文字起こしが空ならerrorイベントを返す。"""
     _patch_app(monkeypatch)
-    monkeypatch.setattr("argos.core.app.ArgosApp._transcribe_wav", lambda self, path: "")
+    monkeypatch.setattr("argos.core.transcription.Transcriber.transcribe_wav", lambda self, path: "")
     app = ArgosApp(_settings())
-    events = list(app._terminal_process_turn(b"RIFFDATA"))
+    events = list(_process_turn(app, b"RIFFDATA"))
     assert events[-1]["event"] == "error"
 
 
@@ -803,7 +810,7 @@ def test_app_terminal_process_turn_locked_requires_auth(monkeypatch):
         "synthesize_response_stream",
         lambda deltas, slot_key="": called.__setitem__("agent", True) or iter([]),
     )
-    events = list(app._terminal_process_turn(b"RIFFDATA"))
+    events = list(_process_turn(app, b"RIFFDATA"))
     assert events[0]["event"] == "transcript"
     assert events[-1]["event"] == "error"
     assert "本人確認" in events[-1]["message"]
@@ -819,7 +826,7 @@ def test_app_terminal_process_turn_unlock_by_keyword(monkeypatch):
     app = ArgosApp(_settings())
     monkeypatch.setattr(app._auth_coord, "ensure_authenticated", lambda *a, **k: False)
     monkeypatch.setattr(app._auth_coord, "is_locked", lambda: False)
-    events = list(app._terminal_process_turn(b"RIFFDATA"))
+    events = list(_process_turn(app, b"RIFFDATA"))
     kinds = [e["event"] for e in events]
     assert kinds == ["transcript", "text", "done"]
     assert events[1]["delta"] == "本人確認しました。"
@@ -835,7 +842,7 @@ def test_app_terminal_process_turn_agent_error(monkeypatch):
         yield  # pragma: no cover
 
     monkeypatch.setattr(app._speech, "synthesize_response_stream", _boom)
-    events = list(app._terminal_process_turn(b"RIFFDATA"))
+    events = list(_process_turn(app, b"RIFFDATA"))
     assert events[0]["event"] == "transcript"
     assert events[-1]["event"] == "error"
 
@@ -851,7 +858,7 @@ def test_app_terminal_process_turn_agent_stream_error(monkeypatch):
 
     monkeypatch.setattr(app._agent, "ask_stream", broken_stream)
 
-    events = list(app._terminal_process_turn(b"RIFFDATA"))
+    events = list(_process_turn(app, b"RIFFDATA"))
 
     assert events[0]["event"] == "transcript"
     assert events[1]["event"] == "progress"
@@ -870,7 +877,7 @@ def test_app_terminal_process_turn_agent_stream_error_after_delta(monkeypatch):
 
     monkeypatch.setattr(app._agent, "ask_stream", partially_broken_stream)
 
-    events = list(app._terminal_process_turn(b"RIFFDATA"))
+    events = list(_process_turn(app, b"RIFFDATA"))
 
     assert any(event.get("delta") == "途中" for event in events)
     assert events[-1] == {"event": "error", "message": "エージェント応答の取得に失敗しました"}
@@ -880,13 +887,13 @@ def test_app_terminal_list_and_next_slots(monkeypatch):
     """スロット一覧と巡回切替が現在スロットを反映する。"""
     _patch_app(monkeypatch)
     app = ArgosApp(_settings())
-    listing = app._terminal_list_slots()
+    listing = app._terminal_slots.list_slots()
     assert listing["current"]["name"] == "作業"
     assert "model" in listing["current"]
     assert listing["slots"][0]["active"] is True
-    switched = app._terminal_next_slot()
+    switched = app._terminal_slots.next_slot()
     assert switched["current"]["name"] == "次"
-    selected = app._terminal_select_slot("作業", "codex")
+    selected = app._terminal_slots.select_slot("作業", "codex")
     assert selected["current"]["name"] == "作業"
 
 
@@ -907,7 +914,7 @@ def test_app_terminal_previous_slot_uses_ptt_cycle_order_without_announcing(monk
     announced = []
     monkeypatch.setattr(app._slot_announcer, "request", announced.append)
 
-    switched = _TerminalGateway(app).previous_slot()
+    switched = app._terminal_gateway.previous_slot()
 
     assert switched["current"]["name"] == "前"
     assert announced == []
@@ -917,12 +924,10 @@ def test_app_terminal_slot_switch_speaks_unread_response_on_terminal(monkeypatch
     """端末の切替は、案内と未読応答を端末向けの音声で返し、母艦では読まない。"""
     _patch_app(monkeypatch)
     app = ArgosApp(Settings(**{**_settings().__dict__, "dry_run": False}))
-    app._pending_slot_speech["antigravity\0次"] = "一文目。二文目です。"
+    app._pending_slot_speech.put("antigravity\0次", "一文目。二文目です。")
     app._dashboard_state.set_slot_unread("次", "antigravity", True)
-    started = []
-    monkeypatch.setattr(app, "_start_pending_slot_response", lambda: started.append(True))
 
-    events = list(_TerminalGateway(app).switch_slot_events(True, True))
+    events = list(app._terminal_gateway.switch_slot_events(True, True))
 
     assert [event["event"] for event in events] == ["slot", "audio", "text", "audio", "audio", "done"]
     assert events[0]["text"] == "次に切り替えました"
@@ -930,8 +935,8 @@ def test_app_terminal_slot_switch_speaks_unread_response_on_terminal(monkeypatch
     assert base64.b64decode(str(events[1]["data"])) == "正規化:次に切り替えました".encode()
     assert base64.b64decode(str(events[3]["data"])) == "正規化:一文目。".encode()
     assert events[-1] == {"event": "done", "text": "一文目。二文目です。"}
-    assert started == []
-    assert app._pending_slot_speech == {}
+    assert app._pending_responses.thread is None
+    assert app._pending_slot_speech.is_empty()
     assert app._audio.played == []
     assert not app._dashboard_state.has_unread_slot("次")
 
@@ -940,13 +945,13 @@ def test_app_terminal_slot_switch_without_audio_returns_text_only(monkeypatch):
     """音声を求めない切替は、案内と未読応答の文だけを返す。未読がなければ本文は空。"""
     _patch_app(monkeypatch)
     app = ArgosApp(Settings(**{**_settings().__dict__, "dry_run": False}))
-    app._pending_slot_speech["antigravity\0次"] = "未読です。"
+    app._pending_slot_speech.put("antigravity\0次", "未読です。")
 
-    events = list(app._terminal_switch_slot_events(True, False))
+    events = list(app._terminal_slots.switch_slot_events(True, False))
 
     assert [event["event"] for event in events] == ["slot", "text", "done"]
     assert events[1] == {"event": "text", "delta": "未読です。"}
-    previous = list(app._terminal_switch_slot_events(False, True))
+    previous = list(app._terminal_slots.switch_slot_events(False, True))
     assert [event["event"] for event in previous] == ["slot", "audio", "done"]
     assert previous[-1] == {"event": "done", "text": ""}
 
@@ -975,9 +980,9 @@ def test_app_slot_select_plays_unread_response_only_on_the_selecting_screen(monk
     """画面で選んだときは、未読応答を選んだ画面向けに返して未読を消し、母艦や通知の受け口では鳴らさない。"""
     _patch_app(monkeypatch)
     app = ArgosApp(Settings(**{**_settings().__dict__, "dry_run": False}))
-    app._pending_slot_speech["antigravity\0次"] = "一文目。"
+    app._pending_slot_speech.put("antigravity\0次", "一文目。")
     app._dashboard_state.set_slot_unread("次", "antigravity", True)
-    gateway = _TerminalGateway(app)
+    gateway = app._terminal_gateway
     gateway.use_terminal_speech()
     listener = gateway.subscribe_notices()
 
@@ -995,9 +1000,9 @@ def test_app_slot_select_without_receiver_stays_silent(monkeypatch):
     """結果を音で受け取らない選択（ほかの ARGOS など）では、どこでも鳴らさず、未読の印は消す。"""
     _patch_app(monkeypatch)
     app = ArgosApp(Settings(**{**_settings().__dict__, "dry_run": False}))
-    app._pending_slot_speech["antigravity\0次"] = "一文目。"
+    app._pending_slot_speech.put("antigravity\0次", "一文目。")
     app._dashboard_state.set_slot_unread("次", "antigravity", True)
-    gateway = _TerminalGateway(app)
+    gateway = app._terminal_gateway
     gateway.use_terminal_speech()
     listener = gateway.subscribe_notices()
 
@@ -1006,7 +1011,7 @@ def test_app_slot_select_without_receiver_stays_silent(monkeypatch):
     assert app._audio.played == []
     assert listener.empty()
     assert not app._dashboard_state.has_unread_slot("次")
-    assert app._pending_slot_speech == {}
+    assert app._pending_slot_speech.is_empty()
 
 
 def test_app_muted_slot_switch_returns_text_without_audio(monkeypatch):
@@ -1014,14 +1019,14 @@ def test_app_muted_slot_switch_returns_text_without_audio(monkeypatch):
     _patch_app(monkeypatch)
     app = ArgosApp(Settings(**{**_settings().__dict__, "dry_run": False}))
     app._speech.set_muted(True)
-    app._pending_slot_speech["antigravity\0次"] = "未読です。"
+    app._pending_slot_speech.put("antigravity\0次", "未読です。")
     app._dashboard_state.set_slot_unread("次", "antigravity", True)
 
-    events = list(app._terminal_switch_slot_events(True, True))
+    events = list(app._terminal_slots.switch_slot_events(True, True))
 
     assert [event["event"] for event in events] == ["slot", "text", "done"]
     assert not app._dashboard_state.has_unread_slot("次")
-    previous = list(app._terminal_switch_slot_events(False, True))
+    previous = list(app._terminal_slots.switch_slot_events(False, True))
     assert [event["event"] for event in previous] == ["slot", "done"]
 
 
@@ -1029,10 +1034,10 @@ def test_app_muted_does_not_send_unread_response_to_notice_listener(monkeypatch)
     """ミュート中は、未読応答を通知の受け口へ送らない。"""
     _patch_app(monkeypatch)
     app = ArgosApp(Settings(**{**_settings().__dict__, "dry_run": False}))
-    listener = _TerminalGateway(app).subscribe_notices()
+    listener = app._terminal_gateway.subscribe_notices()
     app._speech.set_muted(True)
 
-    app._publish_response_to_terminal("一文目。", "antigravity\0次")
+    app._pending_responses.publish_to_terminal("一文目。", "antigravity\0次")
 
     assert listener.empty()
 
@@ -1043,15 +1048,15 @@ def test_app_plays_notice_where_speech_was_last_used(monkeypatch):
     app = ArgosApp(_settings())
     played = []
     monkeypatch.setattr(app._speech, "play_notice_audio", lambda wav, text="": played.append(text) or True)
-    gateway = _TerminalGateway(app)
+    gateway = app._terminal_gateway
 
-    assert app._play_notice(b"WAV", "母艦で") is True
+    assert app._pending_responses.play_notice(b"WAV", "母艦で") is True
     gateway.use_terminal_speech()
-    assert app._play_notice(b"WAV", "誰もいない") is True
+    assert app._pending_responses.play_notice(b"WAV", "誰もいない") is True
     listener = gateway.subscribe_notices()
-    assert app._play_notice(b"WAV", "端末で") is True
-    app._on_double_click()
-    assert app._play_notice(b"WAV", "また母艦で") is True
+    assert app._pending_responses.play_notice(b"WAV", "端末で") is True
+    app._slot_cycler.next_slot()
+    assert app._pending_responses.play_notice(b"WAV", "また母艦で") is True
     gateway.unsubscribe_notices(listener)
 
     assert played == ["母艦で", "また母艦で"]
@@ -1064,7 +1069,7 @@ def test_app_marks_mothership_on_ptt_wakeword_and_previous_slot(monkeypatch):
     """母艦のPTT・ウェイクワード・前スロットの操作で、鳴らす先を母艦へ戻す。"""
     _patch_app(monkeypatch)
     app = ArgosApp(_settings())
-    for operate in (app._on_ptt_press, app._on_wakeword_detected, app._on_previous_slot):
+    for operate in (app._ptt.press, app._wakeword.on_detected, app._slot_cycler.previous_slot):
         app._speech_route.use_terminal()
         operate()
         assert app._speech_route.is_terminal() is False
@@ -1074,23 +1079,23 @@ def test_app_sends_late_response_to_terminal(monkeypatch):
     """鳴らす先が端末なら、現在スロットへ後から届いた応答を端末へ送る。つながっていなければ未読に残す。"""
     _patch_app(monkeypatch)
     app = ArgosApp(Settings(**{**_settings().__dict__, "dry_run": False}))
-    gateway = _TerminalGateway(app)
+    gateway = app._terminal_gateway
     gateway.use_terminal_speech()
-    app._pending_slot_speech["codex\0作業"] = "一文目。二文目です。"
+    app._pending_slot_speech.put("codex\0作業", "一文目。二文目です。")
 
-    app._start_pending_slot_response()
-    assert app._pending_slot_speech["codex\0作業"] == "一文目。二文目です。"
+    app._pending_responses.start()
+    assert app._pending_slot_speech.peek("codex\0作業") == "一文目。二文目です。"
     assert app._dashboard_state.has_unread_slot("作業")
 
     listener = gateway.subscribe_notices()
-    app._start_pending_slot_response()
-    assert app._pending_speech_thread is not None
-    app._pending_speech_thread.join(timeout=1)
+    app._pending_responses.start()
+    assert app._pending_responses.thread is not None
+    app._pending_responses.thread.join(timeout=1)
     notices = [listener.get_nowait() for _ in range(2)]
     assert [notice["text"] for notice in notices] == ["一文目。二文目です。", ""]
     assert base64.b64decode(str(notices[1]["data"])) == "正規化:二文目です。".encode()
     assert app._audio.played == []
-    assert app._pending_slot_speech == {}
+    assert app._pending_slot_speech.is_empty()
     assert not app._dashboard_state.has_unread_slot("作業")
 
 
@@ -1098,9 +1103,9 @@ def test_app_terminal_previous_slot_without_slots_returns_listing(monkeypatch):
     """スロットがなければ切り替えずに一覧を返す。"""
     _patch_app(monkeypatch)
     app = ArgosApp(Settings(**{**_settings().__dict__, "agent_slots": ()}))
-    monkeypatch.setattr(app, "_terminal_list_slots", lambda: {"slots": []})
+    monkeypatch.setattr(app._terminal_slots, "list_slots", lambda: {"slots": []})
 
-    assert app._terminal_previous_slot() == {"slots": []}
+    assert app._terminal_slots.previous_slot() == {"slots": []}
 
 
 def test_terminal_slot_switch_resets_old_slot_status(monkeypatch):
@@ -1110,7 +1115,7 @@ def test_terminal_slot_switch_resets_old_slot_status(monkeypatch):
     token = app._status.current_generation()
     app._status.set(token, "thinking")
 
-    app._terminal_next_slot()
+    app._terminal_slots.next_slot()
 
     assert app._dashboard_state.status_code() == "ready"
 
@@ -1122,11 +1127,11 @@ def test_terminal_turn_marks_completed_background_slot_unread(monkeypatch):
 
     def switch_then_respond(prompt):
         """応答中に別スロットへ切り替えて回答を返す。"""
-        app._terminal_next_slot()
+        app._terminal_slots.next_slot()
         yield "裏で完了"
 
     monkeypatch.setattr(app._agent, "ask_stream", switch_then_respond)
-    events = list(app._terminal_process_turn(text="質問", want_audio=False))
+    events = list(_process_turn(app, text="質問", want_audio=False))
 
     assert events[-1] == {"event": "done", "text": "裏で完了"}
     slots = {(slot["provider"], slot["name"]): slot for slot in app._dashboard_state.snapshot()["slots"]}
@@ -1135,15 +1140,15 @@ def test_terminal_turn_marks_completed_background_slot_unread(monkeypatch):
 
 
 def test_terminal_gateway_delegates(monkeypatch):
-    """_TerminalGatewayが各操作を本体へ委譲する。"""
+    """端末の窓口が各操作を受け持ちの部品へ任せる。"""
     _patch_app(monkeypatch)
     app = ArgosApp(_settings())
-    gateway = _TerminalGateway(app)
+    gateway = app._terminal_gateway
     assert gateway.list_slots()["current"]["name"] == "作業"
     assert gateway.next_slot()["current"]["name"] == "次"
     assert gateway.select_slot("作業", "codex")["current"]["name"] == "作業"
-    app._terminal_progress_audio_assets["asset"] = b"WAV"
-    assert gateway.progress_audio("asset") == b"WAV"
+    asset_id = app._progress_audio.add(b"WAV")
+    assert gateway.progress_audio(asset_id) == b"WAV"
 
 
 # --- SpeechController.synthesize_response_stream ---
