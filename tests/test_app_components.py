@@ -6,10 +6,10 @@ from dataclasses import replace as dataclasses_replace
 
 from test_app import _settings
 
+from argos.config.agent_slot import runtime_slot_key
 from argos.config.settings import Settings
 from argos.core import app_components
 from argos.core.app_components import (
-    app_slot_key,
     audio_input_devices,
     build_addressing_judge,
     build_audio_input_stream,
@@ -91,7 +91,7 @@ def test_voicevox_speakers_are_keyed_by_slot():
     """話者を決めたスロットだけを、スロットキーで引ける。"""
     speakers = voicevox_speakers_by_slot_key(_settings())
     for slot in _settings().agent.slots:
-        key = app_slot_key(slot.name, slot.provider)
+        key = runtime_slot_key(slot.name, slot.provider)
         assert speakers.get(key) == slot.voicevox_speaker
 
 

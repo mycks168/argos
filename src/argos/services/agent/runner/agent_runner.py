@@ -7,7 +7,7 @@ import threading
 from pathlib import Path
 from typing import Callable
 
-from argos.config.agent_slot import AgentSlot
+from argos.config.agent_slot import AgentSlot, runtime_slot_key
 from argos.config.settings import Settings, resolve_agent_slot_model
 from argos.services.agent.client import ProviderClient, create_provider_client
 from argos.services.agent.runner.job_store import AgentJob, AgentJobStore
@@ -183,6 +183,6 @@ def _slot_key(slot: AgentSlot) -> str:
 
 def _slot_key_values(name: str, provider: str) -> str:
     """スロット名とproviderから識別キーを返す。"""
-    return f"{provider.strip().lower()}\0{name.strip()}"
+    return runtime_slot_key(name.strip(), provider.strip().lower())
 
 

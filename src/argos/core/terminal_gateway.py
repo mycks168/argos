@@ -7,8 +7,8 @@ import queue
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
+from argos.config.agent_slot import runtime_slot_key
 from argos.config.settings import Settings
-from argos.core.app_components import app_slot_key
 from argos.core.auth_coordinator import AuthCoordinator
 from argos.core.backchannel_player import BackchannelPlayer
 from argos.core.speech_controller import SpeechController
@@ -172,7 +172,7 @@ class TerminalGateway:
             with self._console.background(slot_name, slot_provider, event_id) as answer:
                 text = background_text(answer)
                 self._record_background_answer(event_id, (slot_name, slot_provider), text)
-                yield from self._background_answer_events(text, app_slot_key(slot_name, slot_provider), want_audio)
+                yield from self._background_answer_events(text, runtime_slot_key(slot_name, slot_provider), want_audio)
         except (OSError, ValueError, RuntimeError):
             log.exception("子エージェント回答の回収に失敗しました")
             yield {"event": "error", "message": "子エージェント回答を回収できませんでした"}

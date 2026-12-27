@@ -5,6 +5,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 
+def runtime_slot_key(name: str, provider: str) -> str:
+    """動いている間にスロットを見分けるキーを作る（保存には使わない）。
+
+    名前と provider の組で1つのスロットを指す。NUL で区切るのは、どちらの値にも現れないため。
+    """
+    return f"{provider}\0{name}"
+
+
 @dataclass(frozen=True)
 class AgentSlot:
     """LLMエージェントの会話スロット設定。"""

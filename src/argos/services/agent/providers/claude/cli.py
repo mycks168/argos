@@ -101,17 +101,6 @@ def _session_store_path(settings: Settings) -> Path:
     return Path(settings.agent.state_path).expanduser()
 
 
-def _slot_key(slot: AgentSlot) -> str:
-    """保存用にスロット設定から一意なキーを作成する。
-
-    Args:
-        slot: エージェントのスロット情報
-    Returns:
-        ハッシュ化されたキー文字列
-    """
-    return slot_key(slot)
-
-
 class ClaudeCliClient(SlotConversationClient[ClaudeConversation]):
     """claude コマンドの非対話実行（-p）を用いて対話を行うクライアントクラス。"""
 
@@ -126,13 +115,13 @@ class ClaudeCliClient(SlotConversationClient[ClaudeConversation]):
         for slot in settings.agent.slots:
             if slot.provider.lower() not in {"claude", "claudecode"}:
                 raise ValueError(f"Claudeクライアントでは扱えないスロットです: {slot.name} provider={slot.provider}")
-            slot_key = _slot_key(slot)
-            session_id = self._store.load(slot_key)
+            stored_key = slot_key(slot)
+            session_id = self._store.load(stored_key)
             log.info(
                 "Claude セッション保存設定: slot=%s path=%s key=%s loaded=%s",
                 slot.name,
                 _session_store_path(settings),
-                slot_key[:12],
+                stored_key[:12],
                 bool(session_id),
             )
             self._conversations.append(ClaudeConversation(slot=slot, session_id=session_id))
@@ -188,7 +177,7 @@ class ClaudeCliClient(SlotConversationClient[ClaudeConversation]):
             return False
         conversation.session_id = str(uuid.uuid4())
         log.info("新規のセッションIDを生成しました: %s", conversation.session_id)
-        self._store.save(_slot_key(conversation.slot), conversation.session_id)
+        self._store.save(slot_key(conversation.slot), conversation.session_id)
         return True
 
     def _build_command(self, conversation: ClaudeConversation, prompt: str, *, is_new_session: bool) -> list[str]:
@@ -219,5 +208,5 @@ class ClaudeCliClient(SlotConversationClient[ClaudeConversation]):
         """現在のスロットを新規会話として初期化する。"""
         conversation = self._conversations[self._index]
         conversation.session_id = ""
-        self._store.clear(_slot_key(conversation.slot))
+        self._store.clear(slot_key(conversation.slot))
         log.info("スロット %s のセッションをリセットしました。", conversation.slot.name)

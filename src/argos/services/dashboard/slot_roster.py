@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 
-from argos.services.dashboard.conversation_log import slot_key
+from argos.config.agent_slot import runtime_slot_key
 from argos.services.dashboard.dashboard_models import SlotInfo
 from argos.services.dashboard.dashboard_time import now_iso
 
@@ -34,7 +34,7 @@ class SlotRoster:
 
     def ensure(self, name: str, provider: str, *, current_key: str) -> str:
         """スロットがなければ登録し、そのキーを返す。今のスロットなら、選ばれている印を付ける。"""
-        key = slot_key(name, provider)
+        key = runtime_slot_key(name, provider)
         if key not in self._slots:
             self._slots[key] = {
                 "key": key,

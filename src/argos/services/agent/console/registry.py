@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import Protocol
 
-from argos.config.agent_slot import AgentSlot
+from argos.config.agent_slot import AgentSlot, runtime_slot_key
 from argos.config.agent_slot_options import is_tmux_provider
 from argos.config.settings import Settings
 from argos.services.agent.console.protocol import (
@@ -107,7 +107,7 @@ class ConsoleRegistry:
         slot = self._find_slot(name, provider)
         mode = slot.execution_mode
         if slot.slot_type == "remote":
-            key = _slot_key(name, provider)
+            key = runtime_slot_key(name, provider)
             cached = self._remote_modes.get(key)
             if cached is None or time.monotonic() - cached[0] > REMOTE_MODE_CACHE_SECONDS:
                 cached = (time.monotonic(), remote_execution_mode(slot))
@@ -140,7 +140,7 @@ class ConsoleRegistry:
 
         ほかの画面がすでに回収中なら False を返す。回答は回収した側が履歴に残し、全画面へ配られる。
         """
-        key = _slot_key(name, provider)
+        key = runtime_slot_key(name, provider)
         with self._lock:
             is_owner = key not in self._observing_slots
             self._observing_slots.add(key)
@@ -219,7 +219,7 @@ class ConsoleRegistry:
                 connection = LocalConsole(terminal, client)
             connection_id = ConnectionId(str(uuid.uuid4()))
             self._connections[connection_id] = connection
-            self._connection_slots[connection_id] = _slot_key(command.name, command.provider)
+            self._connection_slots[connection_id] = runtime_slot_key(command.name, command.provider)
             return ConsoleOpened(connection_id)
 
     def _find_slot(self, name: str, provider: str) -> AgentSlot:
@@ -228,8 +228,3 @@ class ConsoleRegistry:
         if slot is None:
             raise ValueError("定義されたスロットが見つかりません")
         return slot
-
-
-def _slot_key(name: str, provider: str) -> str:
-    """スロットを名前と provider の組で見分けるためのキーを作る。"""
-    return f"{provider}\0{name}"

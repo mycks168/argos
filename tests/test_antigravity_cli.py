@@ -7,8 +7,8 @@ from argos.services.agent.providers.antigravity.cli import (
     AntigravityCliClient,
     _count_lines,
     _extract_latest_done_planner_response,
-    _slot_key,
 )
+from argos.services.agent.session_store import slot_key as session_slot_key
 
 
 def _settings(tmp_path: Path) -> Settings:
@@ -207,7 +207,7 @@ def test_antigravity_json_output_without_cache_or_transcript_and_reset(monkeypat
     client = AntigravityCliClient(settings)
     assert client.ask("初回") == "1回目の回答"
     assert "--conversation" not in commands[0]
-    assert json.loads(Path(settings.agent_state_path).read_text(encoding="utf-8"))[_slot_key(slot)] == "conv-json-1"
+    assert json.loads(Path(settings.agent_state_path).read_text(encoding="utf-8"))[session_slot_key(slot)] == "conv-json-1"
 
     # リセットを実行するとメモリ上もファイル上も会話IDが消える
     client.reset_current()
@@ -216,7 +216,7 @@ def test_antigravity_json_output_without_cache_or_transcript_and_reset(monkeypat
     # リセット直後の呼び出しは --conversation を付けずに新規会話を開始し、新しい会話IDを保存する
     assert client.ask("リセット後") == "リセット後の回答"
     assert "--conversation" not in commands[1]
-    assert json.loads(Path(settings.agent_state_path).read_text(encoding="utf-8"))[_slot_key(slot)] == "conv-json-2"
+    assert json.loads(Path(settings.agent_state_path).read_text(encoding="utf-8"))[session_slot_key(slot)] == "conv-json-2"
 
 
 def test_antigravity_slot_command_and_args_override_global(tmp_path):
@@ -250,7 +250,7 @@ def test_antigravity_uses_cached_conversation(monkeypatch, tmp_path):
     )
     Path(settings.agent_state_path).parent.mkdir(parents=True, exist_ok=True)
     Path(settings.agent_state_path).write_text(
-        json.dumps({_slot_key(settings.agent_slots[0]): "conv-cache"}),
+        json.dumps({session_slot_key(settings.agent_slots[0]): "conv-cache"}),
         encoding="utf-8",
     )
     _write_transcript(
@@ -292,7 +292,7 @@ def test_antigravity_does_not_continue_by_default(monkeypatch, tmp_path):
     settings = Settings(**{**settings.__dict__, "antigravity_resume_saved": True})
     Path(settings.agent_state_path).parent.mkdir(parents=True, exist_ok=True)
     Path(settings.agent_state_path).write_text(
-        json.dumps({_slot_key(settings.agent_slots[0]): "conv-cache"}),
+        json.dumps({session_slot_key(settings.agent_slots[0]): "conv-cache"}),
         encoding="utf-8",
     )
     calls = []

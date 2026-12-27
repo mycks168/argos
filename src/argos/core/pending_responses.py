@@ -8,7 +8,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from argos.core.app_components import app_slot_key
+from argos.config.agent_slot import runtime_slot_key
 from argos.core.pending_speech import PendingSlotSpeech
 from argos.core.speech_controller import SpeechController
 from argos.core.speech_route import SpeechRoute, TerminalNoticeHub
@@ -49,7 +49,7 @@ class PendingResponses:
     def _current_slot_key(self) -> str:
         """今のスロットのキーを返す。"""
         agent = self._parts.agent
-        return app_slot_key(agent.current_name, agent.current_provider)
+        return runtime_slot_key(agent.current_name, agent.current_provider)
 
     def take(self) -> str:
         """現在スロットの未読応答を取り出し、未読表示を解除する。なければ空文字を返す。"""

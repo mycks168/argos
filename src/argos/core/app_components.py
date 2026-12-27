@@ -10,6 +10,7 @@ import logging
 from collections.abc import Iterable
 from pathlib import Path
 
+from argos.config.agent_slot import runtime_slot_key
 from argos.config.input_profiles import InputProfile, parse_profiles, product_id
 from argos.config.ollama_endpoint import OllamaEndpoint
 from argos.config.settings import Settings
@@ -47,11 +48,6 @@ UtteranceRecorder = Recorder | StreamRecorder
 
 # ノブの古い設定（ptt.knob_device）を、製品別入力として扱うときのプリセット名。
 LEGACY_KNOB_PRESET = "media_knob"
-
-
-def app_slot_key(name: str, provider: str) -> str:
-    """アプリ内部で使うスロットキーを作る。"""
-    return f"{provider}\0{name}"
 
 
 def uses_stt_stream(settings: Settings) -> bool:
@@ -155,7 +151,7 @@ def build_voicevox(settings: Settings) -> VoicevoxClient:
 def voicevox_speakers_by_slot_key(settings: Settings) -> dict[str, int]:
     """スロットごとに決めた VOICEVOX の話者を、スロットキーで引ける形にする。"""
     return {
-        app_slot_key(slot.name, slot.provider): slot.voicevox_speaker
+        runtime_slot_key(slot.name, slot.provider): slot.voicevox_speaker
         for slot in settings.agent.slots
         if slot.voicevox_speaker is not None
     }

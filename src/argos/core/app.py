@@ -9,6 +9,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from argos.config.agent_slot import runtime_slot_key
 from argos.config.ollama_endpoint import OllamaEndpoint
 from argos.config.settings import Settings, resolve_agent_slot_model
 from argos.core.android_notice_watcher import (
@@ -20,7 +21,6 @@ from argos.core.android_notice_watcher import (
 )
 from argos.core.app_components import (
     UtteranceRecorder,
-    app_slot_key,
     audio_input_devices,
     build_addressing_judge,
     build_audio_input_stream,
@@ -238,7 +238,7 @@ class ArgosApp:
             SlotVoices(
                 voicevox_speakers_by_slot_key(settings),
                 settings.voicevox.speaker,
-                lambda: app_slot_key(self._agent.current_name, self._agent.current_provider),
+                lambda: runtime_slot_key(self._agent.current_name, self._agent.current_provider),
             ),
             self._report_error,
         )
@@ -778,7 +778,7 @@ class ArgosApp:
 
     def _is_current_slot_key(self, slot_key: str) -> bool:
         """指定スロットが現在表示中ならTrueを返す。"""
-        return slot_key == app_slot_key(self._agent.current_name, self._agent.current_provider)
+        return slot_key == runtime_slot_key(self._agent.current_name, self._agent.current_provider)
 
     def _post_android_notice(self, notice: AndroidNotice) -> None:
         """Androidのアプリ通知を、外部の通知として通知欄へ出す（読み上げは通知の読み上げに任せる）。"""
