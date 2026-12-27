@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from tts_filter import TTSFilter, delete_entry, load_config, normalize_for_tts, save_config, upsert_entry
 
 
@@ -171,3 +173,19 @@ def test_code_block_literal_mode():
     tts_filter.code_block_mode = "literal"
     got = tts_filter.normalize("```python\nREADME.md\n```")
     assert "リードミー エムディー" in got
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("GPIOピンとgpio", "ジーピーアイオーピンとジーピーアイオー"),
+        ("iCloudに保存", "アイクラウドに保存"),
+        ("Wi-FiとWiFiとwifi", "ワイファイとワイファイとワイファイ"),
+        ("ボタンを長押しする", "ボタンをながおしする"),
+        ("砂田橋に行く", "すなだばしに行く"),
+        ("幸範さん", "ゆきのりさん"),
+    ],
+)
+def test_reading_corrections_are_read_from_dictionary(text: str, expected: str) -> None:
+    """読み間違いを直した語が、辞書の読みで読まれることを確かめる。"""
+    assert normalize_for_tts(text) == expected

@@ -8,11 +8,13 @@ acronyms:
   CSS: シーエスエス
   GITEA: ギテア
   GITIGNORE: ギットイグノア
+  GPIO: ジーピーアイオー
   GPSD: ジーピーエスディー
   GPU: ジーピーユー
   HTML: エイチティーエムエル
   HTTP: エイチティーティーピー
   HTTPS: エイチティーティーピーエス
+  ICLOUD: アイクラウド
   IMAGE: イメージ
   JPEG: ジェイペグ
   JSON: ジェイソン
@@ -50,6 +52,8 @@ acronyms:
   URL: ユーアールエル
   UV: ユーブイ
   VOICEVOX: ボイスボックス
+  WI-FI: ワイファイ
+  WIFI: ワイファイ
   YAML: ヤムル
 extensions:
   conf: コンフ
@@ -73,6 +77,9 @@ phrase_rules:
   replacement: \1とお\2
 terms:
   5タップ: ごタップ
+  幸範: ゆきのり
+  砂田橋: すなだばし
   誤変換: ごへんかん
   誤検知: ごけんち
+  長押し: ながおし
   鳥羽: とば

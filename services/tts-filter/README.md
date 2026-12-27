@@ -5,8 +5,8 @@ VOICEVOX などの TTS に渡す前に、技術文書・LLM応答・Markdown を
 ## できること
 
 - `README.md` のようなファイル名を読みやすく正規化
-- `LLM`, `API`, `URL`, `VOICEVOX`, `OpenClaw`, `Gitea`, `gitignore`, `image`, `JPEG`, `PNG`, `autossh`, `GPSD`, `Reminder`, `tmp`, `tmpfs`, `tmux`, `ttyd`, `service`, `uv`, `pytest`, `OFF`, `MCP` などの技術単語や状態表記を辞書で管理
-- `5タップ`, `誤変換`, `鳥羽` などの日本語単語や地名も辞書で管理
+- `LLM`, `API`, `URL`, `VOICEVOX`, `OpenClaw`, `Gitea`, `gitignore`, `image`, `JPEG`, `PNG`, `autossh`, `GPSD`, `Reminder`, `tmp`, `tmpfs`, `tmux`, `ttyd`, `service`, `uv`, `pytest`, `OFF`, `MCP`, `GPIO`, `iCloud`, `Wi-Fi` などの技術単語や状態表記を辞書で管理
+- `5タップ`, `誤変換`, `長押し`, `鳥羽`, `砂田橋` などの日本語単語や地名・人名も辞書で管理
 - path, version, date, time, URL, email を読み上げ向けに整形
 - テストや検証文脈の `通ってる` や `通る` など、文脈依存の読みは正規表現ルールで管理
 - YAML 辞書を API 経由で登録・変更・削除
