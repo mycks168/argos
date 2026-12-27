@@ -7,6 +7,7 @@ import pytest
 from test_app import _patch_app, _settings
 
 from argos.config.settings import Settings
+from argos.core.agent_prompt import voice_prompt
 from argos.core.app import ArgosApp
 from argos.core.terminal_turn import TurnRequest
 from argos.services.agent.runner.client import RunnerSlotBusyError
@@ -101,6 +102,33 @@ def test_text_turn_skips_empty_deltas(monkeypatch):
 
     assert [event.get("delta") for event in events if event["event"] == "text"] == ["応", "答"]
     assert events[-1] == {"event": "done", "text": "応答"}
+
+
+def test_text_turn_sends_prompt_without_voice_hint(monkeypatch):
+    """文だけのターンは、短く話す補足を付けずに依頼する。"""
+    _patch_app(monkeypatch)
+    app = ArgosApp(_settings())
+    asked: list[str] = []
+    monkeypatch.setattr(app._agent, "ask_stream", lambda text: asked.append(text) or iter(["応答"]))
+
+    _run(app, text="質問", want_audio=False)
+
+    assert asked == ["質問"]
+
+
+def test_voice_turn_with_first_reply_adds_both_hints(monkeypatch):
+    """最初の返事を読み上げた声のターンは、本題から短く話す補足を付けて依頼する。履歴には元の発話を残す。"""
+    _patch_app(monkeypatch)
+    app = ArgosApp(_settings())
+    monkeypatch.setattr(app._speech, "synthesize_status_audio", lambda text, _slot_key: text.encode())
+    monkeypatch.setattr(app._speech, "synthesize_response_stream", lambda deltas, slot_key="": iter([("text", "".join(deltas))]))
+    asked: list[str] = []
+    monkeypatch.setattr(app._agent, "ask_stream", lambda text: asked.append(text) or iter(["応答"]))
+
+    _run(app, text="質問", first_reply=lambda: "調べるね。")
+
+    assert asked == [voice_prompt("質問", has_first_reply=True)]
+    assert [message["text"] for message in app._dashboard_state.snapshot()["messages"] if message["role"] == "user"][-1] == "質問"
 
 
 def test_voice_turn_relays_every_delta_after_progress(monkeypatch):
@@ -229,7 +257,7 @@ def test_stream_ports_run_turn_answers_in_slot(monkeypatch):
     events = list(ports.run_turn("質問", lambda: None))
 
     assert events[-1] == {"event": "done", "text": "応答"}
-    assert app._agent.targeted == [("作業", "codex", "質問")]
+    assert app._agent.targeted == [("作業", "codex", voice_prompt("質問", has_first_reply=False))]
 
 
 def test_voice_turn_tells_busy_runner_slot(monkeypatch, capsys):

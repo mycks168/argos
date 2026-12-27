@@ -12,6 +12,7 @@ from typing import cast
 from argos.config.agent_slot import runtime_slot_key
 from argos.config.settings import Settings
 from argos.core.agent_progress import select_progress_start_phrase
+from argos.core.agent_prompt import voice_prompt
 from argos.core.auth_coordinator import AuthCoordinator
 from argos.core.pending_speech import PendingSlotSpeech
 from argos.core.speech_controller import SpeechController
@@ -330,18 +331,22 @@ class TerminalTurnRunner:
         """Web音声ターンだけ進捗音声を先行させ、後続の回答差分列を返す。
 
         first_reply があれば（端末のストリーミング）、stt-gateway が作った最初の返事を開始の声かけに使う。
+        声を返すターンでは、エージェントへの依頼に短く話す補足を付ける（履歴には元の発話を残す）。
         """
         settings = self._parts.settings
         name, provider = target.stream_slot
         if not request.want_audio or not settings.agent_progress.voice:
-            return iter(ask_for_terminal(self._parts.agent, prompt, (name, provider))), None
-        start_phrase = (request.first_reply() if request.first_reply is not None else None) or (
+            agent_prompt = voice_prompt(prompt, has_first_reply=False) if request.want_audio else prompt
+            return iter(ask_for_terminal(self._parts.agent, agent_prompt, (name, provider))), None
+        first_reply = request.first_reply() if request.first_reply is not None else None
+        start_phrase = first_reply or (
             select_progress_start_phrase(prompt, self._parts.acknowledgement, settings.agent_progress.start_phrases)
         )
+        agent_prompt = voice_prompt(prompt, has_first_reply=bool(first_reply))
         start_event = self.progress_event(start_phrase, target.slot_key)
         if start_event is not None:
             yield start_event
-        state = start_agent_stream(lambda record: ask_for_terminal(self._parts.agent, prompt, (name, provider), record))
+        state = start_agent_stream(lambda record: ask_for_terminal(self._parts.agent, agent_prompt, (name, provider), record))
         has_left_slot = self._slot_left_check(target)
 
         def progress_for(phrase: str) -> TurnEvent | None:
