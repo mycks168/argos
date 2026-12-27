@@ -61,6 +61,7 @@
       this.state = null;
       this.timeoutMs = options.timeoutMs;
       this.hostMode = false;
+      this.hostMuted = null;
       this.host = options.host === undefined ? global.ArgosHost : options.host;
       if (this.host) this.connectHost();
       ["pointerdown", "touchstart", "keydown", "wheel"].forEach(name => {
@@ -97,6 +98,16 @@
       } else if (message?.type === "ptt" && typeof message.recording === "boolean") {
         this.options.onHostPtt?.(message.recording);
       }
+    }
+
+    /**
+     * ダッシュボードのミュートを、変わったときだけアプリへ知らせる。
+     * アプリは自分で返事の声を鳴らすため、知らせを受けて鳴らすのを止める。
+     */
+    setMuted(muted) {
+      if (!this.host || this.hostMuted === muted) return;
+      this.hostMuted = muted;
+      this.postToHost({type:"mute", muted});
     }
 
     /** アプリへ知らせる。アプリ側が受けられなくても、会話画面は使い続けられるようにする。 */

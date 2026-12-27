@@ -1604,9 +1604,12 @@
     const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, char => (
       {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[char]
     ));
+    // ミュートを押してから母艦が受け付けるまでの間。車の回線では返事が遅れるため、その間もアプリの声を止めておく。
+    let isMuteRequestPending = false;
     function updateDashboardMuteState(nextMuted) {
       if (nextMuted && !muted) slotAudio.cancel();
       muted = nextMuted;
+      idleScreen.setMuted(muted || isMuteRequestPending);
       muteButton.textContent = muted ? "ミュート中" : "ミュート";
       muteButton.setAttribute("aria-pressed", muted ? "true" : "false");
     }
@@ -2447,7 +2450,18 @@
       }
     }
     muteButton.addEventListener("click", () => {
-      sendControl(muted ? "unmute" : "mute").catch(error => console.error(error));
+      const action = muted ? "unmute" : "mute";
+      // ミュートはすぐアプリへ知らせ、解除は母艦が受け付けてから知らせる。
+      if (action === "mute") {
+        isMuteRequestPending = true;
+        idleScreen.setMuted(true);
+      }
+      sendControl(action)
+        .catch(error => console.error(error))
+        .finally(() => {
+          isMuteRequestPending = false;
+          idleScreen.setMuted(muted);
+        });
     });
     microphoneButton.addEventListener("click", () => {
       sendControl(microphoneEnabled ? "disable_microphone" : "enable_microphone").catch(error => console.error(error));

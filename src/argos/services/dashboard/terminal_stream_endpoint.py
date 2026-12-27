@@ -97,8 +97,9 @@ def serve_terminal_stream(
     channel: ServerWebSocket,
     factory: StreamTurnFactory,
     encode_opus: Callable[[TurnEvent], TurnEvent],
+    should_drop: Callable[[TurnEvent], bool],
 ) -> None:
-    """1 回の PTT のやりとりを最後まで進め、接続を閉じる。"""
+    """1 回の PTT のやりとりを最後まで進め、接続を閉じる。should_drop が真のイベントは送らない。"""
     try:
         start = parse_start(channel.receive(START_TIMEOUT_SECONDS))
     except StartError as exc:
@@ -109,7 +110,13 @@ def serve_terminal_stream(
         log.info("端末のストリーミングが始まりませんでした: %s", exc)
         channel.close()
         return
-    turn = factory.open_stream_turn(start.turn_id, start.slot, lambda event: _send_quietly(channel, event))
+    def send(event: TurnEvent) -> bool:
+        """送らないと決めたイベントは送ったことにして済ませ、それ以外は端末へ送る。"""
+        if should_drop(event):
+            return True
+        return _send_quietly(channel, event)
+
+    turn = factory.open_stream_turn(start.turn_id, start.slot, send)
     if not turn.start():
         _send_quietly(channel, {"event": "error", "code": "stt_unavailable", "message": "stt-gateway のストリーミングを使えません"})
         channel.close()
@@ -121,7 +128,7 @@ def serve_terminal_stream(
         return
     convert = encode_opus if start.wants_opus else _as_is
     for event in turn.finish():
-        if not _send_quietly(channel, convert(event)):
+        if not send(convert(event)):
             # 切れても、エージェントの処理は最後まで進める（返事はダッシュボードに残る）。
             continue
     channel.close()
