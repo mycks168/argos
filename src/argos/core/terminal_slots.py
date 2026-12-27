@@ -7,8 +7,8 @@ import logging
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
+from argos.config.agent_slot import runtime_slot_key
 from argos.config.settings import Settings, resolve_agent_slot_model
-from argos.core.app_components import app_slot_key
 from argos.core.slot_announcer import SlotAnnouncer
 from argos.core.slot_lookup import previous_cycle_slot, slot_model, usage_provider
 from argos.core.speech_controller import SpeechController
@@ -143,7 +143,7 @@ class TerminalSlots:
 
     def _current_slot_key(self) -> str:
         """今のスロットのキーを返す。"""
-        return app_slot_key(self._parts.agent.current_name, self._parts.agent.current_provider)
+        return runtime_slot_key(self._parts.agent.current_name, self._parts.agent.current_provider)
 
     def switch_slot_events(self, is_next: bool, want_audio: bool) -> Iterator[TurnEvent]:
         """端末からスロットを切り替え、切替の案内と未読応答を端末で鳴らすイベントとして返す。

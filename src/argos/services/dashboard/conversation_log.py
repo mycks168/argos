@@ -10,18 +10,13 @@ from collections import deque
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 
+from argos.config.agent_slot import runtime_slot_key
 from argos.services.dashboard.dashboard_conversions import message_from_history
 from argos.services.dashboard.dashboard_models import Message
 from argos.services.dashboard.dashboard_time import now_iso
 
-
-def slot_key(name: str, provider: str) -> str:
-    """会話の履歴をスロットごとに分けるためのキーを作る。"""
-    return f"{provider}\0{name}"
-
-
 # スロットを選ぶ前に届いた会話の置き場所
-UNSELECTED_SLOT_KEY = slot_key("", "")
+UNSELECTED_SLOT_KEY = runtime_slot_key("", "")
 
 
 class ConversationLog:

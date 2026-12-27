@@ -17,6 +17,7 @@ from argos.services.agent.providers.antigravity import AntigravityCliClient
 from argos.services.agent.providers.claude.cli import ClaudeCliClient
 from argos.services.agent.providers.codex.cli import CodexCliClient
 from argos.services.agent.providers.hermes import HermesCliClient
+from argos.services.agent.session_store import slot_key
 from argos.services.agent.slot_selection import find_slot_index, next_cycle_index
 from argos.services.agent.system_prompt import build_agent_prompt
 
@@ -244,9 +245,7 @@ class SystemPromptAgentClient:
 
     def _slot_key(self, index: int) -> str:
         """スロット固有の状態保存キーを返す。"""
-        slot = self._slots[index]
-        raw = f"{slot.name}\0{slot.provider}\0{slot.cwd}"
-        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+        return slot_key(self._slots[index])
 
 
 class RoutedAgentClient:

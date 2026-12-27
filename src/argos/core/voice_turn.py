@@ -6,6 +6,7 @@ import logging
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 
+from argos.config.agent_slot import runtime_slot_key
 from argos.config.settings import Settings
 from argos.core.agent_progress import (
     AgentProgressAnnouncer,
@@ -14,7 +15,7 @@ from argos.core.agent_progress import (
     ProgressTiming,
 )
 from argos.core.agent_prompt import prompt_after_first_reply
-from argos.core.app_components import UtteranceRecorder, app_slot_key
+from argos.core.app_components import UtteranceRecorder
 from argos.core.auth_coordinator import AuthCoordinator
 from argos.core.fast_route import FastRoute, LocalTurns
 from argos.core.pending_speech import PendingSlotSpeech
@@ -169,7 +170,7 @@ class VoiceTurn:
             return
         parts.dashboard.set_slot_busy(name, provider, True)
         parts.status.set(generation, "thinking")
-        announcer = self.start_agent_progress(text, app_slot_key(name, provider), first_reply)
+        announcer = self.start_agent_progress(text, runtime_slot_key(name, provider), first_reply)
         message_id = parts.dashboard.add_message("assistant", "", streaming=True)
         try:
             self._speak_agent_response(self._prompt_for(text, announcer), (name, provider), announcer, message_id)
@@ -200,7 +201,7 @@ class VoiceTurn:
         """エージェントの応答を読み上げる。途中でスロットを切り替えていたら、未読応答として残す。"""
         parts = self._parts
         name, provider = slot
-        slot_key = app_slot_key(name, provider)
+        slot_key = runtime_slot_key(name, provider)
         response = parts.speech.speak_response_stream(
             stop_progress_on_first_delta(parts.agent.ask_stream(prompt), announcer),
             dashboard_message_id=message_id,

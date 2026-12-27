@@ -54,11 +54,6 @@ class AntigravitySessionStore(SlotSessionStore):
         super().__init__(path, label="Antigravity 会話ID")
 
 
-def _slot_key(slot: AgentSlot) -> str:
-    """保存用にスロット設定から安定したキーを作る。"""
-    return slot_key(slot)
-
-
 class AntigravityCliClient(SlotConversationClient[AntigravityConversation]):
     """agy CLI を使って Antigravity と対話する。"""
 
@@ -70,7 +65,7 @@ class AntigravityCliClient(SlotConversationClient[AntigravityConversation]):
             if slot.provider.lower() != "antigravity":
                 raise ValueError(f"Antigravityクライアントでは扱えないスロットです: {slot.name} provider={slot.provider}")
             conversation_id = (
-                self._store.load(_slot_key(slot))
+                self._store.load(slot_key(slot))
                 if settings.antigravity.continue_session and settings.antigravity.resume_saved
                 else ""
             )
@@ -78,7 +73,7 @@ class AntigravityCliClient(SlotConversationClient[AntigravityConversation]):
                 "Antigravity セッション保存設定: slot=%s path=%s key=%s loaded=%s",
                 slot.name,
                 Path(settings.agent.state_path).expanduser(),
-                _slot_key(slot)[:12],
+                slot_key(slot)[:12],
                 bool(conversation_id),
             )
             self._conversations.append(
@@ -113,7 +108,7 @@ class AntigravityCliClient(SlotConversationClient[AntigravityConversation]):
         conversation_id = json_conversation_id or _load_last_conversation_id(self._settings, conversation.slot)
         if self._settings.antigravity.continue_session and conversation_id and conversation_id != conversation.conversation_id:
             conversation.conversation_id = conversation_id
-            self._store.save(_slot_key(conversation.slot), conversation_id)
+            self._store.save(slot_key(conversation.slot), conversation_id)
 
         if json_answer:
             yield json_answer
@@ -132,7 +127,7 @@ class AntigravityCliClient(SlotConversationClient[AntigravityConversation]):
         """現在のスロットを新規会話として扱う。"""
         conversation = self._conversations[self._index]
         conversation.conversation_id = ""
-        self._store.clear(_slot_key(conversation.slot))
+        self._store.clear(slot_key(conversation.slot))
 
     def _build_command(self, conversation: AntigravityConversation, prompt: str) -> list[str]:
         """Antigravity CLI のコマンドラインを構築する。"""

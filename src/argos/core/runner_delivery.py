@@ -8,8 +8,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
+from argos.config.agent_slot import runtime_slot_key
 from argos.config.settings import Settings
-from argos.core.app_components import app_slot_key
 from argos.core.pending_speech import PendingSlotSpeech
 from argos.core.periodic_monitor import PeriodicMonitor
 from argos.core.slot_lookup import find_slot
@@ -56,7 +56,7 @@ class RunnerJob:
     @property
     def slot_key(self) -> str:
         """ジョブのスロットキー。"""
-        return app_slot_key(self.slot_name, self.provider)
+        return runtime_slot_key(self.slot_name, self.provider)
 
 
 @runtime_checkable

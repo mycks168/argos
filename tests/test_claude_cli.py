@@ -3,7 +3,8 @@ from pathlib import Path
 
 from argos.config.agent_slot import AgentSlot
 from argos.config.settings import Settings
-from argos.services.agent.providers.claude.cli import ClaudeCliClient, _slot_key
+from argos.services.agent.providers.claude.cli import ClaudeCliClient
+from argos.services.agent.session_store import slot_key as session_slot_key
 
 
 def _settings(tmp_path: Path) -> Settings:
@@ -113,7 +114,7 @@ def test_claude_ask_stream_generates_and_saves_session_id(monkeypatch, tmp_path)
 
     # 3. セッションIDがファイルに保存されているか確認
     state_data = json.loads(Path(settings.agent_state_path).read_text(encoding="utf-8"))
-    assert state_data[_slot_key(settings.agent_slots[0])] == session_id
+    assert state_data[session_slot_key(settings.agent_slots[0])] == session_id
 
 
 def test_claude_uses_slot_command_and_extra_args(monkeypatch, tmp_path):
@@ -193,7 +194,7 @@ def test_claude_uses_saved_session(monkeypatch, tmp_path):
 
     saved_uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
     Path(settings.agent_state_path).write_text(
-        json.dumps({_slot_key(settings.agent_slots[0]): saved_uuid}),
+        json.dumps({session_slot_key(settings.agent_slots[0]): saved_uuid}),
         encoding="utf-8",
     )
 
@@ -233,7 +234,7 @@ def test_claude_reset_current(monkeypatch, tmp_path):
     client = ClaudeCliClient(settings)
 
     # セッションIDを擬似的にロード・保存しておく
-    slot_key = _slot_key(settings.agent_slots[0])
+    slot_key = session_slot_key(settings.agent_slots[0])
     client._store.save(slot_key, "some-uuid")
 
     # リセットの実行

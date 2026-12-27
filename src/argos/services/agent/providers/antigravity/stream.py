@@ -30,8 +30,8 @@ from argos.config.settings import (
 )
 from argos.services.agent.providers.antigravity.cli import (
     AntigravitySessionStore,
-    _slot_key,
 )
+from argos.services.agent.session_store import slot_key
 
 log = logging.getLogger(__name__)
 
@@ -218,7 +218,7 @@ class AntigravityStreamClient:
         self._slot = slot
         self._registry = registry
         self._start = start
-        self._key = _slot_key(slot)
+        self._key = slot_key(slot)
         self._store = AntigravitySessionStore(Path(settings.agent.state_path).expanduser())
         self._turn_timeout = parse_go_duration(settings.antigravity.print_timeout)
 

@@ -8,8 +8,9 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 
+from argos.config.agent_slot import runtime_slot_key
 from argos.services.dashboard.change_feed import ChangeFeed
-from argos.services.dashboard.conversation_log import ConversationLog, slot_key
+from argos.services.dashboard.conversation_log import ConversationLog
 from argos.services.dashboard.dashboard_conversions import (
     message_identity,
     wifi_from_status,
@@ -105,7 +106,7 @@ class DashboardState:
     def set_agent(self, name: str, provider: str, model: str = "", usage_provider: str = "") -> None:
         """現在のエージェントスロット表示を更新する。"""
         with self._lock:
-            self._conversations.select(slot_key(name, provider))
+            self._conversations.select(runtime_slot_key(name, provider))
             self._roster.activate(self._ensure_slot_locked(name, provider))
             self._agent = {
                 "name": name,
@@ -226,20 +227,20 @@ class DashboardState:
         """指定スロットへ会話メッセージを追加し、メッセージIDを返す。"""
         with self._lock:
             self._ensure_slot_locked(name, provider)
-            message_id = self._conversations.add(slot_key(name, provider), role, text, streaming=streaming)
+            message_id = self._conversations.add(runtime_slot_key(name, provider), role, text, streaming=streaming)
             self._publish_locked()
         return message_id
 
     def slot_messages(self, name: str, provider: str) -> list[Message]:
         """指定スロットの会話履歴を返す。"""
         with self._lock:
-            return self._conversations.messages(slot_key(name, provider))
+            return self._conversations.messages(runtime_slot_key(name, provider))
 
     def replace_slot_messages(self, name: str, provider: str, messages: Sequence[Mapping[str, object]]) -> None:
         """指定スロットの会話履歴を外部履歴で置き換える。"""
         with self._lock:
             self._ensure_slot_locked(name, provider)
-            self._conversations.replace(slot_key(name, provider), messages)
+            self._conversations.replace(runtime_slot_key(name, provider), messages)
             self._publish_locked()
 
     def merge_slot_messages(self, name: str, provider: str, messages: Sequence[Mapping[str, object]]) -> None:
@@ -300,7 +301,7 @@ class DashboardState:
     def reconcile_runner_result(self, name: str, provider: str, result: str) -> bool:
         """切断前まで表示した端末応答をRunnerの完成結果で補完する。"""
         with self._lock:
-            message = self._conversations.last_assistant_message(slot_key(name, provider))
+            message = self._conversations.last_assistant_message(runtime_slot_key(name, provider))
             if message is None or not result.startswith(str(message.get("text", ""))):
                 return False
             message["text"] = result

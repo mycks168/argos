@@ -44,11 +44,6 @@ class HermesSessionStore(SlotSessionStore):
         super().__init__(path, label="Hermes session ID")
 
 
-def _slot_key(slot: AgentSlot) -> str:
-    """保存用にスロット設定から安定したキーを作る。"""
-    return slot_key(slot)
-
-
 class HermesCliClient(SlotConversationClient[HermesConversation]):
     """Hermes Agent CLI を使って対話する。"""
 
@@ -59,11 +54,11 @@ class HermesCliClient(SlotConversationClient[HermesConversation]):
         for slot in settings.agent.slots:
             if slot.provider.lower() != "hermes":
                 raise ValueError(f"Hermesクライアントでは扱えないスロットです: {slot.name} provider={slot.provider}")
-            stored_session_id = self._store.load(_slot_key(slot)) if settings.hermes.resume_saved else ""
+            stored_session_id = self._store.load(slot_key(slot)) if settings.hermes.resume_saved else ""
             session_id = stored_session_id if _is_resume_session_id(stored_session_id) else ""
             if stored_session_id and not session_id:
                 log.warning("Hermes resume用ではないsession IDを無視します: slot=%s value=%s", slot.name, stored_session_id)
-                self._store.clear(_slot_key(slot))
+                self._store.clear(slot_key(slot))
             self._conversations.append(HermesConversation(slot=slot, session_id=session_id))
 
     @override
@@ -91,7 +86,7 @@ class HermesCliClient(SlotConversationClient[HermesConversation]):
         )
         if session_id:
             conversation.session_id = session_id
-            self._store.save(_slot_key(conversation.slot), session_id)
+            self._store.save(slot_key(conversation.slot), session_id)
         answer = _strip_session_info(stdout).strip()
         if not answer:
             raise RuntimeError("Hermes CLI から応答本文を取得できませんでした")
@@ -101,7 +96,7 @@ class HermesCliClient(SlotConversationClient[HermesConversation]):
         """現在のスロットを新規会話として扱う。"""
         conversation = self._conversations[self._index]
         conversation.session_id = ""
-        self._store.clear(_slot_key(conversation.slot))
+        self._store.clear(slot_key(conversation.slot))
 
     def _build_command(self, conversation: HermesConversation, prompt: str) -> list[str]:
         """Hermes CLI のコマンドラインを構築する。"""

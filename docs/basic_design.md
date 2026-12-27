@@ -16,6 +16,9 @@
 | `config/` | 設定の読み取りと、設定の値の型 | `yaml_config`・`value_types` |
 | `value_types/` | 層をまたいで使う値の型（JSON・HTTP・numpy の配列） | なし |
 
+- スロットのキーは2種類あり、どちらも作る関数を1つにまとめる。
+  - 動いている間にスロットを見分けるキー（`provider` と名前を NUL でつなぐ）: `config/agent_slot.py` の `runtime_slot_key`。本体・ダッシュボード・端末の中継・Runner が使う。Runner は前後の空白と provider の大文字小文字を整えてから渡す。
+  - 会話の続きを保存するときのキー（名前・provider・作業フォルダのハッシュ）: `services/agent/session_store.py` の `slot_key`。エージェントの呼び出しと CLI 4種が使う。
 - `yaml_config.py` は、スキルのスクリプトが `argos.yaml_config.project_environment()` として名前で読むため、直下に置く。
 - `core/` は、`app.py` の `ArgosApp` に部品の組み立て・起動と停止・部品どうしの接続だけを置き、中身は受け持ちごとのファイルに分ける。分けた部品は `ArgosApp` を呼び返さず、使う操作は関数かデータクラスで受け取る。
   - 組み立て: `app_components.py`（設定から部品を作る）

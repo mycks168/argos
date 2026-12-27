@@ -9,9 +9,9 @@ from collections.abc import Callable, Generator, Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import cast
 
+from argos.config.agent_slot import runtime_slot_key
 from argos.config.settings import Settings
 from argos.core.agent_progress import select_progress_start_phrase
-from argos.core.app_components import app_slot_key
 from argos.core.auth_coordinator import AuthCoordinator
 from argos.core.pending_speech import PendingSlotSpeech
 from argos.core.speech_controller import SpeechController
@@ -73,7 +73,7 @@ class TurnTarget:
     @property
     def slot_key(self) -> str:
         """スロットキー。"""
-        return app_slot_key(self.name, self.provider)
+        return runtime_slot_key(self.name, self.provider)
 
     @property
     def stream_slot(self) -> tuple[str, str]:

@@ -3,7 +3,8 @@ from pathlib import Path
 
 from argos.config.agent_slot import AgentSlot
 from argos.config.settings import Settings
-from argos.services.agent.providers.codex.cli import CodexCliClient, _slot_key
+from argos.services.agent.providers.codex.cli import CodexCliClient
+from argos.services.agent.session_store import slot_key as session_slot_key
 
 
 def _settings(tmp_path, stream_mode="stream"):
@@ -422,7 +423,7 @@ def test_slot_model_overrides_global_without_changing_session_key(tmp_path):
     command = client._build_command(client._conversations[0], "/tmp/out.txt")
 
     assert command[command.index("-m") + 1] == "slot-model-a"
-    assert _slot_key(first_slot) == _slot_key(second_slot)
+    assert session_slot_key(first_slot) == session_slot_key(second_slot)
 
 
 def test_slot_command_and_extra_args_override_codex_defaults(tmp_path):

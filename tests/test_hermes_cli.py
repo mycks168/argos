@@ -159,10 +159,10 @@ def test_hermes_uses_saved_session(monkeypatch, tmp_path):
     settings = _settings(tmp_path)
     client = HermesCliClient(settings)
     Path(settings.agent_state_path).parent.mkdir(parents=True, exist_ok=True)
-    from argos.services.agent.providers.hermes.cli import _slot_key
+    from argos.services.agent.session_store import slot_key
 
     Path(settings.agent_state_path).write_text(
-        json.dumps({_slot_key(settings.agent_slots[0]): "20260607_102005_eb28d3"}),
+        json.dumps({slot_key(settings.agent_slots[0]): "20260607_102005_eb28d3"}),
         encoding="utf-8",
     )
     calls = []

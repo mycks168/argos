@@ -87,12 +87,7 @@ def _legacy_session_store_paths(settings: Settings) -> tuple[Path, ...]:
     return tuple(paths)
 
 
-def _slot_key(slot: AgentSlot) -> str:
-    """保存用にスロット設定から安定したキーを作る。"""
-    return slot_key(slot)
-
-
-def _legacy_slot_key(slot: AgentSlot, settings: Settings) -> str:
+def _legacyslot_key(slot: AgentSlot, settings: Settings) -> str:
     """旧Codexスロット形式の保存キーを作る。"""
     raw = "\0".join((slot.name, slot.cwd, settings.codex.home, settings.codex.model))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
@@ -109,13 +104,13 @@ class CodexCliClient(SlotConversationClient[CodexConversation]):
             if slot.provider.lower() != "codex":
                 raise ValueError(f"Codexクライアントでは扱えないスロットです: {slot.name} provider={slot.provider}")
             store_path = _session_store_path(settings)
-            slot_key = _slot_key(slot)
-            session_id = self._store.load(slot_key) or self._store.load(_legacy_slot_key(slot, settings))
+            stored_key = slot_key(slot)
+            session_id = self._store.load(stored_key) or self._store.load(_legacyslot_key(slot, settings))
             log.info(
                 "Codex セッション保存設定: slot=%s path=%s key=%s loaded=%s",
                 slot.name,
                 store_path,
-                slot_key[:12],
+                stored_key[:12],
                 bool(session_id),
             )
             self._conversations.append(CodexConversation(slot=slot, session_id=session_id))
@@ -216,7 +211,7 @@ class CodexCliClient(SlotConversationClient[CodexConversation]):
             session_id,
             store_path,
         )
-        self._store.save(_slot_key(conversation.slot), session_id)
+        self._store.save(slot_key(conversation.slot), session_id)
 
     @staticmethod
     def _wait_for_process(process: subprocess.Popen[str]) -> None:
@@ -245,7 +240,7 @@ class CodexCliClient(SlotConversationClient[CodexConversation]):
             session_id,
             store_path,
         )
-        self._store.save(_slot_key(conversation.slot), session_id)
+        self._store.save(slot_key(conversation.slot), session_id)
 
     @staticmethod
     def _finish_response(output_state: CodexOutputState, text: str) -> Generator[str, None, None]:
@@ -265,7 +260,7 @@ class CodexCliClient(SlotConversationClient[CodexConversation]):
         conversation = self._conversations[self._index]
         conversation.started = False
         conversation.session_id = ""
-        self._store.clear(_slot_key(conversation.slot))
+        self._store.clear(slot_key(conversation.slot))
 
     def _build_command(self, conversation: CodexConversation, output_path: str) -> list[str]:
         """Codex CLI のコマンドラインを構築する。"""
