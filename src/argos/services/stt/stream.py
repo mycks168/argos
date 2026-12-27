@@ -20,7 +20,7 @@ from argos.value_types.json_values import to_float, to_optional_text
 
 if TYPE_CHECKING:
     pass
-from argos.services.stt.ack_options import add_ack_opener
+from argos.services.stt.ack_options import AckOpenerPicker
 from argos.services.stt.opus_encoding import (
     OpusPacket,
     packets_for,
@@ -58,9 +58,11 @@ class SttStreamUtterance:
         audio: StreamAudio,
         options: StreamOptions | None = None,
         on_backchannel: Callable[[str, int], object] | None = None,
+        openers: AckOpenerPicker | None = None,
     ) -> None:
-        """接続先と音声の形式、相槌を受け取ったときの呼び出し先、start に付ける指定を保持する。"""
+        """接続先と音声の形式、相槌を受け取ったときの呼び出し先、start に付ける指定、書き出しの選び手を保持する。"""
         options = options or StreamOptions()
+        self._openers = openers or AckOpenerPicker()
         self._url = endpoint.url
         self._token = endpoint.token
         self._language = endpoint.language
@@ -167,7 +169,7 @@ class SttStreamUtterance:
                 log.info("stt-gateway の最初の返事が%.1f秒以内に届きませんでした", timeout)
                 return None
             # 書き出しはモデルに作らせず、ここで付ける（ARGOS_ACK_OPTIONS の説明を参照）。
-            return add_ack_opener(self._ack) if self._ack else None
+            return self._openers.add_opener(self._ack) if self._ack else None
         finally:
             self.close()
 
@@ -360,6 +362,8 @@ class SttStreamClient:
         self._endpoint = replace(endpoint, url=stream_url(endpoint.url))
         self._bitrate = parse_bitrate(opus_bitrate)
         self._options = options
+        # 直前と同じ書き出しを続けないよう、発話をまたいで1つの選び手を使う。
+        self._openers = AckOpenerPicker()
 
     def open(self, sample_rate: int, on_backchannel: Callable[[str, int], object] | None = None) -> SttStreamUtterance:
         """新しい発話の送受信を始める。"""
@@ -368,6 +372,7 @@ class SttStreamClient:
             audio=StreamAudio(sample_rate, self._bitrate),
             options=self._options,
             on_backchannel=on_backchannel,
+            openers=self._openers,
         )
         utterance.start()
         return utterance

@@ -10,7 +10,6 @@ import numpy as np
 import pytest
 
 import argos.services.stt.ack_options as ack_options_module
-import argos.services.stt.stream as stream_module
 from argos.services.stt.ack_options import ARGOS_ACK_OPTIONS, build_start_options
 from argos.services.stt.opus_encoding import (
     OpusPacketEncoder,
@@ -418,25 +417,31 @@ def test_argos_ack_prompt_varies_by_kind_without_promising_work():
     assert not any(reply.startswith(ack_options_module.ACK_OPENERS[:-1]) for reply in replies)
 
 
-def test_add_ack_opener_varies_and_skips_non_action(monkeypatch):
+def test_ack_opener_picker_varies_and_skips_non_action():
     """取りかかる言い方の返事だけに、直前と違う書き出しを付ける。"""
-    monkeypatch.setattr(ack_options_module, "_last_opener", None)
-    first = ack_options_module.add_ack_opener("調べるね。", choice=lambda options: options[0])
-    assert first == "えっと、調べるね。"
+    picker = ack_options_module.AckOpenerPicker(choice=lambda options: options[0])
+    assert picker.add_opener("調べるね。") == "えっと、調べるね。"
     # 直前の「えっと、」は候補から外れる。
-    second = ack_options_module.add_ack_opener("見てみるね。", choice=lambda options: options[0])
-    assert second == "じゃあ、見てみるね。"
+    assert picker.add_opener("見てみるね。") == "じゃあ、見てみるね。"
     # 空の書き出し（付けない）も選べる。
-    assert ack_options_module.add_ack_opener("考えるね。", choice=lambda options: "") == "考えるね。"
+    assert ack_options_module.AckOpenerPicker(choice=lambda options: "").add_opener("考えるね。") == "考えるね。"
     # あいさつ・固定の文言・すでに書き出しがある返事には付けない。
+    fixed = ack_options_module.AckOpenerPicker(choice=lambda options: "よし、")
     for text in ("お疲れさま！", "えっと、ちょっと待ってね。", "うん、やってみるね。", "電源切るね。"):
-        assert ack_options_module.add_ack_opener(text, choice=lambda options: "よし、") == text
-    assert ack_options_module.add_ack_opener("ちょっと確認してみるね。", choice=lambda options: "よし、") == "よし、ちょっと確認してみるね。"
+        assert fixed.add_opener(text) == text
+    assert fixed.add_opener("ちょっと確認してみるね。") == "よし、ちょっと確認してみるね。"
+
+
+def test_ack_opener_picker_uses_random_choice_by_default():
+    """既定では候補から無作為に選ぶ。"""
+    reply = ack_options_module.AckOpenerPicker().add_opener("調べるね。")
+    assert reply.endswith("調べるね。")
+    assert reply[: -len("調べるね。")] in ack_options_module.ACK_OPENERS
 
 
 def test_wait_ack_adds_opener(monkeypatch):
     """wait_ack は、届いた返事に書き出しを付けて返す。"""
-    monkeypatch.setattr(stream_module, "add_ack_opener", lambda text: "うん、" + text)
+    monkeypatch.setattr(ack_options_module.AckOpenerPicker, "add_opener", lambda _self, text: "うん、" + text)
     ws = FakeWebSocket(on_end=_reply(transcript="天気どう？", ack="調べるね。"))
     utterance, _ = _utterance(ws)
     utterance.feed(_pcm(0.3))

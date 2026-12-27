@@ -7,13 +7,8 @@ import random
 import re
 import threading
 from collections.abc import Callable
-from typing import TYPE_CHECKING
 
 from argos.value_types.json_types import JsonObject
-
-if TYPE_CHECKING:
-    pass
-
 
 # 最初の返事（ack）の作り方。ARGOS では ack の後にエージェントの本回答が続くため、
 # 内容を受け止める（言葉を繰り返す・聞き返す）と本回答と同じ受け止めが 2 回続いて不自然になる。
@@ -26,7 +21,7 @@ if TYPE_CHECKING:
 # 使う言い方を示す形で指示する。
 # 書き出し（「じゃあ、」など）はモデルに作らせない。出力1トークンは入力の約75トークン分重く、
 # 書き出しの約3トークンで約25ms遅くなるうえ、リクエストごとに独立しているため「毎回変える」指示が
-# 効かず「じゃあ」に偏った（206件中122件）。書き出しは ARGOS 側で付ける（add_ack_opener）。
+# 効かず「じゃあ」に偏った（206件中122件）。書き出しは ARGOS 側で付ける（AckOpenerPicker）。
 # 例は種類ごとに1組。「やってみるね」の例が2組あると、質問にも「やってみるね」と返しがちだった
 # （質問94件中38件）。質問の例は聞き方を変えて入れる。
 # 「聞き手」「答えを知らない」「日本語で」を外すと、小型の LLM が質問に答えて言い切ったり、
@@ -65,22 +60,27 @@ _ACK_ACTION_PATTERN = re.compile(r"^(?:ちょっと)?(?:調べ|やって|見て|
 _ACK_OPENER_STARTS = tuple(opener for opener in ACK_OPENERS if opener) + ("えーっと", "うーん", "そっか", "なるほど")
 
 
-_last_opener: str | None = None
+class AckOpenerPicker:
+    """最初の返事の書き出しを選ぶ。直前に選んだものは選ばない。
 
+    発話ごとの部品は別々のスレッドで動くため、直前の書き出しはロックで守る。
+    """
 
-_opener_lock = threading.Lock()
+    def __init__(self, choice: Callable[[list[str]], str] = random.choice) -> None:
+        """候補から1つを選ぶ関数を持つ。"""
+        self._choice = choice
+        self._last_opener: str | None = None
+        self._lock = threading.Lock()
 
-
-def add_ack_opener(text: str, choice: Callable[[list[str]], str] = random.choice) -> str:
-    """取りかかる言い方の返事に、直前とは違う書き出しを付けて返す。対象外の返事はそのまま返す。"""
-    global _last_opener
-    stripped = text.strip()
-    if not _ACK_ACTION_PATTERN.match(stripped) or stripped.startswith(_ACK_OPENER_STARTS):
-        return stripped
-    with _opener_lock:
-        opener = choice([candidate for candidate in ACK_OPENERS if candidate != _last_opener])
-        _last_opener = opener
-    return opener + stripped
+    def add_opener(self, text: str) -> str:
+        """取りかかる言い方の返事に、直前とは違う書き出しを付けて返す。対象外の返事はそのまま返す。"""
+        stripped = text.strip()
+        if not _ACK_ACTION_PATTERN.match(stripped) or stripped.startswith(_ACK_OPENER_STARTS):
+            return stripped
+        with self._lock:
+            opener = self._choice([candidate for candidate in ACK_OPENERS if candidate != self._last_opener])
+            self._last_opener = opener
+        return opener + stripped
 
 
 def build_start_options(
