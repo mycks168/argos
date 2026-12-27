@@ -145,6 +145,7 @@ class WakewordFlow:
             ),
             UtteranceRecording(
                 min_seconds=wakeword.record_min_seconds,
+                listen_wait_seconds=wakeword.listen_wait_seconds,
                 max_seconds=wakeword.record_max_seconds,
                 silence_seconds=wakeword.record_silence_seconds,
                 pre_roll_seconds=wakeword.pre_roll_seconds,

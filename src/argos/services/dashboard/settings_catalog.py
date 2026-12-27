@@ -222,6 +222,7 @@ DESCRIPTION_BY_KEY = {
     "wakeword.interval_seconds": "呼びかけ判定を実行する間隔です。",
     "wakeword.chunk_ms": "マイクから一度に読み取る音声の長さです。",
     "wakeword.record_min_seconds": "呼びかけ後に必ず録音する最短時間です。",
+    "wakeword.listen_wait_seconds": "呼びかけを検知してから、話し始めるのを待つ時間です。",
     "wakeword.record_max_seconds": "呼びかけ後に録音する最長時間です。",
     "wakeword.record_silence_seconds": "発話終了と判断する無音継続時間です。",
     "wakeword.pre_roll_seconds": "呼びかけ検出前から録音へ含める時間です。発話先頭の欠落を防ぎます。",

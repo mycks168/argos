@@ -307,7 +307,9 @@ class WakeWordListener:
             context.reset()
             progress.actual_samples = 0
             return
-        wav_path = self._recorder.record(context.stream.read, pre_roll_frames=list(context.raw_ring))
+        wav_path = self._recorder.record(
+            context.stream.read, pre_roll_frames=list(context.raw_ring), is_after_wake_word=True
+        )
         context.reset()
         if wav_path:
             self._on_recording_ready(wav_path)

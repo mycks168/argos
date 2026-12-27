@@ -80,9 +80,10 @@ wakeword:
   embedding_hef: ''
   threshold: 0.5
   capture_sample_rate: 48000
-  interval_seconds: 0.25
+  interval_seconds: 0.05
   chunk_ms: 80
   record_min_seconds: 1.0
+  listen_wait_seconds: 3.0
   record_max_seconds: 60.0
   record_silence_seconds: 1.0
   pre_roll_seconds: 3.0

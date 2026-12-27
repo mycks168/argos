@@ -114,23 +114,46 @@ def detect_vad_segments(
     return segments
 
 
+@dataclass(frozen=True)
+class ListenWindow:
+    """発話の終わりを探すときの区切り。
+
+    start_seconds は検知した位置で、それより前は前置きの音声。min_seconds と wait_seconds は
+    検知した位置から数える。検知のあとにまだ話していなければ、wait_seconds までは終わりにしない。
+    """
+
+    start_seconds: float = 0.0
+    min_seconds: float = 0.0
+    wait_seconds: float = 0.0
+
+
+def _chunks(seconds: float) -> int:
+    """秒数を VAD の窓の数にする。"""
+    return int(seconds * SAMPLE_RATE / WINDOW_SAMPLES)
+
+
 def estimate_endpoint_from_vad(
     probabilities: FloatArray,
     *,
     threshold: float,
-    min_seconds: float,
     min_silence_seconds: float,
+    window: ListenWindow,
 ) -> float | None:
     """VAD確率列から発話終了候補秒を返す。"""
-    min_chunks = max(1, int(min_seconds * SAMPLE_RATE / WINDOW_SAMPLES))
-    min_silence_chunks = max(1, int(min_silence_seconds * SAMPLE_RATE / WINDOW_SAMPLES))
+    start_chunk = _chunks(window.start_seconds)
+    min_end_chunk = start_chunk + max(1, _chunks(window.min_seconds))
+    wait_end_chunk = start_chunk + _chunks(window.wait_seconds)
+    min_silence_chunks = max(1, _chunks(min_silence_seconds))
     speech_seen = False
+    heard_after_start = False
     last_speech_index = 0
     for index, probability in enumerate(probabilities):
         if probability >= threshold:
             speech_seen = True
+            heard_after_start = heard_after_start or index >= start_chunk
             last_speech_index = index
             continue
-        if speech_seen and index >= min_chunks and index - last_speech_index >= min_silence_chunks:
+        is_waiting = index < min_end_chunk or (not heard_after_start and index < wait_end_chunk)
+        if speech_seen and not is_waiting and index - last_speech_index >= min_silence_chunks:
             return (last_speech_index + 1) * WINDOW_SAMPLES / SAMPLE_RATE
     return None

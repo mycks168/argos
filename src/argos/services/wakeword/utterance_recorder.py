@@ -50,21 +50,36 @@ class UtteranceRecorder:
         self._load_vad_model = load_vad_model
         self._stop = stop
 
-    def record(self, read_chunk: Callable[[], bytes], pre_roll_frames: list[bytes] | None = None) -> str:
-        """検知後の発話を無音または最大秒数までWAVへ保存する。"""
+    def record(
+        self,
+        read_chunk: Callable[[], bytes],
+        pre_roll_frames: list[bytes] | None = None,
+        *,
+        is_after_wake_word: bool = False,
+    ) -> str:
+        """検知後の発話を無音または最大秒数までWAVへ保存する。
+
+        is_after_wake_word は、呼びかけを検知したあとの録音であることを表す。このときだけ、
+        検知のあと話し始めるのを listen_wait_seconds まで待つ。追いかけ受付や常時受付は、
+        話し始めた音で録音を始めるので待たない。
+        """
+        wait_seconds = self._recording.listen_wait_seconds if is_after_wake_word else 0.0
         if self._endpoint.mode == "vad":
             vad_model = self._load_vad_model()
             if vad_model is not None:
-                return self._record_vad(read_chunk, vad_model, pre_roll_frames)
+                return self._record_vad(read_chunk, vad_model, pre_roll_frames, wait_seconds)
             log.warning("VADモデルを使えないためRMS終了判定へフォールバックします")
-        return self._record_rms(read_chunk, pre_roll_frames)
+        return self._record_rms(read_chunk, pre_roll_frames, wait_seconds)
 
-    def _record_rms(self, read_chunk: Callable[[], bytes], pre_roll_frames: list[bytes] | None = None) -> str:
+    def _record_rms(
+        self, read_chunk: Callable[[], bytes], pre_roll_frames: list[bytes] | None, wait_seconds: float
+    ) -> str:
         """検知後の発話をRMS無音判定または最大秒数までWAVへ保存する。"""
         frames: list[bytes] = list(pre_roll_frames or [])
         self._emit(frames, pre_roll=True)
         started_at = time.monotonic()
         silent_since: float | None = None
+        has_heard_speech = False
         while not self._stop.is_set():
             try:
                 model_data = read_chunk()
@@ -77,8 +92,9 @@ class UtteranceRecorder:
             frames.append(model_data)
             self._emit([model_data])
             elapsed = time.monotonic() - started_at
-            rms = pcm16_rms(model_data)
-            if elapsed >= self._recording.min_seconds and rms < self._recording.silence_rms_threshold:
+            is_quiet = pcm16_rms(model_data) < self._recording.silence_rms_threshold
+            has_heard_speech = has_heard_speech or not is_quiet
+            if is_quiet and self._may_end_on_silence(elapsed, has_heard_speech or elapsed >= wait_seconds):
                 silent_since = silent_since or time.monotonic()
                 if time.monotonic() - silent_since >= self._recording.silence_seconds and not self._should_extend():
                     break
@@ -92,7 +108,8 @@ class UtteranceRecorder:
         self,
         read_chunk: Callable[[], bytes],
         vad_model: SileroVadModel,
-        pre_roll_frames: list[bytes] | None = None,
+        pre_roll_frames: list[bytes] | None,
+        wait_seconds: float,
     ) -> str:
         """検知後の発話をVADの発話終了判定または最大秒数までWAVへ保存する。"""
         frames: list[bytes] = list(pre_roll_frames or [])
@@ -103,7 +120,13 @@ class UtteranceRecorder:
         check_interval = max(MIN_VAD_CHECK_SECONDS, self._endpoint.vad_check_seconds)
         import numpy as np
 
-        from argos.services.wakeword.vad import estimate_endpoint_from_vad
+        from argos.services.wakeword.vad import SAMPLE_RATE, ListenWindow, estimate_endpoint_from_vad
+
+        window = ListenWindow(
+            start_seconds=samples.size / SAMPLE_RATE,
+            min_seconds=self._recording.min_seconds,
+            wait_seconds=wait_seconds,
+        )
 
         while not self._stop.is_set():
             try:
@@ -124,8 +147,8 @@ class UtteranceRecorder:
                 end_seconds = estimate_endpoint_from_vad(
                     probabilities,
                     threshold=self._endpoint.vad_threshold,
-                    min_seconds=self._recording.min_seconds,
                     min_silence_seconds=self._endpoint.vad_min_silence_seconds,
+                    window=window,
                 )
                 if end_seconds is not None and not self._should_extend():
                     log.info("VAD発話終了: end=%.2fs elapsed=%.2fs", end_seconds, elapsed)
@@ -134,6 +157,10 @@ class UtteranceRecorder:
                 log.info("VAD発話録音が最大秒数に到達しました: %.2fs", elapsed)
                 break
         return _save_frames(frames)
+
+    def _may_end_on_silence(self, elapsed: float, is_done_waiting: bool) -> bool:
+        """検知のあとの経過秒から、無音で録音を終えてよい頃かを返す。"""
+        return elapsed >= self._recording.min_seconds and is_done_waiting
 
     def _emit(self, frames: list[bytes], *, pre_roll: bool = False) -> None:
         """録音中の音声を呼び出し先へ渡す。失敗しても録音は続ける。"""

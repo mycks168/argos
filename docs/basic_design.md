@@ -818,7 +818,7 @@ AUDIO_INPUT_DEVICES=plughw:CARD=H2,DEV=0;plughw:CARD=Microphone,DEV=0
 検知後の録音は無音またはVADの発話終了で止める。終了を検出できない場合の安全上限は`wakeword.record_max_seconds`で指定し、既定は60秒とする。
 
 - `ARGOS_WAKEWORD_MODEL_DIR` にLiveKit形式の `argos.onnx`、`melspectrogram.onnx`、`embedding_model.onnx` を置く
-- スコアは、新しく入った音声の分だけ計算して出す（`argos.services.wakeword.streaming_scorer`）。80ms（1280サンプル）ごとに、直前の480サンプルを前置きにしてメル特徴量8フレームを計算し、8フレームたまるごとに音声埋め込みを1つ足す。直近の音声埋め込み16個（約2秒分）がそろったら、`ARGOS_WAKEWORD_INTERVAL_SECONDS`（既定0.25秒）ごとに分類器でスコアを出す。直近2秒を毎回すべて計算し直すと、前回と同じ計算を8割ほど繰り返し、Raspberry Pi 5でもCPUを1コア半ほど使い続けるため。判定に使う音声の長さ（約2秒）はモデルの入力の形で決まるので、設定では変えない
+- スコアは、新しく入った音声の分だけ計算して出す（`argos.services.wakeword.streaming_scorer`）。80ms（1280サンプル）ごとに、直前の480サンプルを前置きにしてメル特徴量8フレームを計算し、8フレームたまるごとに音声埋め込みを1つ足す。直近の音声埋め込み16個（約2秒分）がそろったら、`ARGOS_WAKEWORD_INTERVAL_SECONDS`（既定0.05秒）ごとに分類器でスコアを出す。音声は80msごとに届くので、既定では届くたびに採点する。分類器は音声埋め込み16個を受け取るだけで軽く、採点を細かくすると、呼びかけを言い終えてから検知するまでの遅れが縮むため。直近2秒を毎回すべて計算し直すと、前回と同じ計算を8割ほど繰り返し、Raspberry Pi 5でもCPUを1コア半ほど使い続けるため。判定に使う音声の長さ（約2秒）はモデルの入力の形で決まるので、設定では変えない
 - ウェイクワードと VAD の ONNX Runtime は、計算用スレッド1本で動かす（`argos.services.wakeword.onnx_session`）。既定ではコアの数だけ計算用スレッドができ、仕事を待つ間も回り続ける（スピン待ち）ため、80msごとに小さな計算を呼ぶだけで CPU を1コア以上使い続ける。1本でも1回の計算は数msで、並列にするより速い
 - 検知して録音した後や、アプリ側で検知を無視した後、継続受付の窓を開いたときは、特徴量の履歴を捨てる。約2秒分の音声がたまるまでスコアは0になる
 - `ARGOS_WAKEWORD_EMBEDDING_HEF`が指定されている場合は、音声埋め込みモデルをHailoRT経由でHailo-8へオフロードする。メル特徴量生成と最終分類はONNX Runtimeを継続し、HEF設定が空なら全段をCPUで実行する
@@ -883,8 +883,9 @@ AUDIO_INPUT_DEVICES=plughw:CARD=H2,DEV=0;plughw:CARD=Microphone,DEV=0
 - 正例の候補: `wakeword.verify` が `wakeword` か `intent` で、確認1を通った発話（確認2の結果は問わない）は、検知直前の `wakeword.pre_roll_seconds` 秒の音声を正例の候補として `ARGOS_WAKEWORD_FALSE_POSITIVE_DIR/positive/` へ保存する（`wakeword.positive_capture`、既定は有効）。合成音声ではなく家族の本物の声で学習し直すため。判定情報JSONには、ウェイクワードのスコアと確認1・確認2の結果だけを入れ、文字起こしの本文は入れない。追いかけ受付の発話は呼びかけを含まないため保存しない
 - 保存した候補は、argos-wakeword-trainer の `daily` が回収し（回収したものは端末から消える）、stt-gatewayで文字起こしして振り分けてから学習に使う。誤検知の候補のうち呼びかけを含むものは負例にせず、要確認として隔離する
 - 短い発話の先頭を取りこぼさないよう、`ARGOS_WAKEWORD_PRE_ROLL_SECONDS` 秒ぶんの検知直前音声もWAV先頭へ含める
-- 発話録音は既定でSilero VADを使う。`ARGOS_WAKEWORD_ENDPOINT_MODE=vad` の場合、`ARGOS_WAKEWORD_VAD_THRESHOLD` 以上を発話、`ARGOS_WAKEWORD_VAD_MIN_SILENCE_SECONDS` 継続を終了候補として扱う
+- 発話録音は既定でSilero VADを使う。`ARGOS_WAKEWORD_ENDPOINT_MODE=vad` の場合、`ARGOS_WAKEWORD_VAD_THRESHOLD` 以上を発話、`ARGOS_WAKEWORD_VAD_MIN_SILENCE_SECONDS` 継続を終了候補として扱う。`ARGOS_WAKEWORD_RECORD_MIN_SECONDS` は検知した位置から数える
 - `ARGOS_WAKEWORD_ENDPOINT_MODE=rms` の場合、`ARGOS_WAKEWORD_RECORD_MIN_SECONDS` 以上録音した後、`SILENCE_RMS_THRESHOLD` 未満の状態が `ARGOS_WAKEWORD_RECORD_SILENCE_SECONDS` 続いたら終了する
+- ウェイクワードを検知したあとの録音では、検知のあとにまだ話していなければ、`ARGOS_WAKEWORD_LISTEN_WAIT_SECONDS`（既定3秒）までは無音でも終えない（VAD・RMSとも）。検知は呼びかけを言い終えてから遅れて届くため、前置きに入った呼びかけの後の無音で終わりを決めると、画面が録音中に変わってすぐ、話し始める前に録音が閉じてしまうため。検知のあとに話し始めれば、待つ長さを待たずに、話し終えてからの無音で終える。追いかけ受付と常時受付は、話し始めた音で録音を始めるので待たない
 - 最大録音秒数は `ARGOS_WAKEWORD_RECORD_MAX_SECONDS` で制限する
 - `ARGOS_WAKEWORD_SCORE_LOG_PATH` を指定すると、調査用に1秒ごとの最大スコアと検知有無を指定ファイルへ追記する。SDカード摩耗を避ける場合は `/tmp/argos/wakeword-score.log` のようにtmpfs配下を指定する
 

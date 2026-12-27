@@ -22,7 +22,7 @@ from argos.services.wakeword.pcm16_frames import (
     pcm16_rms,
     pcm16_samples,
 )
-from argos.services.wakeword.vad import detect_vad_segments, estimate_endpoint_from_vad
+from argos.services.wakeword.vad import ListenWindow, detect_vad_segments, estimate_endpoint_from_vad
 
 _DETECTION_OPTIONS = {"listen_mode", "interval_seconds", "chunk_ms", "min_actual_seconds", "score_log_path", "embedding_hef_path"}
 _INPUT_OPTIONS = {"capture_sample_rate", "audio_source"}
@@ -173,11 +173,39 @@ def test_estimate_endpoint_from_vad_detects_silence():
     endpoint = estimate_endpoint_from_vad(
         probabilities,
         threshold=0.5,
-        min_seconds=0.1,
         min_silence_seconds=0.2,
+        window=ListenWindow(min_seconds=0.1),
     )
 
     assert endpoint is not None
+
+
+# VAD の窓1つは 512 / 16000 = 0.032 秒。前置き1秒は窓31個ぶん
+PRE_ROLL_CHUNKS = 31
+
+
+def _endpoint_after_wake_word(after_detection: list[float]) -> float | None:
+    """前置きの1秒に呼びかけがあり、検知のあとに after_detection の確率が続くときの終わりを返す。"""
+    pre_roll = [0.8] * 10 + [0.1] * (PRE_ROLL_CHUNKS - 10)
+    return estimate_endpoint_from_vad(
+        np.array(pre_roll + after_detection, dtype=np.float32),
+        threshold=0.5,
+        min_silence_seconds=0.2,
+        window=ListenWindow(start_seconds=1.0, min_seconds=0.1, wait_seconds=1.0),
+    )
+
+
+def test_vad_endpoint_waits_for_speech_after_wake_word():
+    """検知の前に黙っていても、検知のあと話し始めるまでは待ち、待つ長さを過ぎたら終える。"""
+    assert _endpoint_after_wake_word([0.1] * 20) is None
+    assert _endpoint_after_wake_word([0.1] * 40) == pytest.approx(10 * 512 / 16000)
+
+
+def test_vad_endpoint_ends_after_speech_that_follows_wake_word():
+    """検知のあとに話したら、待つ長さを待たずに、話し終えてからの無音で終える。"""
+    endpoint = _endpoint_after_wake_word([0.1] * 5 + [0.8] * 5 + [0.1] * 10)
+
+    assert endpoint == pytest.approx((PRE_ROLL_CHUNKS + 10) * 512 / 16000)
 
 
 def test_detect_vad_segments_extracts_speech_ranges():

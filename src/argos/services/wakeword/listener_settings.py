@@ -50,7 +50,7 @@ class WakeWordDetection:
     model_dir: str | Path
     threshold: float
     listen_mode: str = "wakeword"
-    interval_seconds: float = 0.25
+    interval_seconds: float = 0.05
     chunk_ms: int = 80
     min_actual_seconds: float = 0.4
     score_log_path: str = ""
@@ -59,9 +59,15 @@ class WakeWordDetection:
 
 @dataclass(frozen=True)
 class UtteranceRecording:
-    """検知したあとの発話の録り方。followup_seconds は、返事のあとウェイクワードなしで受け付ける長さ。"""
+    """検知したあとの発話の録り方。
+
+    listen_wait_seconds は、検知のあと話し始めるのを待つ長さ。検知は呼びかけを言い終えてから
+    遅れて届くので、検知の前の無音で発話の終わりを決めると、話し始める前に録音が閉じてしまう。
+    followup_seconds は、返事のあとウェイクワードなしで受け付ける長さ。
+    """
 
     min_seconds: float = 1.0
+    listen_wait_seconds: float = 3.0
     max_seconds: float = 60.0
     silence_seconds: float = 1.0
     pre_roll_seconds: float = 3.0
