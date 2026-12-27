@@ -31,6 +31,7 @@ from argos.services.agent.tmux.claude_session import (
 )
 from argos.services.agent.tmux.commands import interactive_command
 from argos.services.agent.tmux.input_text import encode_terminal_text
+from argos.services.agent.voice_hint import without_voice_hint
 
 POLL_INTERVAL_SECONDS = 0.2
 STARTUP_TIMEOUT_SECONDS = 60.0
@@ -71,6 +72,8 @@ class ClaudeTmuxClient:
         native_provider = "claude" if provider == "claudecode" else provider
         environment = (("CODEX_HOME", str(Path(settings.codex.home).expanduser())),) if provider == "codex" and settings.codex.home else ()
         self._session = ClaudeTmuxSession(directory, ClaudeTmuxSpec(slot.name, slot.cwd, command, native_provider, environment))
+        # Claude は起動時のシステム指示で音声の補足を受け取るので、画面に出る依頼の文からは外す。
+        self._has_voice_instruction = native_provider == "claude"
 
     @property
     def terminal_session_name(self) -> str:
@@ -283,7 +286,7 @@ class ClaudeTmuxClient:
         self._remember_response_target(state, self._response_target)
         write_private_json(pending_path, json.dumps({"offset": offset, "session_id": state.session_id}))
         transport = self._session.transport(state)
-        transport.send_text(prompt)
+        transport.send_text(without_voice_hint(prompt) if self._has_voice_instruction else prompt)
         time.sleep(PASTE_SETTLE_SECONDS)
         transport.submit()
         answer = self._wait_answer(state, offset)

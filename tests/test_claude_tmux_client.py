@@ -16,6 +16,7 @@ from argos.services.agent.client import create_provider_client
 from argos.services.agent.tmux.claude_client import ClaudeTmuxClient, claude_command
 from argos.services.agent.tmux.claude_events import record_event
 from argos.services.agent.tmux.claude_session import ClaudeTmuxState
+from argos.services.agent.voice_hint import voice_prompt
 
 
 @pytest.fixture
@@ -332,3 +333,24 @@ def test_ready_session_with_later_failure(client_setup: tuple[ClaudeTmuxClient, 
     append_event(session.journal_path, "SessionStart")
     append_event(session.journal_path, "StopFailure")
     client._wait_ready(state)
+
+
+@pytest.mark.parametrize(("provider", "expected"), [("claude", "入力"), ("codex", voice_prompt("入力", has_first_reply=False))])
+def test_claude_gets_prompt_without_voice_hint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, provider: str, expected: str) -> None:
+    """Claude は起動時の指示で音声の補足を受けるので、画面に出す依頼の文からは外す。ほかは付けたまま送る。"""
+    settings = replace(load_settings(), agent_state_path=str(tmp_path / "state"), claude_model="")
+    client = ClaudeTmuxClient(settings, AgentSlot("試験", provider, str(tmp_path), execution_mode="tmux", tmux_timeout_seconds=1))
+    session = Mock()
+    session.directory = tmp_path
+    session.journal_path = tmp_path / "events.jsonl"
+    state = ClaudeTmuxState("session", "name", "%27", "hash")
+    session.open.return_value = (state, False)
+    client._session = session
+    client._console_ready_session_id = state.session_id
+    monkeypatch.setattr("argos.services.agent.tmux.claude_client.time.sleep", Mock())
+    append_event(session.journal_path, "SessionStart")
+    session.transport.return_value.submit = Mock(side_effect=lambda: append_event(session.journal_path, "Stop", "回答"))
+
+    assert client.ask(voice_prompt("入力", has_first_reply=False)) == "回答"
+
+    session.transport.return_value.send_text.assert_called_once_with(expected)

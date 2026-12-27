@@ -13,9 +13,9 @@ from argos.core.agent_progress import (
     ProgressOpening,
     ProgressTiming,
 )
-from argos.core.agent_prompt import FIRST_REPLY_AGENT_HINT, voice_prompt
 from argos.core.app import ArgosApp
 from argos.core.backchannel_gate import prewarm_backchannel
+from argos.services.agent.voice_hint import FIRST_REPLY_AGENT_HINT, voice_prompt
 from argos.services.stt.stream_settings import SttStreamError
 
 

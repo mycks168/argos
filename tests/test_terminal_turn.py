@@ -7,10 +7,10 @@ import pytest
 from test_app import _patch_app, _settings
 
 from argos.config.settings import Settings
-from argos.core.agent_prompt import voice_prompt
 from argos.core.app import ArgosApp
 from argos.core.terminal_turn import TurnRequest
 from argos.services.agent.runner.client import RunnerSlotBusyError
+from argos.services.agent.voice_hint import voice_prompt
 
 
 def _run(app, wav_bytes=None, **options):

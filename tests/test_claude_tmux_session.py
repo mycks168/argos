@@ -15,6 +15,7 @@ from argos.services.agent.tmux.claude_session import (
     run_tmux,
     write_private_json,
 )
+from argos.services.agent.voice_hint import VOICE_SYSTEM_INSTRUCTION
 
 
 def test_create_reuse_and_config_change(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -26,6 +27,8 @@ def test_create_reuse_and_config_change(tmp_path: Path, monkeypatch: pytest.Monk
     state, is_created = session.open()
     assert is_created
     assert command.call_args.args[0][-1].startswith("ユーザーへの")
+    # 画面に出る依頼の文に付けない音声の補足は、起動時のシステム指示で1回だけ渡す。
+    assert command.call_args.args[0][-1].endswith(VOICE_SYSTEM_INSTRUCTION)
     assert "--disallowedTools=AskUserQuestion" in command.call_args.args[0]
     assert (tmp_path / "session.json").stat().st_mode & 0o777 == 0o600
     assert "StopFailure" in json.loads((tmp_path / "hooks.json").read_text())["hooks"]

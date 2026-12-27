@@ -9,10 +9,11 @@ import threading
 from test_app import _patch_app, _settings
 
 from argos.config.loading import load_settings
-from argos.core.agent_prompt import format_local_turns, relative_time, voice_prompt
+from argos.core.agent_prompt import format_local_turns, relative_time
 from argos.core.app import ArgosApp
 from argos.router.fast_router import RouteDecision
 from argos.router.tool_spec import ToolError, ToolResult, ToolSpec
+from argos.services.agent.voice_hint import voice_prompt
 
 
 class FakeRouter:

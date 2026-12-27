@@ -20,6 +20,7 @@ from argos.services.agent.tmux.transport import (
     TmuxSlotIdentity,
     TmuxTransport,
 )
+from argos.services.agent.voice_hint import VOICE_SYSTEM_INSTRUCTION
 
 QUESTION_INSTRUCTION = (
     "ユーザーへの確認や質問は通常の文章で返してください。"
@@ -252,6 +253,6 @@ class ClaudeTmuxSession:
         command = (
             *self._spec.command, *claude_resume, "--session-id", session_id,
             "--settings", str(settings_path), "--disallowedTools=AskUserQuestion",
-            "--append-system-prompt", QUESTION_INSTRUCTION,
+            "--append-system-prompt", f"{QUESTION_INSTRUCTION}{VOICE_SYSTEM_INSTRUCTION}",
         )
         return command, ()

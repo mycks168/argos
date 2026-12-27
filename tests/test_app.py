@@ -11,11 +11,11 @@ import pytest
 from argos.config.agent_slot import AgentSlot
 from argos.config.settings import Settings
 from argos.core.agent_progress import AgentProgressAnnouncer, ProgressTiming
-from argos.core.agent_prompt import voice_prompt
 from argos.core.app import ArgosApp
 from argos.core.runner_delivery import RunnerJob
 from argos.core.slot_lookup import usage_provider
 from argos.core.terminal_agent_stream import ask_for_terminal
+from argos.services.agent.voice_hint import voice_prompt
 from argos.services.auth.access_gate import hash_keyword
 from argos.services.wakeword.addressing import (
     AddressingDecision,

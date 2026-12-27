@@ -12,7 +12,6 @@ from typing import cast
 from argos.config.agent_slot import runtime_slot_key
 from argos.config.settings import Settings
 from argos.core.agent_progress import select_progress_start_phrase
-from argos.core.agent_prompt import voice_prompt
 from argos.core.auth_coordinator import AuthCoordinator
 from argos.core.pending_speech import PendingSlotSpeech
 from argos.core.speech_controller import SpeechController
@@ -36,6 +35,7 @@ from argos.services.agent.console.protocol import (
     split_terminal_input,
 )
 from argos.services.agent.runner.client import RunnerSlotBusyError
+from argos.services.agent.voice_hint import voice_prompt
 from argos.services.dashboard.state import DashboardState
 
 log = logging.getLogger(__name__)

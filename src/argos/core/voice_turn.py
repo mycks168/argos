@@ -14,7 +14,6 @@ from argos.core.agent_progress import (
     ProgressPhrases,
     ProgressTiming,
 )
-from argos.core.agent_prompt import voice_prompt
 from argos.core.app_components import UtteranceRecorder
 from argos.core.auth_coordinator import AuthCoordinator
 from argos.core.fast_route import FastRoute, LocalTurns
@@ -27,6 +26,7 @@ from argos.hardware.recording import check_audio_level
 from argos.services.acknowledgement.selector import AcknowledgementSelector
 from argos.services.agent.client import AgentClient
 from argos.services.agent.runner.client import RunnerSlotBusyError
+from argos.services.agent.voice_hint import voice_prompt
 from argos.services.dashboard.state import DashboardState
 from argos.services.stt.stream import SttStreamUtterance
 
