@@ -11,6 +11,7 @@ import pytest
 from argos.config.agent_slot import AgentSlot
 from argos.config.settings import Settings
 from argos.core.agent_progress import AgentProgressAnnouncer, ProgressTiming
+from argos.core.agent_prompt import voice_prompt
 from argos.core.app import ArgosApp
 from argos.core.runner_delivery import RunnerJob
 from argos.core.slot_lookup import usage_provider
@@ -294,7 +295,7 @@ def test_handle_text_dry_run(monkeypatch, capsys):
 
     app._voice_turn.handle_text("依頼")
 
-    assert app._agent.asked == ["依頼"]
+    assert app._agent.asked == [voice_prompt("依頼", has_first_reply=False)]
     snapshot = app._dashboard_state.snapshot()
     assert [message["role"] for message in snapshot["messages"]] == ["user", "assistant"]
     assert snapshot["messages"][1]["text"] == "応答"
@@ -885,7 +886,7 @@ def test_process_recording_uses_stt_and_returns_idle(monkeypatch, capsys):
 
     app._voice_turn.process_recording()
 
-    assert app._agent.asked == ["こんにちは"]
+    assert app._agent.asked == [voice_prompt("こんにちは", has_first_reply=False)]
     assert app._button.state.value == "idle"
     assert "ARGOS> 応答" in capsys.readouterr().out
 
@@ -898,7 +899,7 @@ def test_process_recording_sends_low_rms_ptt_to_stt(monkeypatch):
 
     app._voice_turn.process_recording()
 
-    assert app._agent.asked == ["こんにちは"]
+    assert app._agent.asked == [voice_prompt("こんにちは", has_first_reply=False)]
 
 
 def test_process_recording_greets_on_first_interaction(monkeypatch, capsys, tmp_path):
@@ -985,7 +986,7 @@ def test_wakeword_followup_skips_wakeword_requirement(monkeypatch):
 
     app._wakeword.process_recording("/tmp/argos-followup-test.wav", followup=True)
 
-    assert app._agent.asked == ["今日の天気は"]
+    assert app._agent.asked == [voice_prompt("今日の天気は", has_first_reply=False)]
 
 
 def test_wakeword_requirement_discards_without_wakeword(monkeypatch):
@@ -1060,7 +1061,7 @@ def test_wakeword_turn_arms_followup_window(monkeypatch):
 
     app._wakeword.process_recording("/tmp/argos-followup-test.wav", followup=False)
 
-    assert app._agent.asked == ["こんにちは"]
+    assert app._agent.asked == [voice_prompt("こんにちは", has_first_reply=False)]
     assert fake.armed == 1
     assert app._dashboard_state.status_code() == "followup"
 
@@ -1321,7 +1322,7 @@ def test_authenticated_recording_reaches_codex(monkeypatch):
 
     app._voice_turn.process_recording()
 
-    assert app._agent.asked == ["こんにちは"]
+    assert app._agent.asked == [voice_prompt("こんにちは", has_first_reply=False)]
 
 
 def test_face_auth_success_unlocks_without_forwarding(monkeypatch, capsys):
@@ -2607,7 +2608,7 @@ def test_stt_falls_back_to_local_whisper_on_gateway_error(monkeypatch):
 
     snapshot = app._dashboard_state.snapshot()
     assert snapshot["notifications"][0]["title"] == "stt-gateway エラー"
-    assert app._agent.asked == ["ローカル認識"]
+    assert app._agent.asked == [voice_prompt("ローカル認識", has_first_reply=False)]
 
 
 def test_stt_uses_local_whisper_when_gateway_url_is_empty(monkeypatch):
@@ -2619,7 +2620,7 @@ def test_stt_uses_local_whisper_when_gateway_url_is_empty(monkeypatch):
 
     app._voice_turn.process_recording()
 
-    assert app._agent.asked == ["ローカル認識"]
+    assert app._agent.asked == [voice_prompt("ローカル認識", has_first_reply=False)]
 
 
 def test_tts_cache_integration(monkeypatch):

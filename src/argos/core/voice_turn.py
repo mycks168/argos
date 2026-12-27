@@ -14,7 +14,7 @@ from argos.core.agent_progress import (
     ProgressPhrases,
     ProgressTiming,
 )
-from argos.core.agent_prompt import prompt_after_first_reply
+from argos.core.agent_prompt import voice_prompt
 from argos.core.app_components import UtteranceRecorder
 from argos.core.auth_coordinator import AuthCoordinator
 from argos.core.fast_route import FastRoute, LocalTurns
@@ -191,8 +191,7 @@ class VoiceTurn:
 
     def _prompt_for(self, text: str, announcer: AgentProgressAnnouncer | None) -> str:
         """エージェントへ渡す依頼を作る。ダッシュボードと会話の記録には、補足のない元の発話を残す。"""
-        # 最初の返事を読み上げたときだけ、本回答が受け止めを繰り返さないよう補足を付ける。
-        prompt = prompt_after_first_reply(text) if announcer is not None and announcer.used_first_reply else text
+        prompt = voice_prompt(text, has_first_reply=announcer is not None and announcer.used_first_reply)
         return self._parts.local_turns.prefix(prompt)
 
     def _speak_agent_response(

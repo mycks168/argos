@@ -13,7 +13,7 @@ from argos.core.agent_progress import (
     ProgressOpening,
     ProgressTiming,
 )
-from argos.core.agent_prompt import FIRST_REPLY_AGENT_HINT
+from argos.core.agent_prompt import FIRST_REPLY_AGENT_HINT, voice_prompt
 from argos.core.app import ArgosApp
 from argos.core.backchannel_gate import prewarm_backchannel
 from argos.services.stt.stream_settings import SttStreamError
@@ -147,7 +147,7 @@ def test_process_recording_uses_stream_transcript_and_ack(monkeypatch, capsys):
     app._voice_turn.process_recording()
 
     # 最初の返事を読み上げたので、本回答が受け止めを繰り返さないよう補足を付ける。
-    assert app._agent.asked == [f"ストリーム入力\n\n{FIRST_REPLY_AGENT_HINT}"]
+    assert app._agent.asked == [voice_prompt("ストリーム入力", has_first_reply=True)]
     assert "天気ね" not in FIRST_REPLY_AGENT_HINT
     assert "ARGOS> 天気ね、見てみるね。" in capsys.readouterr().out
     # ダッシュボードには補足のない元の発話を残す。
@@ -166,7 +166,7 @@ def test_process_recording_falls_back_to_wav_when_stream_fails(monkeypatch, caps
 
     app._voice_turn.process_recording()
 
-    assert app._agent.asked == ["こんにちは"]
+    assert app._agent.asked == [voice_prompt("こんにちは", has_first_reply=False)]
     out = capsys.readouterr().out
     assert "天気ね" not in out
     assert utterance.ack_timeouts == []
@@ -182,7 +182,7 @@ def test_process_recording_without_ack_uses_default_phrase(monkeypatch, capsys):
 
     assert "ARGOS> わかった。少し待ってね。" in capsys.readouterr().out
     # 最初の返事を使っていないので、補足は付けない。
-    assert app._agent.asked == ["ストリーム入力"]
+    assert app._agent.asked == [voice_prompt("ストリーム入力", has_first_reply=False)]
 
 
 def test_process_recording_discards_stream_when_stop_fails(monkeypatch):
@@ -292,7 +292,7 @@ def test_wakeword_processing_uses_stream_transcript_and_ack(monkeypatch, tmp_pat
 
     app._wakeword.process_recording(str(wav_path), False, utterance)
 
-    assert app._agent.asked == [f"今日の天気は\n\n{FIRST_REPLY_AGENT_HINT}"]
+    assert app._agent.asked == [voice_prompt("今日の天気は", has_first_reply=True)]
     assert "ARGOS> 天気ね、見てみるね。" in capsys.readouterr().out
     assert utterance.closed
     assert not wav_path.exists()
@@ -360,7 +360,7 @@ def test_ptt_during_wakeword_recording_skips_verification(monkeypatch, tmp_path)
     wav_path.write_bytes(b"dummy")
     app._stt.transcribe = lambda _wav: "今日の天気は"
     app._wakeword.process_recording(str(wav_path))
-    assert app._agent.asked == ["今日の天気は"]
+    assert app._agent.asked == [voice_prompt("今日の天気は", has_first_reply=False)]
 
 
 def test_wakeword_recording_ready_clears_verification_on_shutdown(monkeypatch, tmp_path):
