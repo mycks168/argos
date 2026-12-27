@@ -257,6 +257,7 @@ class WakewordSettings:
     interval_seconds: float
     chunk_ms: int
     record_min_seconds: float
+    listen_wait_seconds: float
     record_max_seconds: float
     record_silence_seconds: float
     pre_roll_seconds: float

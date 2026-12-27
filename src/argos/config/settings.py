@@ -222,9 +222,10 @@ class Settings(SettingsGroupsView):
     wakeword_embedding_hef: str = ""
     wakeword_threshold: float = 0.5
     wakeword_capture_sample_rate: int = 16000
-    wakeword_interval_seconds: float = 0.25
+    wakeword_interval_seconds: float = 0.05
     wakeword_chunk_ms: int = 80
     wakeword_record_min_seconds: float = 1.0
+    wakeword_listen_wait_seconds: float = 3.0
     wakeword_record_max_seconds: float = 60.0
     wakeword_record_silence_seconds: float = 1.0
     wakeword_pre_roll_seconds: float = 3.0

@@ -222,7 +222,7 @@ def _recorder(
     """一時フォルダへ保存する録音機を作る。"""
     monkeypatch.setattr(utterance_recorder, "RECORDING_DIR", tmp_path)
     return UtteranceRecorder(
-        recording or UtteranceRecording(min_seconds=0.0, max_seconds=5.0, silence_seconds=0.0),
+        recording or UtteranceRecording(min_seconds=0.0, max_seconds=5.0, silence_seconds=0.0, listen_wait_seconds=0.0),
         endpoint,
         callbacks or WakeWordCallbacks(on_recording_ready=lambda _path, **_kw: None),
         load_vad_model=lambda: vad,
@@ -249,6 +249,29 @@ def test_rms_recording_stops_on_silence_and_saves_wav(tmp_path: Path, monkeypatc
     path = recorder.record(_chunks(LOUD_CHUNK, b"", QUIET_CHUNK, LOUD_CHUNK), [LOUD_CHUNK])
     with wave.open(path, "rb") as wav_file:
         assert wav_file.getnframes() == 3 * 160
+
+
+def test_rms_recording_waits_for_speech_after_wake_word(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """検知のあとまだ話していなければ、待つ長さを過ぎるまでは無音でも止めない。"""
+    waiting = _recorder(
+        tmp_path,
+        monkeypatch,
+        endpoint=SpeechEndpoint(mode="rms"),
+        recording=UtteranceRecording(min_seconds=0.0, max_seconds=5.0, silence_seconds=0.0, listen_wait_seconds=60.0),
+    )
+    chunks = _chunks(QUIET_CHUNK, QUIET_CHUNK, LOUD_CHUNK, QUIET_CHUNK, LOUD_CHUNK)
+    path = waiting.record(chunks, [LOUD_CHUNK], is_after_wake_word=True)
+    with wave.open(path, "rb") as wav_file:
+        assert wav_file.getnframes() == 5 * 160
+    expired = _recorder(
+        tmp_path,
+        monkeypatch,
+        endpoint=SpeechEndpoint(mode="rms"),
+        recording=UtteranceRecording(min_seconds=0.0, max_seconds=5.0, silence_seconds=0.0, listen_wait_seconds=0.0),
+    )
+    path = expired.record(_chunks(QUIET_CHUNK, LOUD_CHUNK), [LOUD_CHUNK], is_after_wake_word=True)
+    with wave.open(path, "rb") as wav_file:
+        assert wav_file.getnframes() == 2 * 160
 
 
 def test_rms_recording_returns_empty_when_nothing_recorded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
