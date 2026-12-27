@@ -306,3 +306,24 @@ test("ブラウザの ArgosHost を使い、送れなくても会話画面は動
   env.tick(plain.timer);
   assert.equal(plain.root.hidden, false);
 });
+
+test("ミュートは変わったときだけアプリへ知らせる", () => {
+  environment();
+  const host = fakeHost();
+  const screen = new Screen({url:"", timeoutMs:600000, host});
+  screen.setMuted(false);
+  screen.setMuted(false);
+  screen.setMuted(true);
+  screen.setMuted(true);
+  screen.setMuted(false);
+  assert.deepEqual(host.sent.slice(1), [
+    {type:"mute", muted:false}, {type:"mute", muted:true}, {type:"mute", muted:false},
+  ]);
+});
+
+test("アプリの外ではミュートを知らせない", () => {
+  environment();
+  const screen = new Screen({url:"", timeoutMs:600000, host:null});
+  assert.doesNotThrow(() => screen.setMuted(true));
+  assert.equal(screen.hostMuted, null);
+});

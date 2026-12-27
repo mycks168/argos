@@ -154,6 +154,11 @@ class DashboardState:
             self._audio = {**self._audio, "muted": muted, "updated_at": now_iso()}
             self._publish_locked()
 
+    def is_audio_muted(self) -> bool:
+        """音声読み上げがミュート中かを返す。"""
+        with self._lock:
+            return bool(self._audio["muted"])
+
     def set_audio_volume(self, volume: int) -> None:
         """音声読み上げの音量表示を更新する。"""
         with self._lock:

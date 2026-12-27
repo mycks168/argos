@@ -12,6 +12,7 @@ from argos.services.dashboard.request_base import DashboardRequestBase
 from argos.services.dashboard.terminal_events import (
     accepts_text_only,
     encode_audio_event_to_opus,
+    is_voice_event,
 )
 from argos.services.dashboard.terminal_gateway import TerminalGateway
 from argos.services.dashboard.terminal_stream_endpoint import (
@@ -84,7 +85,7 @@ class TerminalTurnRoutes(DashboardRequestBase):
         turn_input = self._accepted_input(terminal)
         if turn_input is None:
             return
-        want_audio = not accepts_text_only(self.headers.get("Accept", ""))
+        want_audio = self._wants_turn_audio()
         self._start_event_stream(is_finite=True)
         self._write_terminal_events(lambda: self._turn_events(terminal, turn_input, want_audio, slot), want_audio, "端末ターン処理")
 
@@ -162,6 +163,21 @@ class TerminalTurnRoutes(DashboardRequestBase):
         if self._header(NOTICE_LISTENER_HEADER) == "1":
             terminal.use_terminal_speech()
 
+    def _wants_turn_audio(self) -> bool:
+        """応答に声を付けるかを決める。text だけを求めた端末と、ミュート中のアプリには付けない。"""
+        return not accepts_text_only(self.headers.get("Accept", "")) and not self._is_muted_listener()
+
+    def _is_muted_listener(self) -> bool:
+        """ミュート中に、通知を受け取れる端末（スマホのアプリ）からの要求かを返す。
+
+        アプリは自分で声を鳴らすため、ダッシュボードのミュートを要求ごとに確かめて、声を作らない・送らない。
+        """
+        return self._header(NOTICE_LISTENER_HEADER) == "1" and self.context.state.is_audio_muted()
+
+    def _drops_muted_voice(self, event: TurnEvent) -> bool:
+        """ミュート中のアプリへは、声のイベントを送らないと判定する。"""
+        return is_voice_event(event) and self._is_muted_listener()
+
     def _write_terminal_events(self, events: Callable[[], Iterable[TurnEvent]], want_audio: bool, purpose: str) -> None:
         """端末向けのイベントを順にSSEで書き出す。途中の失敗はerrorイベントで知らせる。
 
@@ -172,6 +188,9 @@ class TerminalTurnRoutes(DashboardRequestBase):
         wants_opus = want_audio and self._header("X-Argos-Audio").lower() == "opus"
         try:
             for event in events():
+                if self._drops_muted_voice(event):
+                    # 応答の途中でミュートしたときは、そこから先の声を送らない。
+                    continue
                 self._write_event(str(event.get("event", "message")), encode_audio_event_to_opus(event) if wants_opus else event)
         except (BrokenPipeError, ConnectionResetError):
             return

@@ -15,7 +15,6 @@ from argos.services.agent.console.protocol import parse_console_command
 from argos.services.dashboard.request_base import MAX_BODY_BYTES
 from argos.services.dashboard.terminal_events import (
     accepts_event_stream,
-    accepts_text_only,
     encode_audio_event_to_opus,
 )
 from argos.services.dashboard.terminal_gateway import TerminalGateway
@@ -75,7 +74,7 @@ class TerminalRoutes(TerminalTurnRoutes):
         if not accepts_event_stream(self.headers.get("Accept", "")):
             self._send_json(terminal.next_slot() if is_next else terminal.previous_slot())
             return
-        want_audio = not accepts_text_only(self.headers.get("Accept", ""))
+        want_audio = self._wants_turn_audio()
         self._start_event_stream(is_finite=True)
         self._write_terminal_events(lambda: terminal.switch_slot_events(is_next, want_audio), want_audio, "端末のスロット切替")
 
@@ -96,7 +95,7 @@ class TerminalRoutes(TerminalTurnRoutes):
         except ValueError as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
             return
-        want_audio = not accepts_text_only(self.headers.get("Accept", ""))
+        want_audio = self._wants_turn_audio()
         self._start_event_stream(is_finite=True)
         self._write_terminal_events(lambda: terminal.select_slot_events(name, provider, want_audio), want_audio, "画面のスロット選択")
 
@@ -155,7 +154,7 @@ class TerminalRoutes(TerminalTurnRoutes):
         channel = ServerWebSocket.accept(self.rfile, self.connection, self.path, self.headers.items())
         log.info("dashboard websocket: %s %s", self.path, "accepted" if channel else "rejected")
         if channel is not None:
-            serve_terminal_stream(channel, terminal, encode_audio_event_to_opus)
+            serve_terminal_stream(channel, terminal, encode_audio_event_to_opus, self._drops_muted_voice)
 
     def _read_console(self) -> None:
         """端末表示の新しい出力を返す（長いポーリング）。"""

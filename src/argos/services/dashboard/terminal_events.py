@@ -11,6 +11,13 @@ from argos.services.dashboard.terminal_stream_endpoint import TurnEvent
 log = logging.getLogger(__name__)
 
 AUDIO_EVENTS = frozenset({"audio", "notice"})
+# 声を鳴らすためだけのイベント。応答の本文は text と done で届くので、外しても文は欠けない。
+VOICE_EVENTS = frozenset({"audio", "backchannel", "progress"})
+
+
+def is_voice_event(event: TurnEvent) -> bool:
+    """応答の声・相槌・進み具合の声のイベントかを判定する。"""
+    return event.get("event") in VOICE_EVENTS
 
 
 def accepts_event_stream(accept: str) -> bool:
