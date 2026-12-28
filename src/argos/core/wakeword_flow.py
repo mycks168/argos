@@ -11,6 +11,7 @@ from functools import partial
 from argos.config.settings import Settings
 from argos.core.app_components import UtteranceRecorder, audio_input_devices
 from argos.core.auth_coordinator import AuthCoordinator
+from argos.core.mothership_calls import MothershipCalls
 from argos.core.speech_controller import SpeechController
 from argos.core.speech_route import SpeechRoute
 from argos.core.status_controller import StatusController
@@ -57,6 +58,7 @@ class WakewordParts:
     speech_route: SpeechRoute
     auth: AuthCoordinator
     judge: OllamaAddressingJudge | None
+    calls: MothershipCalls
 
 
 @dataclass(frozen=True)
@@ -227,6 +229,7 @@ class WakewordFlow:
     def _start_recording(self, followup: bool) -> None:
         """録音中の印を立て、読み上げを止めて、録音中の表示にする。"""
         flags = self._flags
+        self._parts.calls.begin()
         flags.wakeword_recording.set()
         flags.ptt_hold.clear()
         flags.confirmed_by_ptt.clear()
@@ -242,10 +245,12 @@ class WakewordFlow:
         """ウェイクワード後に録音されたWAVを処理スレッドへ渡す。"""
         self._flags.wakeword_recording.clear()
         self._flags.ptt_hold.clear()
+        self._parts.calls.end_recording()
         stream = self._hooks.take_utterance_stream()
         if self._shutdown.is_set() or not self._hooks.is_microphone_enabled():
             if stream is not None:
                 stream.close()
+            self._parts.calls.settle(False)
             self._flags.awaiting_verification.clear()
             self._hooks.remove_recording_file(wav_path)
             return
@@ -285,6 +290,7 @@ class WakewordFlow:
             is_handled = self._handle_recording(wav_path, followup, stream, token)
         except Exception as exc:
             log.exception("ウェイクワード後の音声処理に失敗しました")
+            self._parts.calls.settle(False)
             self._hooks.report_error("録音", exc)
             self._parts.speech.speak_status(f"処理に失敗しました。{exc}")
         finally:
@@ -308,8 +314,11 @@ class WakewordFlow:
             transcript = self._hooks.transcribe(wav_path, stream)
         except Exception as exc:
             log.exception("ウェイクワード後の文字起こしに失敗しました")
+            self._parts.calls.settle(False)
             self._hooks.report_error("文字起こし", exc)
             return False
+        # 話しかけの判定（LLM）を待つと端末の返事が遅れるため、用件を聞き取れたかだけで、どちらが答えるかを決める。
+        self._parts.calls.settle(self.acceptance.has_heard_request(transcript, followup))
         if not transcript:
             self._handle_empty_transcript(wav_path, followup, level, token)
             return False

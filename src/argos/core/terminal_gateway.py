@@ -11,6 +11,8 @@ from argos.config.agent_slot import runtime_slot_key
 from argos.config.settings import Settings
 from argos.core.auth_coordinator import AuthCoordinator
 from argos.core.backchannel_player import BackchannelPlayer
+from argos.core.called_turn import CalledTurn
+from argos.core.mothership_calls import MothershipCalls
 from argos.core.speech_controller import SpeechController
 from argos.core.speech_route import SpeechRoute, TerminalNoticeHub
 from argos.core.status_controller import StatusController
@@ -53,6 +55,7 @@ class GatewayParts:
     progress_audio: ProgressAudioStore
     backchannel: BackchannelPlayer
     stt_stream: SttStreamClient | None
+    mothership_calls: MothershipCalls
 
 
 @dataclass(frozen=True)
@@ -204,6 +207,23 @@ class TerminalGateway:
     ) -> TerminalStreamTurn:
         """端末のストリーミングの発話を作る。slot は (name, provider)、省略は空文字。"""
         return TerminalStreamTurn(self._stream_ports(slot), turn_id, send_event)
+
+    def open_called_turn(
+        self,
+        turn_id: str,
+        slot: tuple[str, str],
+        send_event: Callable[[TurnEvent], object],
+        on_accepted: Callable[[], None],
+    ) -> TerminalStreamTurn:
+        """端末で「アルゴス」と呼ばれて始まった発話を作る。on_accepted は、母艦に譲らず端末が答えると決まったときに呼ぶ。"""
+        called = CalledTurn(self._parts.mothership_calls, self._parts.status, on_accepted)
+        return TerminalStreamTurn(called.ports(self._stream_ports(slot)), turn_id, send_event)
+
+    def is_resent_call_superseded(self, started_seconds_ago: float, ended_seconds_ago: float) -> bool:
+        """まとめて送り直された呼びかけの発話を、話していた期間から母艦に譲ると決めたらTrueを返す。"""
+        calls = self._parts.mothership_calls
+        now = calls.now()
+        return calls.supersedes(now - started_seconds_ago, now - ended_seconds_ago)
 
     def _stream_ports(self, slot: tuple[str, str]) -> TerminalStreamPorts:
         """端末のストリーミングの発話に、ARGOS 本体の機能を渡す。"""

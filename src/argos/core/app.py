@@ -53,6 +53,7 @@ from argos.core.input_handlers import (
     ProfileInputs,
     VolumeSaveDebouncer,
 )
+from argos.core.mothership_calls import MothershipCalls
 from argos.core.notice_speaker import (
     BUSY_STATUS_CODES,
     CONVERSATION_STATUS_CODES,
@@ -170,6 +171,7 @@ class ArgosApp:
         self._fast_router = build_fast_router(settings, self._tool_registry)
         self._local_turns = LocalTurns(settings.router.history_limit)
         self._flags = UtteranceFlags()
+        self._mothership_calls = MothershipCalls()
         self._local_stt = build_local_stt(settings)
         self._transcriber = Transcriber(settings, self._stt, self._local_stt, self._report_error)
         self._agent = create_agent_client(settings)
@@ -480,6 +482,7 @@ class ArgosApp:
             speech_route=self._speech_route,
             auth=self._auth_coord,
             judge=self._addressing_judge,
+            calls=self._mothership_calls,
         )
         hooks = WakewordHooks(
             is_microphone_enabled=self._dashboard_control.is_microphone_enabled,
@@ -532,6 +535,7 @@ class ArgosApp:
                 progress_audio=self._progress_audio,
                 backchannel=self._backchannel,
                 stt_stream=self._stt_stream,
+                mothership_calls=self._mothership_calls,
             ),
             GatewayServices(self._terminal_slots, self._terminal_turns, self._save_conversation_history),
         )

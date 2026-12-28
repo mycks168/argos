@@ -24,6 +24,11 @@ log = logging.getLogger(__name__)
 
 # 通知ストリーム（/api/terminal/notices）を受け取れる端末が、音声の操作に付けるヘッダー。
 NOTICE_LISTENER_HEADER = "X-Argos-Notice-Listener"
+# 「アルゴス」と呼ばれて始まった発話に、端末が付けるヘッダー。PTT の発話には付けない。
+WAKEWORD_HEADER = "X-Argos-Wakeword"
+# 送り直した呼びかけの発話を、いつ話し始め・話し終えたか（要求を送った時点から何ミリ秒前か）。
+STARTED_MS_AGO_HEADER = "X-Argos-Started-Ms-Ago"
+ENDED_MS_AGO_HEADER = "X-Argos-Ended-Ms-Ago"
 INPUT_MODES = frozenset({"prompt", "observe", "background"})
 BROWSER_AUDIO_TYPES = frozenset({"audio/ogg", "audio/opus", "audio/mp4", "video/mp4", "audio/webm"})
 WAV_TYPES = frozenset({"", "audio/wav", "audio/x-wav"})
@@ -100,7 +105,8 @@ class TerminalTurnRoutes(DashboardRequestBase):
         if bool(slot[0]) != bool(slot[1]):
             self._send_json({"error": "スロット名とproviderは両方指定してください"}, HTTPStatus.BAD_REQUEST)
             return None
-        self._note_notice_listener(terminal)
+        if not self._is_wakeword_call():
+            self._note_notice_listener(terminal)
         return terminal, slot
 
     def _accepted_input(self, terminal: TerminalGateway) -> TurnInput | None:
@@ -110,7 +116,9 @@ class TerminalTurnRoutes(DashboardRequestBase):
         except InputError as exc:
             self._send_json({"error": str(exc)}, exc.status)
             return None
-        if not self._is_valid_input_mode(turn_input) or not self._claims_new_turn(terminal):
+        if not self._is_valid_input_mode(turn_input) or self._yields_to_mothership(terminal):
+            return None
+        if not self._claims_new_turn(terminal):
             return None
         return turn_input
 
@@ -132,6 +140,28 @@ class TerminalTurnRoutes(DashboardRequestBase):
             self._send_json({"error": "入力方式が不正です"}, HTTPStatus.BAD_REQUEST)
             return False
         return True
+
+    def _yields_to_mothership(self, terminal: TerminalGateway) -> bool:
+        """呼びかけの発話に母艦が答えるなら、409 を返してTrueを返す。端末が答えるなら、声の出力先を端末へ向ける。"""
+        if not self._is_wakeword_call():
+            return False
+        started_seconds_ago = self._seconds_ago(STARTED_MS_AGO_HEADER)
+        ended_seconds_ago = self._seconds_ago(ENDED_MS_AGO_HEADER)
+        # 話した時刻が分からなければ、別の呼びかけを捨てないよう、端末に答えさせる。
+        if started_seconds_ago is None or ended_seconds_ago is None:
+            is_superseded = False
+        else:
+            is_superseded = terminal.is_resent_call_superseded(started_seconds_ago, ended_seconds_ago)
+        if is_superseded:
+            self._send_json({"error": "ARGOS 本体が答えます"}, HTTPStatus.CONFLICT)
+            return True
+        self._note_notice_listener(terminal)
+        return False
+
+    def _seconds_ago(self, header: str) -> float | None:
+        """何ミリ秒前かを書いたヘッダーを秒で返す。無い・数字でないなら None。"""
+        value = self._header(header)
+        return int(value) / 1000 if value.isdecimal() else None
 
     def _claims_new_turn(self, terminal: TerminalGateway) -> bool:
         """送り直しの発話 ID が受け取り済みなら 409 を返して False を返す。ID が無ければ True。"""
@@ -162,6 +192,10 @@ class TerminalTurnRoutes(DashboardRequestBase):
         """通知を受け取れる端末（X-Argos-Notice-Listener）からの音声の操作なら、ARGOSから鳴らす音を端末へ向ける。"""
         if self._header(NOTICE_LISTENER_HEADER) == "1":
             terminal.use_terminal_speech()
+
+    def _is_wakeword_call(self) -> bool:
+        """「アルゴス」と呼ばれて始まった発話かを返す。"""
+        return self._header(WAKEWORD_HEADER) == "1"
 
     def _wants_turn_audio(self) -> bool:
         """応答に声を付けるかを決める。text だけを求めた端末と、ミュート中のアプリには付けない。"""

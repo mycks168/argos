@@ -7,6 +7,7 @@ import wave
 from collections.abc import Callable
 
 from argos.config.settings import Settings
+from argos.config.wakeword_verify import WakewordVerifyMode
 from argos.core.utterance_flags import UtteranceFlags
 from argos.services.dashboard.state import DashboardState
 from argos.services.wakeword import (
@@ -18,6 +19,7 @@ from argos.services.wakeword.addressing import (
     last_conversation_turn,
 )
 from argos.services.wakeword.verification import (
+    AcceptedUtterance,
     RejectedUtterance,
     check_wakeword_utterance,
 )
@@ -43,6 +45,12 @@ class WakewordAcceptance:
         self._flags = flags
         self._detected_score = detected_score
 
+    def has_heard_request(self, transcript: str, followup: bool) -> bool:
+        """用件まで聞き取れたかを返す。空と、呼びかけだけのときは False。話しかけかどうかは確かめない。"""
+        if followup or not transcript:
+            return bool(transcript)
+        return self._check_utterance(transcript) != RejectedUtterance("wakeword_only")
+
     def accepted_text(self, wav_path: str, transcript: str, followup: bool, level: float) -> str | None:
         """会話へ渡す本文を返す。呼びかけでない・会話の続きでないなら None。"""
         if followup:
@@ -62,9 +70,7 @@ class WakewordAcceptance:
 
     def _accepted_wakeword_text(self, wav_path: str, transcript: str, level: float) -> str | None:
         """呼びかけを確かめ、呼びかけを除いた本文を返す。確かめられなければ None。"""
-        # PTT で録音を続けたなら、話す意思がはっきりしているので確かめない。
-        verify_mode = "off" if self._flags.confirmed_by_ptt.is_set() else self._settings.wakeword.verify
-        checked = check_wakeword_utterance(transcript, self._settings.wakeword.aliases, verify_mode)
+        checked = self._check_utterance(transcript)
         if isinstance(checked, RejectedUtterance):
             self.reject(wav_path, checked.reason, level)
             return None
@@ -72,10 +78,18 @@ class WakewordAcceptance:
             # 話題に出しただけの「アルゴス」も、音としては本物の呼びかけなので正例にする
             log.info("文字起こしで呼びかけを確かめました: near_sound=%s", checked.is_near_sound)
             self.save_positive(wav_path)
-        if verify_mode == "intent" and not self.is_addressed(checked.transcript):
+        if self._verify_mode() == "intent" and not self.is_addressed(checked.transcript):
             log.info("ARGOSへの話しかけではないため、ウェイクワードの検知を破棄します")
             return None
         return checked.text
+
+    def _verify_mode(self) -> WakewordVerifyMode:
+        """呼びかけの確かめ方を返す。PTT で録音を続けたなら、話す意思がはっきりしているので確かめない。"""
+        return "off" if self._flags.confirmed_by_ptt.is_set() else self._settings.wakeword.verify
+
+    def _check_utterance(self, transcript: str) -> AcceptedUtterance | RejectedUtterance:
+        """文字起こしに、呼びかけと用件があるかを確かめる。"""
+        return check_wakeword_utterance(transcript, self._settings.wakeword.aliases, self._verify_mode())
 
     def is_addressed(self, transcript: str) -> bool:
         """発話がARGOSへの話しかけかを判定する。判定できなかったときは受け付ける。

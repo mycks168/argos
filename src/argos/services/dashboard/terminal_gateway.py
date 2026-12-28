@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import queue
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from typing import Protocol
 
 from argos.services.agent.console.protocol import ConsoleCommand, ConsoleResponse
 from argos.services.dashboard.terminal_stream_endpoint import (
+    StreamTurn,
     StreamTurnFactory,
     TurnEvent,
 )
@@ -43,6 +45,18 @@ class TerminalGateway(StreamTurnFactory, Protocol):
     def claim_turn_id(self, turn_id: str) -> bool:
         """発話 ID を受け取り済みにする。すでに受け取っていれば False。"""
 
+    def open_called_turn(
+        self,
+        turn_id: str,
+        slot: tuple[str, str],
+        send_event: Callable[[TurnEvent], object],
+        on_accepted: Callable[[], None],
+    ) -> StreamTurn:
+        """端末で「アルゴス」と呼ばれて始まった発話を作る。on_accepted は、端末が答えると決まったときに呼ぶ。"""
+
+    def is_resent_call_superseded(self, started_seconds_ago: float, ended_seconds_ago: float) -> bool:
+        """まとめて送り直された呼びかけの発話を、母艦に譲るなら True。話していた期間を、今から何秒前かで渡す。"""
+
     def use_terminal_speech(self) -> None:
         """ARGOS から鳴らす音を、通知を受け取れる端末へ向ける。"""
 
@@ -74,3 +88,17 @@ class TerminalGateway(StreamTurnFactory, Protocol):
 
     def close_console(self) -> None:
         """端末表示の接続をすべて閉じる。"""
+
+
+@dataclass(frozen=True)
+class CalledTurnFactory:
+    """「アルゴス」と呼ばれて始まった発話を作る口。"""
+
+    terminal: TerminalGateway
+    on_accepted: Callable[[], None]
+
+    def open_stream_turn(
+        self, turn_id: str, slot: tuple[str, str], send_event: Callable[[TurnEvent], object]
+    ) -> StreamTurn:
+        """母艦に譲ることのある発話を作る。"""
+        return self.terminal.open_called_turn(turn_id, slot, send_event, self.on_accepted)

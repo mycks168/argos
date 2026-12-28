@@ -11,6 +11,7 @@ import pytest
 from test_app import _settings
 
 from argos.core import wakeword_acceptance, wakeword_flow
+from argos.core.mothership_calls import MothershipCalls
 from argos.core.utterance_flags import UtteranceFlags
 from argos.core.wakeword_flow import WakewordFlow, WakewordHooks, WakewordParts
 from argos.services.dashboard.state import DashboardState
@@ -34,6 +35,7 @@ def _flow(*, settings=None, is_locked=False, judge=None, transcribe=None, playin
         speech_route=Mock(),
         auth=Mock(),
         judge=judge,
+        calls=MothershipCalls(),
     )
     hooks = WakewordHooks(
         is_microphone_enabled=lambda: True,
@@ -213,3 +215,77 @@ def test_captures_are_skipped_when_disabled(monkeypatch):
     flow.acceptance.save_false_positive("/tmp/w.wav", "stt_empty", 1.0)
 
     save.assert_not_called()
+
+
+def test_heard_call_takes_priority_over_the_terminal():
+    """母艦が聞き取った呼びかけは、同じ呼びかけの端末の発話より優先する。"""
+    flow, parts, _hooks = _flow()
+    parts.dashboard.set_status("ready", "待機中")
+    started_at = parts.calls.now()
+
+    assert flow.on_detected() is True
+    assert parts.calls.overlaps(started_at)
+    flow.on_recording_ready("/tmp/w.wav")
+    flow.process_recording("/tmp/w.wav")
+
+    assert parts.calls.supersedes(started_at) is True
+
+
+@pytest.mark.parametrize("failure", ["empty", "wakeword_only", "stt", "level", "mic_off"])
+def test_unheard_call_is_left_to_the_terminal(monkeypatch, failure):
+    """母艦が聞き取れなかった呼びかけは、端末に任せる。"""
+
+    def broken(*_arguments):
+        """処理の失敗を再現する。"""
+        raise OSError(failure)
+
+    if failure == "level":
+        monkeypatch.setattr(wakeword_flow, "check_audio_level", broken)
+    flow, parts, hooks = _flow(transcribe={"empty": lambda wav, stream: "", "wakeword_only": lambda wav, stream: "アルゴス。", "stt": broken}.get(failure))
+    parts.dashboard.set_status("ready", "待機中")
+    started_at = parts.calls.now()
+    flow.on_detected()
+
+    if failure == "mic_off":
+        flow._hooks = dataclasses_replace(hooks, is_microphone_enabled=lambda: False)
+        flow.on_recording_ready("/tmp/w.wav")
+    else:
+        flow.on_recording_ready("/tmp/w.wav")
+        flow.process_recording("/tmp/w.wav")
+
+    assert parts.calls.supersedes(started_at) is False
+
+
+def test_call_not_accepted_by_the_mothership_is_left_to_the_terminal():
+    """考え中で母艦が受け付けなかった呼びかけは、待たずに端末に任せる。"""
+    flow, parts, _hooks = _flow()
+    parts.dashboard.set_status("thinking", "考え中")
+    started_at = parts.calls.now()
+
+    assert flow.on_detected() is False
+
+    assert parts.calls.overlaps(started_at) is False
+
+
+@pytest.mark.parametrize(
+    ("transcript", "followup"),
+    [("アルゴスって便利だよね", False), ("テレビの音です", False), ("アルゴス", True)],
+)
+def test_utterance_discarded_by_the_mothership_is_not_answered_by_the_terminal(transcript, followup):
+    """話しかけではない・呼びかけが無いと母艦が判断して捨てた発話には、端末にも答えさせない。"""
+    settings = dataclasses_replace(_settings(), dry_run=False, wakeword_enabled=True, wakeword_verify="intent")
+    judge = Mock()
+    judge.judge.return_value = SimpleNamespace(is_addressed=False, reason="judged", elapsed_ms=1.0)
+    judge.judge_followup.return_value = judge.judge.return_value
+    flow, parts, hooks = _flow(settings=settings, judge=judge, transcribe=lambda wav, stream: transcript)
+    parts.dashboard.add_message("user", "天気は")
+    parts.dashboard.add_message("assistant", "晴れです")
+    parts.dashboard.set_status("followup" if followup else "ready", "")
+    started_at = parts.calls.now()
+
+    assert flow.on_detected(followup) is True
+    flow.on_recording_ready("/tmp/w.wav", followup)
+    flow.process_recording("/tmp/w.wav", followup)
+
+    hooks.handle_transcript.assert_not_called()
+    assert parts.calls.supersedes(started_at) is True
