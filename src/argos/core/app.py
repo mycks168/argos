@@ -349,6 +349,7 @@ class ArgosApp:
         self._fast_route = FastRoute(
             FastRouteParts(
                 settings=settings,
+                agent=self._agent,
                 router=self._fast_router,
                 tools=self._tool_registry,
                 dashboard=self._dashboard_state,
@@ -356,6 +357,7 @@ class ArgosApp:
                 status=self._status,
                 local_turns=self._local_turns,
                 save_history=self._save_conversation_history,
+                start_pending_response=self._pending_responses.start,
             )
         )
         self._voice_turn = VoiceTurn(
@@ -566,6 +568,7 @@ class ArgosApp:
             remove_file=self._remove_recording_file,
             is_current_slot_key=self._is_current_slot_key,
             accept_call_text=self._call_acceptance.accepted_text,
+            spoken_switch_events=self._terminal_slots.spoken_switch_events,
         )
         return TerminalTurnRunner(parts, hooks)
 

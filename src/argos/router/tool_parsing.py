@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -17,6 +18,7 @@ from argos.router.tool_spec import (
     RESERVED_PLACEHOLDERS,
     SAFETY_LEVELS,
     TOOL_NAME_PATTERN,
+    ChoicesSource,
     ToolError,
     ToolParam,
     ToolSpec,
@@ -32,6 +34,35 @@ def _str_tuple(value: object, field_name: str) -> tuple[str, ...]:
     return tuple(value)
 
 
+# agent.slots[].name のような、設定の項目の場所。[] は配列の要素を順に見る。
+CONFIG_PATH_PATTERN = re.compile(r"[a-z_]+(\[\])?(\.[a-z_]+(\[\])?)*")
+# 選択肢は LLM へ送り、読み上げにも使うので、秘密が入っていそうな項目は取り出させない。
+SECRET_CONFIG_PATTERN = re.compile(r"token|key|password|secret|credential|auth")
+MIN_REFRESH_SECONDS = 10
+
+
+def _parse_choices_source(name: str, raw: object) -> ChoicesSource | None:
+    """選択肢の取り出し元（choices_from）を検証する。書いていなければ None。"""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or set(raw) not in ({"config"}, {"command"}, {"command", "refresh_seconds"}):
+        raise ToolError(f"引数 {name} の choices_from は、config か command（と refresh_seconds）で指定してください")
+    if "config" in raw:
+        path = raw["config"]
+        if not isinstance(path, str) or not CONFIG_PATH_PATTERN.fullmatch(path):
+            raise ToolError(f"引数 {name} の choices_from の config は agent.slots[].name の形で指定してください")
+        if SECRET_CONFIG_PATTERN.search(path):
+            raise ToolError(f"引数 {name} の choices_from では、秘密の設定を取り出せません: {path}")
+        return ChoicesSource(config=path)
+    command = _str_tuple(raw["command"], f"引数 {name} の choices_from の command")
+    if not command:
+        raise ToolError(f"引数 {name} の choices_from の command が空です")
+    refresh = raw.get("refresh_seconds", ChoicesSource.refresh_seconds)
+    if isinstance(refresh, bool) or not isinstance(refresh, (int, float)) or refresh < MIN_REFRESH_SECONDS:
+        raise ToolError(f"引数 {name} の refresh_seconds は{MIN_REFRESH_SECONDS}以上です")
+    return ChoicesSource(command=command, refresh_seconds=float(refresh))
+
+
 def _parse_param(name: str, raw: object) -> ToolParam:
     """引数1つ分の定義を検証する。"""
     if not TOOL_NAME_PATTERN.match(name) or name in RESERVED_PLACEHOLDERS:
@@ -42,7 +73,10 @@ def _parse_param(name: str, raw: object) -> ToolParam:
     if kind not in PARAM_TYPES:
         raise ToolError(f"引数 {name} の type は {', '.join(PARAM_TYPES)} のどれかです")
     choices = _str_tuple(raw.get("choices"), f"引数 {name} の choices")
-    if kind == "enum" and not choices:
+    choices_from = _parse_choices_source(name, raw.get("choices_from"))
+    if choices_from is not None and (kind != "enum" or choices):
+        raise ToolError(f"引数 {name} の choices_from は、choices を書かない enum でだけ使えます")
+    if kind == "enum" and not choices and choices_from is None:
         raise ToolError(f"引数 {name} は enum なので choices が必要です")
     max_length = raw.get("max_length", 40)
     if type(max_length) is not int or not 1 <= max_length <= MAX_STRING_LENGTH:
@@ -57,6 +91,7 @@ def _parse_param(name: str, raw: object) -> ToolParam:
         description=str(raw.get("description", "")),
         required=bool(raw.get("required", True)),
         choices=choices,
+        choices_from=choices_from,
         max_length=max_length,
         minimum=minimum,
         maximum=maximum,
@@ -65,6 +100,7 @@ def _parse_param(name: str, raw: object) -> ToolParam:
 
 TOOL_KEYS = frozenset({
     "name", "description", "params", "command", "reply", "safety", "timeout_seconds", "undo", "env", "cwd", "examples",
+    "only_when",
 })
 
 
@@ -98,6 +134,9 @@ def parse_tool(raw: object, source: Path) -> ToolSpec:
         raise ToolError(f"{name}: command が必要です")
     undo = _str_tuple(raw.get("undo"), f"{name}: undo")
     _check_placeholders(name, (*command, *undo), reply, params)
+    for param in params:
+        if param.choices_from is not None:
+            _check_placeholders(name, param.choices_from.command, _ReplySpec(""), ())
     return ToolSpec(
         name=name,
         description=description.strip(),
@@ -111,9 +150,21 @@ def parse_tool(raw: object, source: Path) -> ToolSpec:
         env=_env(name, raw.get("env") or {}),
         cwd=_cwd(name, raw.get("cwd", "")),
         examples=_examples(name, raw.get("examples")),
+        only_when=_only_when(name, raw.get("only_when")),
         reply_by=reply.reply_by,
         reply_map=reply.reply_map,
     )
+
+
+def _only_when(name: str, value: object) -> tuple[str, ...]:
+    """高速振り分けの候補にする条件を読み取り、正規表現として正しいかを確かめる。"""
+    patterns = _str_tuple(value, f"{name}: only_when")
+    for pattern in patterns:
+        try:
+            re.compile(pattern)
+        except re.error as exc:
+            raise ToolError(f"{name}: only_when の正規表現が正しくありません: {pattern}（{exc}）") from exc
+    return patterns
 
 
 def _tool_name(name: object) -> str:

@@ -101,13 +101,13 @@ class TerminalGateway:
         """サーバー終了時にattachクライアントだけを回収する。"""
         self._console.close()
 
-    def next_slot(self) -> TurnEvent:
-        """次のエージェントスロットへ巡回切替し、切替後の状態を返す。"""
-        return self._services.slots.next_slot()
+    def next_slot(self, *, keeps_unread: bool = False) -> TurnEvent:
+        """次のエージェントスロットへ巡回切替し、切替後の状態を返す。keeps_unread なら未読応答を鳴らさずに残す。"""
+        return self._services.slots.next_slot(leaves_unread=keeps_unread)
 
-    def previous_slot(self) -> TurnEvent:
-        """前のエージェントスロットへ巡回切替し、切替後の状態を返す。"""
-        return self._services.slots.previous_slot()
+    def previous_slot(self, *, keeps_unread: bool = False) -> TurnEvent:
+        """前のエージェントスロットへ巡回切替し、切替後の状態を返す。keeps_unread なら未読応答を鳴らさずに残す。"""
+        return self._services.slots.previous_slot(leaves_unread=keeps_unread)
 
     def use_terminal_speech(self) -> None:
         """通知を受け取れる端末で音声の操作があった。以後、ARGOSから鳴らす音を端末へ送る。"""
@@ -125,8 +125,13 @@ class TerminalGateway:
         """次か前のスロットへ切り替え、案内と未読応答を端末向けのイベントで返す。"""
         return self._services.slots.switch_slot_events(is_next, want_audio)
 
-    def select_slot(self, name: str, provider: str) -> TurnEvent:
-        """指定されたエージェントスロットへ切り替え、切替後の状態を返す。未読応答はどこでも鳴らさない。"""
+    def select_slot(self, name: str, provider: str, *, keeps_unread: bool = False) -> TurnEvent:
+        """指定されたエージェントスロットへ切り替え、切替後の状態を返す。未読応答はどこでも鳴らさない。
+
+        keeps_unread なら、未読応答をあとで読めるように残す。
+        """
+        if keeps_unread:
+            return self._services.slots.select_slot(name, provider, leaves_unread=True)
         return self._services.slots.select_slot_quietly(name, provider)
 
     def select_slot_events(self, name: str, provider: str, want_audio: bool) -> Iterator[TurnEvent]:

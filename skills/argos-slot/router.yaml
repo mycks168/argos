@@ -1,0 +1,30 @@
+# 高速振り分け（argos.router）とエージェントの argos-tool が使うツール定義。
+# 書き方は docs/basic_design.md の「ツール置き場」を参照。保存すれば再起動なしで反映される。
+tools:
+  - name: slot_select
+    description: 会話の相手（スロット）を、発話にある名前の相手へ切り替える。似た名前のどれかに決まらなければ使わない
+    params:
+      name:
+        type: enum
+        choices_from: {config: "agent.slots[].name"}
+        description: 発話にある相手の名前。名前がなければ使わない
+    command: ["{python}", "{skill_dir}/scripts/switch_slot.py", "--name={name}"]
+    safety: display
+    reply: "{stdout}"
+    # 相手への頼みごと（「Codexに直してもらって」）や、続きのある依頼（「切り替えて天気を聞いて」）を除く
+    # 「常駐のほうにして」のように、似た名前のどれかに決まらない言い方も除く
+    only_when: ['^(?!.*(ほう|方)[にへ])', '(切り?替えて?|[代替変]わって|変えて|にして|戻して|移って|お願い)(ください|くれる|もらえる|ほしい|欲しい|ね|よ)?[。！!？?、\s]*$']
+    examples: [Codexに切り替えて, クロードに代わって, アンチグラビティにして]
+  - name: slot_move
+    description: 会話の相手（スロット）を、名前を言わずに1つ次か前へ切り替える
+    params:
+      direction:
+        type: enum
+        choices: [next, previous]
+        description: next=次、previous=前
+    command: ["{python}", "{skill_dir}/scripts/switch_slot.py", "--direction={direction}"]
+    safety: display
+    reply: "{stdout}"
+    # 「うん、進めて」「前の回答に戻って」のような会話の言葉と紛らわしいので、相手を指す言葉と動かす言葉の両方を求める
+    only_when: ['スロット|エージェント|相手', '次|前|隣|切り?替え|変え|代え|替え|戻']
+    examples: [次のスロットにして, 前のスロットに戻して, スロットを切り替えて]

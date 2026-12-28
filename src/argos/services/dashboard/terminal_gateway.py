@@ -21,17 +21,17 @@ class TerminalGateway(StreamTurnFactory, Protocol):
     def list_slots(self) -> dict[str, object]:
         """スロットの一覧と現在のスロットを返す。"""
 
-    def next_slot(self) -> dict[str, object]:
-        """次のスロットへ切り替え、切り替えたあとの一覧を返す。"""
+    def next_slot(self, *, keeps_unread: bool = False) -> dict[str, object]:
+        """次のスロットへ切り替え、切り替えたあとの一覧を返す。keeps_unread なら未読応答を鳴らさずに残す。"""
 
-    def previous_slot(self) -> dict[str, object]:
-        """前のスロットへ切り替え、切り替えたあとの一覧を返す。"""
+    def previous_slot(self, *, keeps_unread: bool = False) -> dict[str, object]:
+        """前のスロットへ切り替え、切り替えたあとの一覧を返す。keeps_unread なら未読応答を鳴らさずに残す。"""
 
     def switch_slot_events(self, is_next: bool, want_audio: bool) -> Iterator[TurnEvent]:
         """スロットを切り替え、案内と未読応答を端末向けのイベントで返す。"""
 
-    def select_slot(self, name: str, provider: str) -> dict[str, object]:
-        """指定スロットへ切り替え、切替後のスロット一覧を返す。"""
+    def select_slot(self, name: str, provider: str, *, keeps_unread: bool = False) -> dict[str, object]:
+        """指定スロットへ切り替え、切替後のスロット一覧を返す。keeps_unread なら未読応答を残す。"""
 
     def select_slot_events(self, name: str, provider: str, want_audio: bool) -> Iterator[TurnEvent]:
         """指定スロットへ切り替え、未読応答を選んだ画面向けのイベントで返す。"""

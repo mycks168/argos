@@ -183,3 +183,17 @@ test("画面の声は、スロットを添えて ARGOS への話しかけとし�
   assert.equal(query.get("provider"), "claude");
   assert.equal((await voiceTurnUrl("observe")).searchParams.get("input_mode"), "observe");
 });
+
+test("話しかけてスロットが切り替わったら、続く声を切り替え先のスロットの音声として鳴らす", async () => {
+  const queued = [];
+  const context = {TextDecoder, Uint8Array, JSON, muted:false,
+    slotAudio:{enqueue:(key, source) => queued.push([key, source.data])}};
+  vm.createContext(context);
+  const begin = html.indexOf("async function consumeVoiceTurnEvents(");
+  const end = html.indexOf("function queueVoiceAudioUrl(", begin);
+  vm.runInContext(html.slice(begin, end), context);
+  const events = [{event:"audio", data:"A"}, {event:"slot", current:{name:"Codex", provider:"codex"}}, {event:"audio", data:"B"}];
+  context.body = new Blob(events.map(event => `data: ${JSON.stringify(event)}\n\n`)).stream();
+  await vm.runInContext('consumeVoiceTurnEvents(body, 1, "claude\u0000Claude")', context);
+  assert.deepEqual(queued, [["claude\u0000Claude", "A"], ["codex\u0000Codex", "B"]]);
+});

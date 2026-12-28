@@ -12,7 +12,7 @@ from typing import cast
 from argos.config.settings import Settings
 from argos.core.agent_progress import select_progress_start_phrase
 from argos.core.auth_coordinator import AuthCoordinator
-from argos.core.fast_route import FastRoute, LocalTurns
+from argos.core.fast_route import FastRoute, LocalTurns, ToolAnswer
 from argos.core.pending_speech import PendingSlotSpeech
 from argos.core.speech_controller import SpeechController
 from argos.core.status_controller import StatusController
@@ -68,6 +68,8 @@ class TerminalTurnHooks:
     remove_file: Callable[[str], None]
     is_current_slot_key: Callable[[str], bool]
     accept_call_text: Callable[[str], str | None]
+    # 声の依頼で切り替えたあとの、案内と未読応答のイベント（引数は案内の文と、声を付けるか。戻り値は未読応答の本文）
+    spoken_switch_events: Callable[[str, bool], Generator[TurnEvent, None, str]]
 
 
 @dataclass
@@ -233,8 +235,12 @@ class TerminalTurnRunner:
         progress: ResponseProgress,
     ) -> Iterator[TurnEvent]:
         """ツールかエージェントの応答を、音声付きか文だけで返し、最後に完了のイベントを返す。"""
-        if agent_stream is None:
-            agent_stream = self._tool_answer(transcript, request, progress.token)
+        answer = self._tool_answer(transcript, request, progress.token) if agent_stream is None else None
+        if answer is not None and answer.has_switched_slot:
+            yield from self._switched_slot_events(answer.reply, request, progress)
+            return
+        if answer is not None:
+            agent_stream = [answer.reply]
         if agent_stream is None:
             deltas, progress.stream_state = yield from self._deltas_with_progress(transcript, target, request)
         else:
@@ -251,10 +257,18 @@ class TerminalTurnRunner:
         yield self._finish_response(target, progress)
         self._acknowledge_stream(progress.stream_state)
 
-    def _tool_answer(self, transcript: str, request: TurnRequest, token: int) -> list[str] | None:
+    def _tool_answer(self, transcript: str, request: TurnRequest, token: int) -> ToolAnswer | None:
         """高速振り分けでツールが片付けたら、その返事を返す。エージェントへ渡すなら None。"""
-        reply = self._parts.fast_route.answer(transcript, token) if request.can_use_tools else None
-        return None if reply is None else [reply]
+        return self._parts.fast_route.answer(transcript, token) if request.can_use_tools else None
+
+    def _switched_slot_events(self, reply: str, request: TurnRequest, progress: ResponseProgress) -> Iterator[TurnEvent]:
+        """スロットを切り替えた返事と、切り替え先の未読応答を返す。
+
+        ふつうの応答と同じに扱うと、離れたスロットの返事として未読に回るので、分けて返す。
+        """
+        self._parts.dashboard.append_message(progress.message_id, reply)
+        unread = yield from self._hooks.spoken_switch_events(reply, request.want_audio)
+        yield {"event": "done", "text": f"{reply}\n{unread}" if unread else reply}
 
     def _agent_prompt(self, transcript: str, request: TurnRequest) -> str:
         """エージェントへ渡す依頼を作る。ARGOS への話しかけなら、ARGOS だけで済ませた会話を前に足す。"""

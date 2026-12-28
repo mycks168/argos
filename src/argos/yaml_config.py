@@ -130,6 +130,15 @@ def project_environment() -> dict[str, str]:
     return values
 
 
+def project_config() -> YamlTable:
+    """ARGOS のフォルダの config.yaml を、書かれたままの形で返す。ファイルがなければ空。
+
+    Raises:
+        ValueError: 設定ファイルを読めないとき。
+    """
+    return _read_yaml_root(project_config_path())
+
+
 def load_yaml_environment(path: Path | None = None) -> dict[str, str]:
     """YAML設定を既存環境変数名の辞書へ変換する。"""
     data = _read_yaml_root(path or default_config_path())

@@ -158,7 +158,7 @@ class FastRouter:
 
     def _route(self, text: str, deadline: _Deadline) -> tuple[str, dict[str, str]]:
         """実行するツールと引数を返す。決まらなければ _NoRouteError を送出する。"""
-        tools = self._registry.tools()
+        tools = {name: spec for name, spec in self._registry.tools().items() if spec.has_all_choices}
         if not tools:
             raise _NoRouteError("no_tools")
         if not text.strip():
@@ -177,7 +177,11 @@ class FastRouter:
         except EmbeddingError as exc:
             log.warning("ツールの候補を絞れないため、エージェントへ渡します: %s", exc)
             raise _NoRouteError(exc.reason) from exc
-        return {name: tools[name] for name in names}
+        # 索引は全部のツールで作るので、発話ごとの条件（only_when）は検索のあとで当てはめる。
+        candidates = {name: tools[name] for name in names if tools[name].is_candidate_for(text)}
+        if not candidates:
+            raise _NoRouteError("no_candidates")
+        return candidates
 
     def _ask(self, text: str, question: RouteQuestion, deadline: _Deadline) -> dict[str, object]:
         """ollama に質問し、答えの JSON を返す。通信や答えの形がおかしければ _NoRouteError を送出する。"""

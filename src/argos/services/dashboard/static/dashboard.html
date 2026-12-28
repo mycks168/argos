@@ -2244,6 +2244,8 @@
           const dataLine = block.split("\n").find(line => line.startsWith("data: "));
           if (!dataLine) continue;
           const event = JSON.parse(dataLine.slice(6));
+          // 話しかけてスロットが切り替わったら、続く声は切り替え先のものとして鳴らす。
+          if (event.event === "slot" && event.current) slotKey = `${event.current.provider}\u0000${event.current.name}`;
           if (event.event === "progress" && event.url) queueVoiceAudioUrl(event.url, playbackGeneration, slotKey);
           if (event.event === "audio" && event.data) queueVoiceAudio(event.data, playbackGeneration, slotKey);
           if (event.event === "error") throw new Error(event.message || "音声処理に失敗したよ");

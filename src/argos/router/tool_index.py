@@ -28,8 +28,19 @@ ToolTexts = dict[str, tuple[str, ...]]
 
 
 def _tool_texts(tools: Mapping[str, ToolSpec]) -> ToolTexts:
-    """ツールごとに、検索の手がかりにする文（説明と発話の例）を集める。"""
-    return {name: (spec.description, *spec.examples) for name, spec in tools.items()}
+    """ツールごとに、検索の手がかりにする文を集める。
+
+    説明と発話の例のほか、取り出した選択肢も1つずつ文にする。スロット名のように、定義のどこにも書かれない言葉で
+    話しかけられても、候補に残すため。
+    """
+    return {
+        name: (
+            spec.description,
+            *spec.examples,
+            *(f"{spec.description}：{choice}" for param in spec.params if param.choices_from for choice in param.choices),
+        )
+        for name, spec in tools.items()
+    }
 
 
 @dataclass(frozen=True)

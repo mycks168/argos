@@ -19,6 +19,7 @@ from argos.hardware.audio_input_stream import AudioInputStream
 from argos.hardware.audio_priority import PriorityStreamWatcher, PriorityTiming
 from argos.hardware.lcd import St7789TextDisplay
 from argos.hardware.recording import Recorder, StreamRecorder
+from argos.router.dynamic_choices import DynamicChoices
 from argos.router.embedding_client import EmbeddingClient
 from argos.router.fast_router import FastRouter
 from argos.router.registry import ToolRegistry
@@ -43,7 +44,7 @@ from argos.services.tts.cache import TTSCacheManager
 from argos.services.tts.kokoro import KokoroClient
 from argos.services.tts.voicevox import VoicevoxClient, VoicevoxVoice
 from argos.services.wakeword.addressing import OllamaAddressingJudge
-from argos.yaml_config import default_config_path
+from argos.yaml_config import default_config_path, project_config
 
 log = logging.getLogger(__name__)
 
@@ -130,7 +131,8 @@ TOOL_VECTORS_PATH = "~/.local/state/argos/router-vectors.npz"
 def build_tool_registry(settings: Settings) -> ToolRegistry:
     """高速振り分けのツール置き場を作る。発話のたびに更新を確かめるので、ツールを足しても再起動は要らない。"""
     tool_dirs = tuple(Path(directory).expanduser() for directory in settings.router.tool_dirs)
-    return ToolRegistry(tool_dirs or None, overrides=settings.extensions.overrides)
+    choices = DynamicChoices(project_config, runs_in_background=True)
+    return ToolRegistry(tool_dirs or None, overrides=settings.extensions.overrides, choices=choices)
 
 
 def build_fast_router(settings: Settings, registry: ToolRegistry) -> FastRouter | None:

@@ -146,6 +146,64 @@ def test_terminal_turn_addressed_to_agent_skips_tools(monkeypatch):
     assert events[-1]["text"] == "地図を拡大したよ。" and app._agent.asked == ["地図拡大して"]
 
 
+class SwitchingRegistry(FakeRegistry):
+    """実行すると、スロット切り替えのツールと同じ口でスロットを切り替える偽物。"""
+
+    app: ArgosApp
+
+    def run(self, name, args=None, *, undo=False):
+        """未読を残して切り替える。"""
+        self.app._terminal_gateway.select_slot("次", "antigravity", keeps_unread=True)
+        return super().run(name, args, undo=undo)
+
+
+def _switching_app(monkeypatch, unread=""):
+    """どの発話も「次」への切り替えで片付ける ARGOS を作る。"""
+    registry = SwitchingRegistry(ToolResult("slot_select", True, "次に切り替えたよ。", 0))
+    app = _app(monkeypatch, FakeRouter(RouteDecision("slot_select", {"name": "次"})), registry)
+    registry.app = app
+    if unread:
+        app._pending_slot_speech.put("antigravity\0次", unread)
+    return app
+
+
+def _slot_messages(app, name, provider):
+    """指定スロットの履歴の本文を返す。"""
+    return [message["text"] for message in app._dashboard_state.slot_messages(name, provider)]
+
+
+def test_terminal_slot_switch_answers_then_reads_unread(monkeypatch):
+    """端末で切り替えを頼むと、切り替え先・返事・未読の順に返し、返事を元のスロットの未読にしない。"""
+    app = _switching_app(monkeypatch, unread="未読の回答")
+
+    events = _terminal_turn(app, "次にして", want_audio=False)
+
+    assert [event["event"] for event in events] == ["transcript", "slot", "text", "text", "done"]
+    assert events[1]["current"]["name"] == "次"
+    assert events[-1]["text"] == "次に切り替えたよ。\n未読の回答"
+    assert _slot_messages(app, "作業", "codex") == ["次にして", "次に切り替えたよ。"]
+    assert app._pending_responses.take() == "" and app._agent.asked == []
+
+
+def test_terminal_slot_switch_speaks_on_the_terminal(monkeypatch):
+    """声を求めた端末には、切り替え先を知らせたあとで返事の声を送る。未読がなければ返事だけ。"""
+    app = _switching_app(monkeypatch)
+    events = _terminal_turn(app, "次にして")
+    assert [event["event"] for event in events] == ["transcript", "slot", "text", "audio", "done"]
+    assert events[-1]["text"] == "次に切り替えたよ。"
+
+
+def test_mothership_slot_switch_reads_unread_after_reply(monkeypatch):
+    """母艦で頼むと、返事を元のスロットの履歴に残し、読み上げたあとで切り替え先の未読を読み始める。"""
+    app = _switching_app(monkeypatch)
+    order = []
+    monkeypatch.setattr(app._speech, "speak_status", order.append)
+    monkeypatch.setattr(app._pending_responses, "_current_slot_key", lambda: order.append("未読を探す") or "")
+    app._voice_turn.handle_text("次にして")
+    assert order == ["次に切り替えたよ。", "未読を探す", "未読を探す"]
+    assert _slot_messages(app, "作業", "codex")[-1] == "次に切り替えたよ。"
+
+
 def test_local_turns_are_prepended_to_next_agent_request(monkeypatch):
     """ARGOSだけで済ませた会話は、次にエージェントへ頼むとき時刻付きの会話履歴として付け、1回で消す。"""
     router = FakeRouter(RouteDecision("map_zoom", {"direction": "in"}))

@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from argos.config.extensions import personal_router_tools_dir, personal_skills_dir
+from argos.router.dynamic_choices import DynamicChoices
 from argos.router.tool_parsing import load_file
 from argos.router.tool_spec import (
     ToolError,
@@ -116,8 +117,11 @@ class _LoadedTools:
 class ToolRegistry:
     """ツール定義を置き場から読み、更新されたら読み直す。"""
 
-    def __init__(self, dirs: tuple[Path, ...] | None = None, overrides: tuple[str, ...] = ()) -> None:
-        """探す場所と、後から読んだ定義で置き換えてよいツール名を受け取る。場所の省略時は既定の置き場。"""
+    def __init__(
+        self, dirs: tuple[Path, ...] | None = None, overrides: tuple[str, ...] = (), choices: DynamicChoices | None = None
+    ) -> None:
+        """探す場所・後から読んだ定義で置き換えてよいツール名・選択肢を取り出す役を受け取る。場所の省略時は既定の置き場。"""
+        self._choices = choices if choices is not None else DynamicChoices(dict)
         self._dirs = tuple(dirs) if dirs is not None else default_tool_dirs()
         self._overrides = frozenset(overrides)
         self._lock = threading.Lock()
@@ -138,7 +142,11 @@ class ToolRegistry:
         return tuple(stamp)
 
     def tools(self) -> dict[str, ToolSpec]:
-        """いま使えるツールを名前で引ける辞書で返す。必要なら読み直す。"""
+        """いま使えるツールを、選択肢を入れて、名前で引ける辞書で返す。必要なら読み直す。"""
+        return {name: self._choices.fill(spec) for name, spec in self._definitions().items()}
+
+    def _definitions(self) -> dict[str, ToolSpec]:
+        """定義に書かれたままのツールを返す。ファイルが変わっていたら読み直す。"""
         files = _definition_files(self._dirs)
         stamp = self._current_stamp(files)
         with self._lock:
@@ -154,10 +162,10 @@ class ToolRegistry:
 
     def get(self, name: str) -> ToolSpec:
         """名前でツールを返す。なければ ToolError。"""
-        spec = self.tools().get(name)
+        spec = self._definitions().get(name)
         if spec is None:
             raise ToolError(f"ツールがありません: {name}")
-        return spec
+        return self._choices.fill(spec)
 
     def run(self, name: str, args: Mapping[str, object] | None = None, *, undo: bool = False) -> ToolResult:
         """ツールを検証して実行する。undo=True なら元に戻すコマンドを実行する。"""
@@ -168,7 +176,7 @@ class ToolRegistry:
             raise ToolError(f"{name} には元に戻すコマンドがありません")
         argv = spec.build_argv(values, command)
         env = {**os.environ, **dict(spec.env)}
-        cwd = spec.build_argv(values, (spec.cwd,))[0] if spec.cwd else str(spec.skill_dir)
+        cwd = spec.working_directory(values)
         started = time.monotonic()
         try:
             proc = subprocess.run(

@@ -348,7 +348,7 @@ Runner起動時に状態ディレクトリへ `running`/`queued` のジョブが
   2. **1つ選ぶ**：候補の説明・引数・選択肢を並べ、最も近いツール（なければ `none`）と引数を `router.model`（既定 `gemma4:e4b`）に答えさせる。引数はツールの定義で検証する。
   3. **今頼まれているかを確かめる**：選んだツールの説明と引数だけを見せ、発話との関係を `request_now`・`negated`（否定）・`report_or_opinion`（報告・感想）・`about_feature`（機能の質問・開発の依頼）・`multiple`（複数の依頼）・`unclear`（対象が分からない）・`different`（別の依頼）から選ばせる。`request_now` のときだけ実行する。ほかのツールを見せないので、ツールの顔ぶれが判断に影響しない。
 - 近さの点数では足切りしない。頼んでいない発話（「掃除ロボットは動かさなくていいよ」）が、正しい依頼より高い点になることがあり、境目を決められないため。
-- LLM への質問は、`router.url`（`ARGOS_ROUTER_URL`）の ollama の `/api/chat` に、`format` の JSON Schema で答えの形を決めて送る（`route_questions.py`。`think: false`、`temperature: 0`、`num_predict: 96`、`keep_alive: 30m`）。通信失敗、JSON/応答構造の不正、出力打切り、未知のツール名、引数不足・検証失敗はエージェントへ渡す。理由は「振り分け」のログの最後に符号で残る（頼まれていないと判断したときは `negated:ツール名` の形）。発話の完全一致や固定語句の拒否ルールは使わず、直前の会話・表示状態も渡さない。
+- LLM への質問は、`router.url`（`ARGOS_ROUTER_URL`）の ollama の `/api/chat` に、`format` の JSON Schema で答えの形を決めて送る（`route_questions.py`。`think: false`、`temperature: 0`、`num_predict: 96`、`keep_alive: 30m`）。通信失敗、JSON/応答構造の不正、出力打切り、未知のツール名、引数不足・検証失敗はエージェントへ渡す。理由は「振り分け」のログの最後に符号で残る（頼まれていないと判断したときは `negated:ツール名` の形）。全体にかかる発話の完全一致や固定語句の拒否ルールは使わず（ツールごとの条件は `only_when` で定義に書く）、直前の会話・表示状態も渡さない。
 - 索引：
   - ARGOS の起動時に裏のスレッドで作る。発話のたびに定義の変更を確かめ、変わっていれば裏で作り直す。作り終わるまでは前の索引を使い、まだ1つもなければエージェントへ渡す（`index_not_ready`）。消えたツールは、作り直しを待たずに候補から外す。
   - ベクトルは文ごとに `~/.local/state/argos/router-vectors.npz` に保存し、増えた文・変わった文だけを作る（1文約0.1秒）。埋め込みモデルを変えたら全部作り直す。
@@ -383,7 +383,7 @@ Runner起動時に状態ディレクトリへ `running`/`queued` のジョブが
   |---|---|
   | `name` | 英小文字・数字・`_`（48文字まで）。LLMの tools にそのまま渡す |
   | `description` | 何をするツールか。短く書く（LLMが読む） |
-  | `params` | 引数。`type` は `string`（`max_length`、既定40・最大200）、`integer`（`minimum`・`maximum`）、`enum`（`choices`）。`required`（既定 true）、`description` |
+  | `params` | 引数。`type` は `string`（`max_length`、既定40・最大200）、`integer`（`minimum`・`maximum`）、`enum`（`choices` か `choices_from`）。`required`（既定 true）、`description` |
   | `command` | 実行するコマンドの配列。シェルは通さない。`{引数名}` と、`{python}`（ARGOSの仮想環境のPython）、`{skill_dir}`（定義ファイルのフォルダ）、`{argos_root}` を置き換える。値のない任意引数を含む要素は省く |
   | `reply` | 成功したときに読み上げる文。`{引数名}` を置き換える。`{by: <enum引数>, <値>: <文>, default: <文>}` で値ごとに変えられる。`{stdout}` はコマンドの標準出力の最後の空でない行（残り時間など毎回変わる返事に使う。`reply` の中だけで使える） |
   | `safety` | `display`（表示の操作や照会など、高速振り分けがその場で実行してよいもの）、`agent`（既定。エージェントだけが実行する）、`confirm`（エージェントが利用者に確かめてから実行する）。書いていないツールは、発話の取り違えで勝手に動かないよう、高速振り分けでは実行しない。確認の要否はここだけで決め、スキルの `SKILL.md` には書かない（2か所に書くと食い違うため。エージェントは `argos-tool list` の表示に従って確かめる） |
@@ -391,9 +391,38 @@ Runner起動時に状態ディレクトリへ `running`/`queued` のジョブが
   | `undo` | 元に戻すコマンド（任意）。`argos-tool run --undo` で使う |
   | `env`・`cwd` | 追加の環境変数（文字列）と、作業フォルダ（既定は定義ファイルのフォルダ） |
   | `examples` | 発話の例（5個まで）。候補を絞る検索の手がかりにする。実際の言い方に近い例があると、候補に残りやすい |
+  | `only_when` | 正規表現の配列（任意）。すべてが発話のどこかに合うときだけ、高速振り分けの候補にする（大文字・小文字は区別しない）。会話の言葉と紛らわしいツールに書く。合わなければエージェントへ渡す（ほかに候補がなければ `no_candidates`）。`argos-tool` での実行には影響しない |
+
+- 選択肢の取り出し（`choices_from`。`dynamic_choices.py`）：スロット名のように端末ごとに違う値を、定義へ書き写さずに使う。
+
+  ```yaml
+  params:
+    name:
+      type: enum
+      choices_from: {config: "agent.slots[].name"}     # config.yaml の項目。[] は配列の要素を順に見る
+    list_name:
+      type: enum
+      choices_from:
+        command: ["{python}", "{skill_dir}/scripts/lists.py"]   # 標準出力の1行が1つの選択肢
+        refresh_seconds: 600                                     # 取り直す間隔（既定600、10以上）
+  ```
+
+  - 取り出した値だけを受け付け、一覧にない値は実行前に弾く。選択肢は、そのツールが候補に残ったときだけ LLM に渡す。検索の手がかりとして、索引にも1つずつ入れる。
+  - `config` は起動時の設定の値を使う。設定を変えたら ARGOS を再起動する（本体のスロットなども起動時の設定で動くため）。`token`・`key`・`password`・`secret`・`credential`・`auth` を含む項目は取り出せない。
+  - `command` は、発話を待たせないよう裏で動かし（打ち切り15秒）、終わるまでは前の値を使う。失敗したら前の値を残し、60秒後に取り直す。`argos-tool` ではその場で動かす。
+  - 選択肢がまだないツールは、高速振り分けの候補にしない。選択肢は50個まで、1つ40文字まで。
 
 - 実行は `subprocess.run`（シェルなし）で、終了コード0を成功とする。引数は型・長さ・範囲・選択肢を検証し、知らない引数と制御文字ははじく。`uv run` は起動に約1秒かかるため使わず、`{python}` で直接動かす。
-- 同梱の定義：`argos-screen-layout`（`screen_layout`）、`dashboard-overlay`（`dashboard_clear`・`rain_radar`）、`timer`（`timer_start`・`timer_list`・`timer_cancel`）、`current-location`（`current_location`）、`current-time`（`current_time`）。
+- 同梱の定義：`argos-screen-layout`（`screen_layout`）、`dashboard-overlay`（`dashboard_clear`・`rain_radar`）、`timer`（`timer_start`・`timer_list`・`timer_cancel`）、`current-location`（`current_location`）、`current-time`（`current_time`）、`argos-slot`（`slot_select`・`slot_move`）。
+
+会話スロットの切り替え（`skills/argos-slot`）：
+
+- `slot_select` は名前（`config.yaml` の `agent.slots[].name`）で、`slot_move` は次・前で切り替える。どちらも `POST /api/terminal/slots/...` に `unread=keep` を付けて呼ぶ。
+- 切り替えを頼む言い方だけを候補にする（`only_when`）。`slot_select` は「〜に切り替えて」「〜にして」などで終わる発話、`slot_move` はスロットなど相手を指す言葉と動かす言葉の両方がある発話。
+- 高速振り分けは、ツールの実行の前後で今のスロットを比べ、変わっていたら次のように答える。
+  - 返事は、頼んだ発話と同じ、元のスロットの履歴に残す。ふつうの応答のように、離れたスロットの未読・応答完了の通知には回さない。
+  - 端末では、`transcript` → `slot`（切り替え後の一覧と `current`）→ `text`・`audio`（返事）→ 切り替え先の未読応答の `text`・`audio` → `done`（返事と未読応答）を返す。画面は声をスロットごとに溜めて鳴らすので、`slot` を受けたら、続く声を切り替え先のものとして扱う。
+  - 母艦では、返事を読み上げたあとに、切り替え先の未読応答を読み始める。
 
 タイマー（`skills/timer`）：
 
@@ -719,6 +748,7 @@ Raspberry Pi Zero 2 W に PiSugar HAT（LCD・PTTボタン・スピーカー）�
 - `POST /api/terminal/slots/previous`：`slots/next`と同じ対象を逆順にたどり、前のエージェントスロットへ切り替えて切替後の現在スロットを返す。端末のメディアボタンの曲戻しに対応する。`slots/next`と同じく母艦側では切替を案内しない。
   - `slots/next`・`slots/previous`の応答は、`Accept`に`text/event-stream`を含むときだけSSEにする。含まないときは、従来どおり切替後のスロット一覧をJSONで返し、切替先の未読応答は母艦で読み上げる。
   - SSEのイベントは順に、`slot`（`{"text": "<スロット名>に切り替えました", "slots": [...], "current": {...}}`）、`audio`（案内の音声）、未読応答があれば`text`（全文）と文ごとの`audio`、最後に`done`（`{"text": "<未読応答の全文。なければ空>"}`）。未読応答は母艦で読まず、取り出した時点で未読表示を消す。音声の形式と`Accept`による音声の省略は`/api/terminal/turn`と同じ（`X-Argos-Audio: opus`でOgg Opus、テキスト系だけを求めたら`audio`を送らない）。途中で失敗したら`error`を送る。
+  - クエリ `unread=keep` を付けると、切り替えるだけで、未読応答をどこでも鳴らさず未読のまま残す（JSONの応答のとき。`slots/select` も同じ）。切り替えたあとの読み上げを呼び出し元が進めるときに使う。
 - `POST /api/terminal/slots/select`：`{"name": "...", "provider": "..."}` で指定したスロットへ切り替える。母艦のスロット状態を共有するため、切替はダッシュボードや目の前の端末にも一貫して反映される。
   - 未読応答は、切り替えた画面だけで鳴らす。母艦のスピーカーや通知の受け口（ほかの ARGOS など）では鳴らさない。選んだ利用者がその画面の前にいるため。
   - 本文に `"receive_unread": true` を付けたとき（ダッシュボード左側の `CURRENT SLOT` 一覧）は、SSEで返す。イベントは順に、`slot`（`{"text": "", "slots": [...], "current": {...}}`）、未読応答があれば `text`（全文）と文ごとの `audio`、最後に `done`。切替の案内は付けない（利用者は画面で選び先を見ている）。音声の形式と `Accept` による音声の省略は `slots/next` と同じ。画面は受け取った音声を、選んだスロットの音声として自分で鳴らす。

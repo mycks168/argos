@@ -51,6 +51,15 @@ class ToolError(Exception):
 
 
 @dataclass(frozen=True)
+class ChoicesSource:
+    """enum の選択肢の取り出し元。設定ファイルの項目（config）か、1行に1つずつ出すコマンド（command）のどちらか。"""
+
+    config: str = ""
+    command: tuple[str, ...] = ()
+    refresh_seconds: float = 600.0
+
+
+@dataclass(frozen=True)
 class ToolParam:
     """ツールの引数1つ分の定義。"""
 
@@ -59,6 +68,8 @@ class ToolParam:
     description: str = ""
     required: bool = True
     choices: tuple[str, ...] = ()
+    # 選択肢を定義に書かず、使うときに取り出す場合の取り出し元。取り出した値は choices に入る。
+    choices_from: ChoicesSource | None = None
     max_length: int = 40
     minimum: int | None = None
     maximum: int | None = None
@@ -124,6 +135,8 @@ class ToolSpec:
     env: tuple[tuple[str, str], ...] = ()
     cwd: str = ""
     examples: tuple[str, ...] = ()
+    # 高速振り分けの候補にするための正規表現。すべてが発話のどこかに合うときだけ候補にする（空なら条件なし）。
+    only_when: tuple[str, ...] = ()
     # 引数の値ごとの返事（reply の by で指定した enum 引数の値 → 文）。なければ reply を使う。
     reply_by: str = ""
     reply_map: tuple[tuple[str, str], ...] = ()
@@ -132,6 +145,19 @@ class ToolSpec:
     def skill_dir(self) -> Path:
         """定義ファイルのあるフォルダ。コマンドの {skill_dir} に入る。"""
         return self.source.parent
+
+    @property
+    def has_all_choices(self) -> bool:
+        """選択肢を取り出す引数に、すべて選択肢が入っているか。まだなら、値を選ばせることができない。"""
+        return all(param.choices for param in self.params if param.choices_from is not None)
+
+    def is_candidate_for(self, text: str) -> bool:
+        """発話が only_when の条件をすべて満たし、高速振り分けの候補にしてよいかを返す。"""
+        return all(re.search(pattern, text, re.IGNORECASE) for pattern in self.only_when)
+
+    def working_directory(self, values: dict[str, str]) -> str:
+        """コマンドを動かすフォルダを返す。指定がなければ、定義ファイルのあるフォルダ。"""
+        return self.build_argv(values, (self.cwd,))[0] if self.cwd else str(self.skill_dir)
 
     def tool_schema(self) -> JsonObject:
         """ollama の tools API に渡す1ツール分の定義を返す。"""
