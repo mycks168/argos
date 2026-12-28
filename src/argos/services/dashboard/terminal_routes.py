@@ -78,11 +78,16 @@ class TerminalRoutes(TerminalTurnRoutes):
         is_next = self._request_path().endswith("/next")
         self._note_notice_listener(terminal)
         if not accepts_event_stream(self.headers.get("Accept", "")):
-            self._send_json(terminal.next_slot() if is_next else terminal.previous_slot())
+            switch = terminal.next_slot if is_next else terminal.previous_slot
+            self._send_json(switch(keeps_unread=self._keeps_unread()))
             return
         want_audio = self._wants_turn_audio()
         self._start_event_stream(is_finite=True)
         self._write_terminal_events(lambda: terminal.switch_slot_events(is_next, want_audio), want_audio, "端末のスロット切替")
+
+    def _keeps_unread(self) -> bool:
+        """切り替えだけを頼み、未読応答は呼び出し元があとで読ませる（unread=keep）かを返す。"""
+        return self._query("unread") == "keep"
 
     def _select_slot(self) -> None:
         """スロットを選ぶ。未読を受け取ると言った画面にはSSEで、ほかにはJSONで返す。"""
@@ -96,7 +101,7 @@ class TerminalRoutes(TerminalTurnRoutes):
             if not name or not provider:
                 raise ValueError("スロット名とproviderが必要です")
             if payload.get("receive_unread") is not True:
-                self._send_json(terminal.select_slot(name, provider))
+                self._send_json(terminal.select_slot(name, provider, keeps_unread=self._keeps_unread()))
                 return
         except ValueError as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)

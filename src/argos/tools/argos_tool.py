@@ -18,9 +18,10 @@ import os
 import sys
 
 from argos.config.extensions import tool_overrides
+from argos.router.dynamic_choices import DynamicChoices
 from argos.router.registry import ToolRegistry
 from argos.router.tool_spec import ToolError
-from argos.yaml_config import project_environment
+from argos.yaml_config import project_config, project_environment
 
 
 def _describe(registry: ToolRegistry) -> str:
@@ -57,7 +58,7 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
         return 2
-    registry = ToolRegistry(overrides=tool_overrides(os.environ))
+    registry = ToolRegistry(overrides=tool_overrides(os.environ), choices=DynamicChoices(project_config))
 
     if options.command == "list":
         if options.json:

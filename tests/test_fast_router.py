@@ -196,6 +196,16 @@ def test_decide_stops_when_total_time_is_used_up(tmp_path, monkeypatch):
     assert ollama.sent == []
 
 
+def test_decide_delegates_when_no_candidate_accepts_the_words(tmp_path):
+    """検索で近くても、only_when に合うツールがなければ LLM に聞かずに渡す。索引には全部のツールを渡す。"""
+    index = FakeIndex(names=("map_zoom",))
+    router, ollama = _router(tmp_path, index=index)
+    path = tmp_path / "tools" / "router.yaml"
+    path.write_text(TOOLS.replace("  - name: map_zoom\n", "  - name: map_zoom\n    only_when: [地図]\n"), encoding="utf-8")
+    assert router.decide("大きくして").reason == "no_candidates"
+    assert ollama.sent == [] and "map_zoom" in index.asked[0][1]
+
+
 def test_decide_delegates_when_candidates_are_unavailable(tmp_path):
     """索引がまだない・ベクトル化に失敗したときは、その理由を残してエージェントへ渡す。"""
     router, ollama = _router(tmp_path, index=FakeIndex(error=EmbeddingError("index_not_ready")))

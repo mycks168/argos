@@ -64,10 +64,12 @@ class FakeTerminalHandler:
     def list_slots(self):
         return {"slots": [{"name": "作業", "provider": "codex", "active": True}], "current": {"name": "作業", "provider": "codex"}}
 
-    def next_slot(self):
+    def next_slot(self, *, keeps_unread=False):
+        self.keeps_unread = keeps_unread
         return {"slots": [{"name": "次", "provider": "antigravity", "active": True}], "current": {"name": "次", "provider": "antigravity"}}
 
-    def previous_slot(self):
+    def previous_slot(self, *, keeps_unread=False):
+        self.keeps_unread = keeps_unread
         return {"slots": [{"name": "前", "provider": "claude", "active": True}], "current": {"name": "前", "provider": "claude"}}
 
     def switch_slot_events(self, is_next, want_audio):
@@ -97,7 +99,8 @@ class FakeTerminalHandler:
         """外された受け口を残す。"""
         self.unsubscribed = listener
 
-    def select_slot(self, name, provider):
+    def select_slot(self, name, provider, *, keeps_unread=False):
+        self.keeps_unread = keeps_unread
         if name == "なし":
             raise ValueError("エージェントスロットが見つかりません")
         return {"slots": [{"name": name, "provider": provider, "active": True}], "current": {"name": name, "provider": provider}}
@@ -335,6 +338,21 @@ def test_terminal_previous_slot_cycles_backward():
         with _request(base_url + "/api/terminal/slots/previous", method="POST", body=b"") as response:
             payload = json.loads(response.read())
         assert payload["current"]["name"] == "前"
+    finally:
+        server.stop()
+
+
+@pytest.mark.parametrize("path", ["next", "previous", "select"])
+def test_terminal_slot_switch_can_keep_unread(path):
+    """unread=keep を付けたときだけ、未読応答を鳴らさずに残すよう頼む。"""
+    handler = FakeTerminalHandler([])
+    server, base_url = _start_server(handler)
+    body = json.dumps({"name": "調査", "provider": "claude"}).encode()
+    try:
+        for query, expected in (("?unread=keep", True), ("", False)):
+            with _request(f"{base_url}/api/terminal/slots/{path}{query}", method="POST", body=body) as response:
+                assert response.status == 200
+            assert handler.keeps_unread is expected
     finally:
         server.stop()
 

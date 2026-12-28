@@ -16,6 +16,7 @@ from argos.core.status_controller import StatusController
 from argos.router.fast_router import FastRouter, RouteDecision
 from argos.router.registry import ToolRegistry
 from argos.router.tool_spec import ToolError, ToolResult
+from argos.services.agent.client import AgentClient
 from argos.services.dashboard.state import DashboardState
 
 log = logging.getLogger(__name__)
@@ -58,6 +59,7 @@ class FastRouteParts:
     """高速振り分けで使う部品。router が None なら振り分けない。"""
 
     settings: Settings
+    agent: AgentClient
     router: FastRouter | None
     tools: ToolRegistry
     dashboard: DashboardState
@@ -65,6 +67,15 @@ class FastRouteParts:
     status: StatusController
     local_turns: LocalTurns
     save_history: Callable[[], None]
+    start_pending_response: Callable[[], None]
+
+
+@dataclass(frozen=True)
+class ToolAnswer:
+    """ツールが片付けた返事。has_switched_slot は、ツールが会話スロットを切り替えたか。"""
+
+    reply: str
+    has_switched_slot: bool
 
 
 @dataclass(frozen=True)
@@ -90,15 +101,26 @@ class FastRoute:
 
     def route(self, text: str, generation: int, discard_first_reply: Callable[[], None] | None) -> bool:
         """ツールが片付けたら、返事を母艦で読み上げて True を返す。それ以外は False（エージェントへ渡す）。"""
-        reply = self.answer(text, generation)
-        if reply is None:
+        asked_slot = self._current_slot()
+        answer = self.answer(text, generation)
+        if answer is None:
             return False
         if discard_first_reply is not None:
             discard_first_reply()
-        self._announce(reply, generation)
+        # 切り替えたあとでも、返事は頼んだ発話と同じスロットの履歴に並べる。
+        self._parts.dashboard.add_message_to_slot(*asked_slot, "assistant", answer.reply)
+        self._parts.save_history()
+        self._parts.speech.speak_status(answer.reply)
+        self._parts.status.finish(generation)
+        if answer.has_switched_slot:
+            self._parts.start_pending_response()
         return True
 
-    def answer(self, text: str, generation: int) -> str | None:
+    def _current_slot(self) -> tuple[str, str]:
+        """今のスロットの名前と provider を返す。"""
+        return self._parts.agent.current_name, self._parts.agent.current_provider
+
+    def answer(self, text: str, generation: int) -> ToolAnswer | None:
         """高速振り分けでツールが片付けたら、その返事を返す。それ以外は None（エージェントへ渡す）。
 
         shadow モードでは判断を別スレッドで記録するだけで、必ず None を返す（待たせない）。
@@ -109,11 +131,12 @@ class FastRoute:
         if router is None or not self._is_active(text):
             return None
         call = self._display_tool_call(router, text)
+        slot_before = self._current_slot()
         result = self._run(call, generation) if call is not None else None
         if result is None:
             return None
         self._parts.local_turns.add(text, result.reply)
-        return result.reply
+        return ToolAnswer(result.reply, self._current_slot() != slot_before)
 
     def _is_active(self, text: str) -> bool:
         """実際に振り分けるモードか返す。様子見モードなら、判断だけを別スレッドで記録する。"""
@@ -156,10 +179,3 @@ class FastRoute:
             log.warning("ツールが失敗したため、エージェントへ渡します: %s %s", call.name, result.stderr[-TOOL_STDERR_LOG_CHARS:])
             return None
         return result
-
-    def _announce(self, reply: str, generation: int) -> None:
-        """返事を会話履歴に残し、母艦で読み上げる。"""
-        self._parts.dashboard.add_message("assistant", reply)
-        self._parts.save_history()
-        self._parts.speech.speak_status(reply)
-        self._parts.status.finish(generation)
