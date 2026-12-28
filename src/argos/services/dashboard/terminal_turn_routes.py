@@ -184,9 +184,12 @@ class TerminalTurnRoutes(DashboardRequestBase):
             return terminal.observe_turn(turn_input.text or "", want_audio, slot_name, slot_provider)
         if mode == "background":
             return terminal.background_turn(turn_input.text or "", want_audio, slot_name, slot_provider)
-        if slot_name and slot_provider:
-            return terminal.process_turn(turn_input.wav_bytes, text=turn_input.text, want_audio=want_audio, slot_name=slot_name, slot_provider=slot_provider)
-        return terminal.process_turn(turn_input.wav_bytes, text=turn_input.text, want_audio=want_audio)
+        if self._is_wakeword_call():
+            return terminal.process_called_turn(turn_input.wav_bytes, turn_input.text, want_audio, slot)
+        # スロットを省いた要求は、どちらも空文字で届くので、今のスロットで答える。
+        return terminal.process_turn(
+            turn_input.wav_bytes, text=turn_input.text, want_audio=want_audio, slot_name=slot_name, slot_provider=slot_provider
+        )
 
     def _note_notice_listener(self, terminal: TerminalGateway) -> None:
         """通知を受け取れる端末（X-Argos-Notice-Listener）からの音声の操作なら、ARGOSから鳴らす音を端末へ向ける。"""

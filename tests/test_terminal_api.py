@@ -128,6 +128,11 @@ class FakeTerminalHandler:
         self.slot_provider = slot_provider
         yield from self._turn_events
 
+    def process_called_turn(self, wav_bytes, text, want_audio, slot):
+        """呼びかけの発話も、受け取った引数を残して同じイベントを返す。"""
+        self.called_turn = True
+        return self.process_turn(wav_bytes, text=text, want_audio=want_audio, slot_name=slot[0], slot_provider=slot[1])
+
     def observe_turn(self, text, want_audio, slot_name, slot_provider):
         """送信済み入力の回答はないものとして、受け取った引数だけを残す。"""
         self.observe_request = (text, want_audio, slot_name, slot_provider)

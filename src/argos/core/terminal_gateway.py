@@ -11,6 +11,7 @@ from argos.config.agent_slot import runtime_slot_key
 from argos.config.settings import Settings
 from argos.core.auth_coordinator import AuthCoordinator
 from argos.core.backchannel_player import BackchannelPlayer
+from argos.core.call_acceptance import CallAcceptance
 from argos.core.called_turn import CalledTurn
 from argos.core.mothership_calls import MothershipCalls
 from argos.core.speech_controller import SpeechController
@@ -56,6 +57,7 @@ class GatewayParts:
     backchannel: BackchannelPlayer
     stt_stream: SttStreamClient | None
     mothership_calls: MothershipCalls
+    call_acceptance: CallAcceptance
 
 
 @dataclass(frozen=True)
@@ -154,6 +156,14 @@ class TerminalGateway:
         """録音WAVまたはテキストを処理し、SSE用イベントを順に生成する。"""
         return self._services.turns.run(TurnRequest(wav_bytes, text, want_audio, slot_name, slot_provider))
 
+    def process_called_turn(
+        self, wav_bytes: bytes | None, text: str | None, want_audio: bool, slot: tuple[str, str]
+    ) -> Iterator[TurnEvent]:
+        """端末で「アルゴス」と呼ばれて始まった発話を、呼びかけを確かめてから処理する。slot は (name, provider)。"""
+        slot_name, slot_provider = slot
+        request = TurnRequest(wav_bytes, text, want_audio, slot_name, slot_provider, is_wakeword_call=True)
+        return self._services.turns.run(request)
+
     def observe_turn(self, text: str, want_audio: bool, slot_name: str, slot_provider: str) -> Iterator[TurnEvent]:
         """端末に送信済みの回答を既存の履歴・読み上げ経路へ接続する。"""
         name = slot_name or self._parts.agent.current_name
@@ -216,7 +226,8 @@ class TerminalGateway:
         on_accepted: Callable[[], None],
     ) -> TerminalStreamTurn:
         """端末で「アルゴス」と呼ばれて始まった発話を作る。on_accepted は、母艦に譲らず端末が答えると決まったときに呼ぶ。"""
-        called = CalledTurn(self._parts.mothership_calls, self._parts.status, on_accepted)
+        parts = self._parts
+        called = CalledTurn(parts.mothership_calls, parts.status, parts.call_acceptance.accepted_text, on_accepted)
         return TerminalStreamTurn(called.ports(self._stream_ports(slot)), turn_id, send_event)
 
     def is_resent_call_superseded(self, started_seconds_ago: float, ended_seconds_ago: float) -> bool:

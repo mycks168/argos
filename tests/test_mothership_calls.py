@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from unittest.mock import Mock
 
 import pytest
@@ -121,8 +122,10 @@ def test_recording_without_a_result_is_closed_by_the_next_call(calls, clock):
 class Harness:
     """呼びかけの発話を、偽の stt-gateway と母艦の状態で動かす。"""
 
-    def __init__(self, calls: MothershipCalls, transcript: str = "天気は") -> None:
-        """文字起こしの結果を決めて、発話を作る。"""
+    def __init__(
+        self, calls: MothershipCalls, transcript: str = "天気は", accept_text: Callable[[str], str | None] = str
+    ) -> None:
+        """文字起こしの結果と呼びかけの確かめ方を決めて、発話を作る。"""
         self.utterance = Mock(failed=True)
         self.utterance.finish.return_value = transcript
         self.status = Mock()
@@ -145,7 +148,7 @@ class Harness:
             finish_status=Mock(),
             ack_timeout_seconds=1.0,
         )
-        called = CalledTurn(calls, self.status, self.on_accepted)
+        called = CalledTurn(calls, self.status, accept_text, self.on_accepted)
         self.turn = TerminalStreamTurn(called.ports(ports), "turn-1", self.sent.append)
         assert self.turn.start()
 
@@ -186,3 +189,17 @@ def test_cancelled_call_leaves_the_mothership_alone(calls):
     harness = Harness(calls)
     harness.turn.cancel()
     harness.status.finish.assert_not_called()
+
+
+def test_terminal_ignores_a_call_that_fails_the_check(calls):
+    """呼びかけの確かめを通らなければ、エージェントへ渡さず、エラーも出さずに終える。声の出力先も変えない。"""
+    harness = Harness(calls, accept_text=lambda _transcript: None)
+    assert harness.finish() == [{"event": "done", "text": ""}]
+    harness.on_accepted.assert_not_called()
+
+
+def test_terminal_passes_the_checked_text(calls):
+    """確かめを通ったら、呼びかけを除いた本文を会話へ渡す。"""
+    harness = Harness(calls, "アルゴス、天気は", accept_text=lambda transcript: transcript.removeprefix("アルゴス、"))
+    assert harness.finish() == [{"event": "done", "text": "天気は"}]
+    harness.on_accepted.assert_called_once()

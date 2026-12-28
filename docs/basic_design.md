@@ -148,6 +148,10 @@ location:
 | 空だった・「アルゴス」しか聞き取れなかった・失敗した・途中でマイクをOFFにした | 端末が答える |
 | 10秒待っても決まらない | 捨てる（母艦がまだ聞いているため） |
 
+- 端末が答えると決まった発話も、母艦のウェイクワードと同じ確かめ（`wakeword.verify`。`wakeword` なら文字に呼びかけがあるか、`intent` ならあわせて ARGOS への話しかけか）を通ったときだけ会話へ渡す（`CallAcceptance`）。端末のウェイクワードも、テレビや家族の会話に誤って反応するため。渡す本文からは、母艦と同じく先頭の呼びかけを除く。
+- 確かめを通らなかった発話は、エージェントにも母艦の画面にも渡さず、声の出力先も変えない。端末には、空の `done`（`{"text": ""}`）を返す。エラー音を鳴らさずに待機へ戻させるため。`/stream` と送り直しの `POST /api/terminal/turn` で同じに扱う。
+- 本人確認のロックや、受け取り済みの発話 ID の確かめは、呼びかけの確かめを通った後に行う。
+
 #### 端末からのストリーミング（WebSocket `/api/terminal/stream`）
 
 車の argos-android の PTT でも、母艦のマイクと同じように、話している最中の相槌と、stt-gateway が作る最初の返事を使えるようにする。`POST /api/terminal/turn` は録音を離してからまとめて受け取るため、どちらも使えない。
@@ -171,7 +175,7 @@ location:
 |---|---|
 | `started` | `{"backchannel": true}`。stt-gateway が受け付けた。`backchannel` は相槌を出せるか |
 | `backchannel` | `{"text": "うん", "offset_ms": 2340, "format": "wav", "data": "<base64>"}`。話している最中の相槌。`offset_ms` は stt-gateway が返す、発話の先頭からの音声上の位置。端末は、自分が録っている位置より遅れすぎた相槌を鳴らさない。母艦のスピーカーでは鳴らさない |
-| `transcript`・`progress`・`text`・`audio`・`done`・`error` | SSE と同じ。`progress` の最初の 1 回は、stt-gateway が作った最初の返事（`ack`）を使う。届かなければ、これまでの決まった文言にする |
+| `transcript`・`progress`・`text`・`audio`・`done`・`error` | SSE と同じ。`X-Argos-Wakeword: 1` を付けた発話が呼びかけの確かめを通らなかったときは、`transcript` を送らずに空の `done` を送って閉じる。`progress` の最初の 1 回は、stt-gateway が作った最初の返事（`ack`）を使う。届かなければ、これまでの決まった文言にする |
 | `superseded` | `{"message": "ARGOS 本体が答えます"}`。同じ呼びかけに母艦が答えるため、端末の発話を捨てた。`X-Argos-Wakeword: 1` を付けた発話にだけ、`transcript` の代わりに送って閉じる |
 | `error`（`code: "stt_unavailable"`） | stt-gateway につながらない・文字起こしを得られない。`transcript` より前にだけ送る。端末は録音を `POST /api/terminal/turn` で送り直す |
 
