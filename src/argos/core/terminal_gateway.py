@@ -24,7 +24,8 @@ from argos.core.terminal_stream_turn import (
     TerminalStreamTurn,
     TurnEvent,
 )
-from argos.core.terminal_turn import FirstReply, TerminalTurnRunner, TurnRequest
+from argos.core.terminal_turn import TerminalTurnRunner
+from argos.core.terminal_turn_request import FirstReply, TurnRequest
 from argos.core.terminal_turn_ids import TerminalTurnIds
 from argos.services.agent.background.text import background_text
 from argos.services.agent.client import AgentClient
@@ -153,8 +154,18 @@ class TerminalGateway:
         slot_name: str = "",
         slot_provider: str = "",
     ) -> Iterator[TurnEvent]:
-        """録音WAVまたはテキストを処理し、SSE用イベントを順に生成する。"""
-        return self._services.turns.run(TurnRequest(wav_bytes, text, want_audio, slot_name, slot_provider))
+        """録音WAVまたはテキストを処理し、SSE用イベントを順に生成する。
+
+        スロットを指定した発話は、選んだエージェントに頼むものなので、高速振り分けで片付けない。
+        """
+        request = TurnRequest(wav_bytes, text, want_audio, slot_name, slot_provider, can_use_tools=not slot_name)
+        return self._services.turns.run(request)
+
+    def process_assist_turn(
+        self, wav_bytes: bytes | None, text: str | None, want_audio: bool, slot: tuple[str, str]
+    ) -> Iterator[TurnEvent]:
+        """ARGOS への話しかけを処理する。slot は (name, provider) で、ツールで片付かないときに答えるエージェント。"""
+        return self._services.turns.run(TurnRequest(wav_bytes, text, want_audio, *slot))
 
     def process_called_turn(
         self, wav_bytes: bytes | None, text: str | None, want_audio: bool, slot: tuple[str, str]

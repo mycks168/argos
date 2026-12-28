@@ -4,7 +4,8 @@
 どのツールにも当たらない、時間切れ、エラーのときは None を返し、呼び出し側は今までどおり
 エージェントへ渡す。エージェントは振り分けがあることを知らない。
 
-曖昧な発話は積極的にエージェントへ渡す。ツールの実行は呼び出し側に任せ、ここでは行わない。
+ベクトル検索で候補を絞り、LLM に1つ選ばせ、選んだツールを今頼まれているかを LLM に確かめさせる。
+ツールの実行は呼び出し側に任せ、ここでは行わない。
 """
 
 from __future__ import annotations
@@ -12,45 +13,32 @@ from __future__ import annotations
 import json
 import logging
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from typing import Protocol
 
 import requests
 
 from argos.config.ollama_endpoint import OllamaEndpoint
+from argos.router.embedding_client import EmbeddingError
 from argos.router.registry import ToolRegistry
+from argos.router.route_questions import NO_TOOL, REQUESTED, RouteQuestion, confirm_question, select_question
 from argos.router.tool_spec import ToolError, ToolSpec
 from argos.value_types.http_types import PostJson
 from argos.value_types.json_types import JsonObject
 
 log = logging.getLogger(__name__)
 
-ROUTER_SYSTEM_PROMPT = (
-    "発話全体で、利用者が今してほしい具体的な単一操作と、その対象・必要引数がそろう場合だけdirect_command。"
-    "丁寧な依頼や、ツールで答えられる残り時間などの照会も含む。"
-    "状況報告・機能説明・開発修正・否定・引用・複数操作・対象を特定できない依頼はagent。"
-    "否定を反対の操作へ置き換えたり、発話の一部だけを命令として取り出したりしない。"
-    "不足を推測する必要があればagent。agentはtool=none,args={}。引数は発話にある値だけ。\n\nツール一覧:\n"
-)
-
-
-def _tool_catalog(tools: dict[str, ToolSpec]) -> str:
-    """検証時と同じ書式で、ツールの説明と引数を列挙する。"""
-    lines = []
-    for name, spec in tools.items():
-        params = []
-        for param in spec.params:
-            required = "必須" if param.required else "任意"
-            kind = "/".join(param.choices) if param.type == "enum" else param.type
-            params.append(f"{param.name}({required}:{kind}) {param.description}".strip())
-        suffix = " | 引数: " + ", ".join(params) if params else ""
-        lines.append(f"- {name}: {spec.description}{suffix}")
-    return "\n".join(lines)
-
-
 MIN_TIMEOUT_SECONDS = 0.05
-# 分類結果の JSON（kind・tool・args）が収まる長さ。長い出力は打ち切りとして扱う
-MAX_DECISION_TOKENS = 96
-DECISION_KEYS = {"kind", "tool", "args"}
+# 答えの JSON（tool・args）が収まる長さ。長い出力は打ち切りとして扱う
+MAX_ANSWER_TOKENS = 96
+
+
+class CandidateSearch(Protocol):
+    """発話に近いツールを絞り込む役（ToolIndex）。"""
+
+    def search(self, text: str, tools: Mapping[str, ToolSpec], timeout_seconds: float) -> list[str]:
+        """発話に近い順にツールの名前を返す。探せなければ EmbeddingError を送出する。"""
 
 
 class _NoRouteError(Exception):
@@ -62,37 +50,44 @@ class _NoRouteError(Exception):
         self.reason = reason
 
 
-def _elapsed_ms(started: float) -> float:
-    """振り分けを始めてからの経過時間をミリ秒で返す。"""
-    return (time.monotonic() - started) * 1000
+class _Deadline:
+    """振り分け全体の残り時間。質問が複数あっても、合計の待ち時間を設定の上限に収める。"""
+
+    def __init__(self, timeout_seconds: float) -> None:
+        """全体の待ち時間を受け取り、数え始める。"""
+        self._started = time.monotonic()
+        self._timeout_seconds = timeout_seconds
+
+    def remaining_seconds(self) -> float:
+        """残り時間を返す。使い切っていたら _NoRouteError を送出する。"""
+        remaining = self._timeout_seconds - (time.monotonic() - self._started)
+        if remaining <= 0:
+            raise _NoRouteError("timeout")
+        return remaining
+
+    def elapsed_ms(self) -> float:
+        """数え始めてからの経過時間をミリ秒で返す。"""
+        return (time.monotonic() - self._started) * 1000
 
 
-def _request_body(endpoint: OllamaEndpoint, text: str, tools: dict[str, ToolSpec]) -> JsonObject:
+def _request_body(endpoint: OllamaEndpoint, text: str, question: RouteQuestion) -> JsonObject:
     """ollama の /api/chat に送る、JSON Schema 付きの問い合わせを組み立てる。"""
     return {
         "model": endpoint.model,
         "messages": [
-            {"role": "system", "content": ROUTER_SYSTEM_PROMPT + _tool_catalog(tools)},
+            {"role": "system", "content": question.instruction},
             {"role": "user", "content": text.strip()},
         ],
-        "format": {
-            "type": "object",
-            "properties": {
-                "kind": {"type": "string", "enum": ["agent", "direct_command"]},
-                "tool": {"type": "string", "enum": ["none", *tools]},
-                "args": {"type": "object"},
-            },
-            "required": ["kind", "tool", "args"],
-        },
+        "format": question.answer_schema(),
         "stream": False,
         "think": False,
         "keep_alive": endpoint.keep_alive,
-        "options": {"temperature": 0, "num_predict": MAX_DECISION_TOKENS},
+        "options": {"temperature": 0, "num_predict": MAX_ANSWER_TOKENS},
     }
 
 
-def _decision_from_response(data: object) -> dict[str, object]:
-    """ollama の応答から分類結果（kind・tool・args）を取り出す。形が違えば _NoRouteError を送出する。"""
+def _answer_from_response(data: object, keys: set[str]) -> dict[str, object]:
+    """ollama の応答から答えの JSON を取り出す。形が違えば _NoRouteError を送出する。"""
     if not isinstance(data, dict):
         raise _NoRouteError("bad_response")
     if data.get("done_reason") == "length":
@@ -104,30 +99,28 @@ def _decision_from_response(data: object) -> dict[str, object]:
     if not isinstance(content, str):
         raise _NoRouteError("bad_response")
     try:
-        decision = json.loads(content)
+        answer = json.loads(content)
     except ValueError as exc:
         raise _NoRouteError("bad_json") from exc
-    if not isinstance(decision, dict) or set(decision) != DECISION_KEYS:
+    if not isinstance(answer, dict) or set(answer) != keys:
         raise _NoRouteError("bad_response")
-    return decision
+    return answer
 
 
-def _tool_from_decision(decision: dict[str, object], tools: dict[str, ToolSpec]) -> tuple[str, dict[str, object]]:
-    """分類結果から実行するツールと引数を返す。エージェントへ渡すときは _NoRouteError を送出する。"""
-    kind, name, args = decision["kind"], decision["tool"], decision["args"]
-    if kind not in ("agent", "direct_command") or not isinstance(args, dict):
-        raise _NoRouteError("bad_response")
-    if kind == "agent" or name == "none":
-        # エージェント行きなのにツールや引数が付いているのは、分類が崩れている
-        raise _NoRouteError("bad_response" if name != "none" or args else "agent")
+def _selected_tool(answer: dict[str, object], tools: Mapping[str, ToolSpec]) -> tuple[ToolSpec, dict[str, str]]:
+    """答えから、選ばれたツールと検証済みの引数を返す。使えなければ _NoRouteError を送出する。"""
+    name, args = answer["tool"], answer["args"]
+    if name == NO_TOOL:
+        raise _NoRouteError("agent")
     if not isinstance(name, str) or name not in tools:
         raise _NoRouteError("unknown_tool")
+    if not isinstance(args, dict):
+        raise _NoRouteError("bad_response")
     try:
-        tools[name].validate_args(args)
+        return tools[name], tools[name].validate_args(args)
     except ToolError as exc:
         # 引数が足りない・おかしいときは実行せず、エージェントへ渡す。
         raise _NoRouteError(f"invalid_args:{name}:{exc}") from exc
-    return name, args
 
 
 @dataclass(frozen=True)
@@ -135,52 +128,70 @@ class RouteDecision:
     """振り分けの結果。tool が None ならエージェントへ渡す。"""
 
     tool: str | None
-    args: dict[str, object] = field(default_factory=dict)
+    args: dict[str, str] = field(default_factory=dict)
     elapsed_ms: float = 0.0
     reason: str = ""
 
 
 class FastRouter:
-    """ollama の /api/chat に JSON Schema を渡し、操作か委譲かを分類する。"""
+    """候補の絞り込み・ツール選び・頼まれているかの確認の順に進め、操作か委譲かを決める。"""
 
-    def __init__(self, registry: ToolRegistry, endpoint: OllamaEndpoint, *, post: PostJson = requests.post) -> None:
-        """ツール置き場と、問い合わせ先の ollama を受け取る。"""
+    def __init__(
+        self, registry: ToolRegistry, endpoint: OllamaEndpoint, candidates: CandidateSearch, *, post: PostJson = requests.post
+    ) -> None:
+        """ツール置き場と、問い合わせ先の ollama と、候補を絞る役を受け取る。"""
         self._registry = registry
         self._endpoint = endpoint
+        self._candidates = candidates
         self._url = endpoint.url.rstrip("/") + "/api/chat"
         self._timeout = max(MIN_TIMEOUT_SECONDS, float(endpoint.timeout_seconds))
         self._post = post
 
     def decide(self, text: str) -> RouteDecision:
         """発話を振り分ける。ツールが決まらなければ tool=None を返す（例外は投げない）。"""
-        started = time.monotonic()
+        deadline = _Deadline(self._timeout)
         try:
-            name, args = self._route(text)
+            name, args = self._route(text, deadline)
         except _NoRouteError as exc:
-            return RouteDecision(None, {}, _elapsed_ms(started), exc.reason)
-        return RouteDecision(name, args, _elapsed_ms(started), "tool")
+            return RouteDecision(None, {}, deadline.elapsed_ms(), exc.reason)
+        return RouteDecision(name, args, deadline.elapsed_ms(), "tool")
 
-    def _route(self, text: str) -> tuple[str, dict[str, object]]:
-        """発話を ollama に問い合わせ、実行するツールと引数を返す。決まらなければ _NoRouteError を送出する。"""
+    def _route(self, text: str, deadline: _Deadline) -> tuple[str, dict[str, str]]:
+        """実行するツールと引数を返す。決まらなければ _NoRouteError を送出する。"""
         tools = self._registry.tools()
         if not tools:
             raise _NoRouteError("no_tools")
         if not text.strip():
             raise _NoRouteError("empty")
-        data = self._ask(_request_body(self._endpoint, text, tools))
-        return _tool_from_decision(_decision_from_response(data), tools)
+        candidates = self._candidate_tools(text, tools, deadline)
+        spec, values = _selected_tool(self._ask(text, select_question(candidates), deadline), candidates)
+        relation = self._ask(text, confirm_question(spec, values), deadline)["kind"]
+        if relation != REQUESTED:
+            raise _NoRouteError(f"{relation}:{spec.name}")
+        return spec.name, values
 
-    def _ask(self, body: JsonObject) -> object:
-        """ollama へ問い合わせて応答の JSON を返す。通信に失敗したら _NoRouteError を送出する。"""
+    def _candidate_tools(self, text: str, tools: Mapping[str, ToolSpec], deadline: _Deadline) -> dict[str, ToolSpec]:
+        """発話に近いツールだけを、近い順に並べて返す。"""
         try:
-            response = self._post(self._url, json=body, timeout=self._timeout)
+            names = self._candidates.search(text.strip(), tools, deadline.remaining_seconds())
+        except EmbeddingError as exc:
+            log.warning("ツールの候補を絞れないため、エージェントへ渡します: %s", exc)
+            raise _NoRouteError(exc.reason) from exc
+        return {name: tools[name] for name in names}
+
+    def _ask(self, text: str, question: RouteQuestion, deadline: _Deadline) -> dict[str, object]:
+        """ollama に質問し、答えの JSON を返す。通信や答えの形がおかしければ _NoRouteError を送出する。"""
+        body = _request_body(self._endpoint, text, question)
+        try:
+            response = self._post(self._url, json=body, timeout=deadline.remaining_seconds())
             response.raise_for_status()
-            return response.json()
+            data = response.json()
         except requests.Timeout as exc:
             raise _NoRouteError("timeout") from exc
         except (requests.RequestException, ValueError) as exc:
             log.warning("振り分けの問い合わせに失敗しました: url=%s error=%s", self._url, exc)
             raise _NoRouteError("error") from exc
+        return _answer_from_response(data, set(question.answer_fields))
 
     def spec(self, name: str) -> ToolSpec:
         """ツールの定義を返す。"""

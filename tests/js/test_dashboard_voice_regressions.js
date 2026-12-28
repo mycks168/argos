@@ -161,3 +161,25 @@ test("画面でスロットを選ぶと、未読応答を受け取り、選ん�
   assert.deepEqual(selected, ["claude\u0000Claude"]);
   assert.deepEqual(consumed, [{body:"stream", generation:3, key:"claude\u0000Claude"}]);
 });
+
+/** 配布HTMLの声の送信を動かし、送った要求のURLを返す。応答は失敗にして、読み取りへは進ませない。 */
+async function voiceTurnUrl(...inputMode) {
+  const urls = [];
+  const context = {URLSearchParams, Error, dashboardToken:"", inputMode,
+    beginSlotTurn() {}, endSlotTurn() {}, syncVoiceState() {}, setTextComposerError() {}, console:{warn() {}, error() {}},
+    describeTurnResponseError:async () => "失敗", fetch:async url => {urls.push(url); return {ok:false};}};
+  vm.createContext(context);
+  const begin = html.indexOf("async function sendVoiceTurn(");
+  const end = html.indexOf("if (!response.ok)", begin);
+  vm.runInContext(`${html.slice(begin, end)} } finally {} }`, context);
+  await vm.runInContext('sendVoiceTurn({type:"audio/webm"}, "claude\\u0000試験", 1, 1, ...inputMode)', context);
+  return new URL(urls[0], "http://argos.test");
+}
+
+test("画面の声は、スロットを添えて ARGOS への話しかけとして送る", async () => {
+  const query = (await voiceTurnUrl()).searchParams;
+  assert.equal(query.get("input_mode"), "assist");
+  assert.equal(query.get("name"), "試験");
+  assert.equal(query.get("provider"), "claude");
+  assert.equal((await voiceTurnUrl("observe")).searchParams.get("input_mode"), "observe");
+});

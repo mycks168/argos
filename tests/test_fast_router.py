@@ -1,4 +1,4 @@
-"""高速振り分け（ollama の JSON 分類）と argos-tool コマンドのテスト。"""
+"""高速振り分け（候補の絞り込みと ollama への2つの質問）と argos-tool コマンドのテスト。"""
 
 from __future__ import annotations
 
@@ -9,8 +9,11 @@ from pathlib import Path
 import pytest
 import requests
 
-from argos.router.fast_router import ROUTER_SYSTEM_PROMPT, FastRouter, OllamaEndpoint
+from argos.config.ollama_endpoint import OllamaEndpoint
+from argos.router.embedding_client import EmbeddingError
+from argos.router.fast_router import FastRouter
 from argos.router.registry import ToolRegistry
+from argos.router.route_questions import select_question
 from argos.tools import argos_tool
 from argos.yaml_config import project_config_path
 
@@ -18,6 +21,7 @@ TOOLS = """
 tools:
   - name: map_zoom
     description: 地図を拡大または縮小する
+    safety: display
     params:
       direction: {type: enum, choices: [in, out]}
     command: ["{python}", "-c", "print('{direction}')"]
@@ -62,126 +66,152 @@ def _registry(tmp_path) -> ToolRegistry:
     return ToolRegistry((tmp_path,))
 
 
-def _call(name, arguments):
-    """ollama が返す分類 JSON の形を作る。"""
-    return {"message": {"content": json.dumps({"kind": "direct_command", "tool": name, "args": arguments})}}
+class FakeIndex:
+    """ToolIndex の偽物。決めた名前を候補として返す。"""
+
+    def __init__(self, names=("map_zoom", "map_navigate"), error=None):
+        """返す候補か、送出する例外を保持する。"""
+        self.names = list(names)
+        self.error = error
+        self.asked = []
+
+    def search(self, text, tools, timeout_seconds):
+        """候補を返す。"""
+        self.asked.append((text, set(tools), timeout_seconds))
+        if self.error is not None:
+            raise self.error
+        return self.names
 
 
-def test_decide_tool_and_request_body(tmp_path):
-    """問い合わせ一回の JSON 分類でツールと引数を選び、tools は渡さない。"""
-    sent = {}
-    calls = []
+class FakeOllama:
+    """/api/chat の偽物。決めた応答を順に返し、送られた内容を残す。"""
 
-    def post(url, json=None, timeout=None):
-        """送った内容を記録して、ツール呼び出しを返す。"""
-        sent.update(url=url, body=json, timeout=timeout)
-        calls.append(url)
-        return FakeResponse(_call("map_zoom", {"direction": "in"}))
+    def __init__(self, *responses):
+        """返す応答か例外を順に受け取る。"""
+        self.responses = list(responses)
+        self.sent = []
 
-    router = FastRouter(_registry(tmp_path), OllamaEndpoint("http://ollama-host:11434/", "gemma4:e4b", timeout_seconds=0.5), post=post)
-    decision = router.decide("地図拡大して")
+    def __call__(self, url, *, json, timeout):
+        """送られた内容を残し、次の応答を返す。"""
+        self.sent.append((url, json, timeout))
+        response = self.responses.pop(0)
+        if isinstance(response, Exception):
+            raise response
+        return response if isinstance(response, FakeResponse) else FakeResponse(response)
+
+
+def _answer(**fields):
+    """ollama が返す答えの JSON の形を作る。"""
+    return {"message": {"content": json.dumps(fields)}}
+
+
+ZOOM_IN = _answer(tool="map_zoom", args={"direction": "in"})
+REQUESTED = _answer(kind="request_now")
+
+
+def _router(tmp_path, *responses, index=None, timeout_seconds=0.8):
+    """決めた応答を返す ollama につないだ振り分け器を作る。"""
+    ollama = FakeOllama(*responses)
+    endpoint = OllamaEndpoint("http://ollama-host:11434/", "gemma4:e4b", timeout_seconds=timeout_seconds)
+    return FastRouter(_registry(tmp_path), endpoint, index or FakeIndex(), post=ollama), ollama
+
+
+def test_decide_selects_tool_then_confirms_request(tmp_path):
+    """候補から1つ選ばせたあと、そのツールだけを見せて今頼まれているかを確かめる。"""
+    index = FakeIndex(["map_zoom"])
+    router, ollama = _router(tmp_path, ZOOM_IN, REQUESTED, index=index, timeout_seconds=5)
+    decision = router.decide(" 地図拡大して ")
+
     assert (decision.tool, decision.args, decision.reason) == ("map_zoom", {"direction": "in"}, "tool")
     assert decision.elapsed_ms >= 0
-    assert sent["url"] == "http://ollama-host:11434/api/chat"
-    assert sent["timeout"] == 0.5
-    body = sent["body"]
-    assert body["model"] == "gemma4:e4b" and body["think"] is False and body["stream"] is False
-    assert body["options"] == {"temperature": 0, "num_predict": 96}
-    assert body["keep_alive"] == "30m" and len(calls) == 1
-    assert body["messages"][0]["content"].startswith(ROUTER_SYSTEM_PROMPT)
-    assert "- map_zoom: 地図を拡大または縮小する | 引数: direction(必須:in/out)" in body["messages"][0]["content"]
-    assert body["messages"][1] == {"role": "user", "content": "地図拡大して"}
-    assert "tools" not in body
-    assert body["format"]["properties"]["tool"]["enum"] == ["none", "map_zoom", "map_navigate"]
-    assert body["format"]["properties"]["kind"]["enum"] == ["agent", "direct_command"]
-    assert set(body["format"]["required"]) == {"kind", "tool", "args"}
+    text, names, timeout = index.asked[0]
+    assert (text, names) == ("地図拡大して", {"map_zoom", "map_navigate"}) and 0 < timeout <= 5
+    (url, select, first_timeout), (_, confirm, second_timeout) = ollama.sent
+    assert url == "http://ollama-host:11434/api/chat"
+    assert 0 < second_timeout <= first_timeout <= 5  # 待ち時間の上限は、質問ごとではなく全体にかかる
+    assert select["model"] == "gemma4:e4b" and select["think"] is False and select["stream"] is False
+    assert select["options"] == {"temperature": 0, "num_predict": 96} and select["keep_alive"] == "30m"
+    assert select["messages"][1] == {"role": "user", "content": "地図拡大して"}
+    assert "- map_zoom: 地図を拡大または縮小する | 引数: direction(必須:in/out)" in select["messages"][0]["content"]
+    assert select["format"]["properties"]["tool"]["enum"] == ["none", "map_zoom"]  # 候補に残らないツールは見せない
+    assert select["format"]["required"] == ["tool", "args"]
+    assert "機能: 地図を拡大または縮小する" in confirm["messages"][0]["content"]
+    assert '{"direction": "in"}' in confirm["messages"][0]["content"]
+    assert confirm["format"]["properties"]["kind"]["enum"][0] == "request_now"
     assert router.spec("map_navigate").safety == "confirm"
+
+
+@pytest.mark.parametrize("relation", ["negated", "report_or_opinion", "about_feature", "multiple", "unclear", "different"])
+def test_decide_delegates_when_tool_is_not_requested_now(tmp_path, relation):
+    """ツールは選べても、今頼まれていなければエージェントへ渡し、理由を残す。"""
+    router, _ = _router(tmp_path, ZOOM_IN, _answer(kind=relation))
+    decision = router.decide("地図を拡大しないで")
+    assert (decision.tool, decision.args, decision.reason) == (None, {}, f"{relation}:map_zoom")
 
 
 @pytest.mark.parametrize(
     ("response", "reason"),
     [
+        (_answer(tool="none", args={}), "agent"),
+        (_answer(tool="none", args={"direction": "in"}), "agent"),
+        (_answer(tool="unknown", args={}), "unknown_tool"),
+        (_answer(tool=["map_zoom"], args={}), "unknown_tool"),
+        (_answer(tool="map_zoom", args="not json"), "bad_response"),
+        (_answer(tool="map_zoom", args=["in"]), "bad_response"),
+        (_answer(tool="map_zoom", args={"direction": "up"}), "invalid_args"),
+        (_answer(tool="map_navigate", args={}), "invalid_args"),
+        (_answer(tool="map_zoom", args={"direction": "in", "unexpected": "x"}), "invalid_args"),
+        (_answer(tool="map_zoom"), "bad_response"),
+        (_answer(tool="none", args={}, extra=True), "bad_response"),
         ({"message": {"content": ""}}, "bad_json"),
-        (_call("unknown", {}), "unknown_tool"),
-        (_call("map_zoom", "not json"), "bad_response"),
-        (_call("map_zoom", {"direction": "up"}), "invalid_args"),
-        (_call("map_navigate", {}), "invalid_args"),
-        (_call("map_zoom", ["in"]), "bad_response"),
-        (_call("map_zoom", {"direction": "in", "unexpected": "x"}), "invalid_args"),
-        (_call("none", {}), "agent"),
-        (_call("none", {"direction": "in"}), "bad_response"),
-        (_call(["map_zoom"], {}), "unknown_tool"),
-        (None, "bad_response"),
-        ([], "bad_response"),
-        ({}, "bad_response"),
-        ({"message": []}, "bad_response"),
-        ({"message": {"content": {}}}, "bad_response"),
         ({"message": {"content": "[]"}}, "bad_response"),
-        ({"message": {"content": "null"}}, "bad_response"),
-        ({"message": {"content": "{}"}}, "bad_response"),
-        ({"message": {"content": '{"kind":"maybe","tool":"none","args":{}}'}}, "bad_response"),
-        ({"message": {"content": '{"kind":"agent","tool":"map_zoom","args":{}}'}}, "bad_response"),
-        ({"message": {"content": '{"kind":"agent","tool":"none","args":null}'}}, "bad_response"),
-        ({"message": {"content": '{"kind":"agent","tool":"none","args":{},"extra":true}'}}, "bad_response"),
-        (dict(_call("map_zoom", {"direction": "in"}), done_reason="length"), "truncated"),
-        (dict(_call("map_zoom", {"direction": "in"}), done=False), "bad_response"),
-        ({"message": {"tool_calls": [{"function": {"name": "map_zoom", "arguments": {"direction": "in"}}}]}}, "bad_response"),
+        ({"message": {"content": {}}}, "bad_response"),
+        ({"message": []}, "bad_response"),
+        ({}, "bad_response"),
+        ([], "bad_response"),
+        (None, "bad_response"),
+        (dict(ZOOM_IN, done_reason="length"), "truncated"),
+        (dict(ZOOM_IN, done=False), "bad_response"),
+        ({"message": {"content": "{}", "tool_calls": [{}]}}, "bad_response"),
+        (requests.Timeout(), "timeout"),
+        (requests.ConnectionError(), "error"),
+        (FakeResponse({}, status=500), "error"),
+        (FakeResponse(ValueError("bad json")), "error"),
     ],
 )
 def test_decide_falls_back_to_agent(tmp_path, response, reason):
-    """ツールが決まらない・知らない・引数がおかしいときは、エージェントへ渡す。"""
-    router = FastRouter(_registry(tmp_path), OllamaEndpoint("http://x", "m", timeout_seconds=0.8), post=lambda *a, **k: FakeResponse(response))
+    """ツールが決まらない・引数がおかしい・通信に失敗したときは、確かめる質問をせずにエージェントへ渡す。"""
+    router, ollama = _router(tmp_path, response)
     decision = router.decide("何か")
-    assert decision.tool is None
-    assert decision.reason.startswith(reason)
+    assert decision.tool is None and decision.reason.startswith(reason)
+    assert len(ollama.sent) == 1
 
 
-def test_decide_rejects_json_string_arguments(tmp_path):
-    """args はオブジェクトだけ受け付け、二重エンコードされた文字列は委譲する。"""
-    router = FastRouter(_registry(tmp_path), OllamaEndpoint("http://x", "m", timeout_seconds=0.8),
-                        post=lambda *a, **k: FakeResponse(_call("map_zoom", json.dumps({"direction": "out"}))))
-    assert router.decide("広域にして").reason == "bad_response"
+def test_decide_stops_when_total_time_is_used_up(tmp_path, monkeypatch):
+    """絞り込みで時間を使い切ったら、LLM に聞かずにエージェントへ渡す。"""
+    clock = iter([0.0, 0.1, 9.0, 9.0])
+    monkeypatch.setattr("argos.router.fast_router.time.monotonic", lambda: next(clock))
+    router, ollama = _router(tmp_path)
+    assert router.decide("地図拡大して").reason == "timeout"
+    assert ollama.sent == []
 
 
-def test_decide_delegates_without_executing_or_retrying(tmp_path, monkeypatch):
-    """委譲の応答を受けたら再推論もツール実行もせず、呼び出し側に返す。"""
+def test_decide_delegates_when_candidates_are_unavailable(tmp_path):
+    """索引がまだない・ベクトル化に失敗したときは、その理由を残してエージェントへ渡す。"""
+    router, ollama = _router(tmp_path, index=FakeIndex(error=EmbeddingError("index_not_ready")))
+    assert router.decide("地図拡大して").reason == "index_not_ready"
+    assert ollama.sent == []
+
+
+def test_catalog_describes_optional_and_parameterless_tools(tmp_path):
+    """任意の引数と、引数のないツールも説明できる。"""
     registry = _registry(tmp_path)
-    calls = []
-
-    def post(*args, **kwargs):
-        """モデルによる委譲応答を返す。"""
-        calls.append(kwargs)
-        return FakeResponse({"message": {"content": '{"kind":"agent","tool":"none","args":{}}'}})
-
-    def run(*args, **kwargs):
-        """分類器からの実行を禁止する。"""
-        raise AssertionError("分類器はツールを実行してはいけません")
-
-    monkeypatch.setattr(registry, "run", run)
-    router = FastRouter(registry, OllamaEndpoint("http://x", "m", timeout_seconds=0.8), post=post)
-    assert router.decide("状況の説明").reason == "agent"
-    assert len(calls) == 1
-
-
-def test_catalog_updates_with_optional_and_parameterless_tools(tmp_path):
-    """定義追加を次の問い合わせへ反映し、任意引数と引数なしも説明できる。"""
-    registry = _registry(tmp_path)
-    requests_sent = []
-
-    def post(*args, **kwargs):
-        """問い合わせを保存し、分類は委譲する。"""
-        requests_sent.append(kwargs["json"])
-        return FakeResponse({"message": {"content": '{"kind":"agent","tool":"none","args":{}}'}})
-
-    router = FastRouter(registry, OllamaEndpoint("http://x", "m", timeout_seconds=0.8), post=post)
-    router.decide("最初の発話")
     path = tmp_path / "extra.yaml"
     path.write_text('''tools:
   - name: timer_start
     description: タイマーを開始する
     params:
       minutes: {type: integer, required: false, description: 分}
-      label: {type: string, required: false, description: 名前}
     command: [unused]
     reply: 未実行
   - name: timer_list
@@ -190,38 +220,18 @@ def test_catalog_updates_with_optional_and_parameterless_tools(tmp_path):
     reply: 未実行
 ''', encoding="utf-8")
     path.chmod(0o644)
-    router.decide("次の発話")
-    first, second = requests_sent
-    assert "timer_start" not in first["format"]["properties"]["tool"]["enum"]
-    assert "timer_start" in second["format"]["properties"]["tool"]["enum"]
-    catalog = second["messages"][0]["content"]
-    assert "minutes(任意:integer) 分" in catalog and "label(任意:string) 名前" in catalog
-    assert "- timer_list: タイマーの残り時間を確認する" in catalog.splitlines()
-
-
-@pytest.mark.parametrize(
-    ("post", "reason"),
-    [
-        (lambda *a, **k: (_ for _ in ()).throw(requests.Timeout()), "timeout"),
-        (lambda *a, **k: (_ for _ in ()).throw(requests.ConnectionError()), "error"),
-        (lambda *a, **k: FakeResponse({}, status=500), "error"),
-        (lambda *a, **k: FakeResponse(ValueError("bad json")), "error"),
-    ],
-)
-def test_decide_survives_network_errors(tmp_path, post, reason):
-    """時間切れ・接続失敗・壊れた応答は、例外にせずエージェントへ渡す。"""
-    router = FastRouter(_registry(tmp_path), OllamaEndpoint("http://x", "m", timeout_seconds=0.8), post=post)
-    assert router.decide("地図拡大して").reason == reason
+    instruction = select_question(registry.tools()).instruction
+    assert "minutes(任意:integer) 分" in instruction
+    assert "- timer_list: タイマーの残り時間を確認する" in instruction.splitlines()
 
 
 def test_decide_without_tools_or_text(tmp_path):
     """ツールが無い、発話が空なら問い合わせない。"""
-    def post(*args, **kwargs):
-        """呼ばれたら失敗にする。"""
-        raise AssertionError("問い合わせてはいけない")
-
-    assert FastRouter(ToolRegistry((tmp_path,)), OllamaEndpoint("http://x", "m", timeout_seconds=0.8), post=post).decide("a").reason == "no_tools"
-    assert FastRouter(_registry(tmp_path), OllamaEndpoint("http://x", "m", timeout_seconds=0.8), post=post).decide("  ").reason == "empty"
+    empty = FastRouter(ToolRegistry((tmp_path / "none",)), OllamaEndpoint("http://x", "m", timeout_seconds=0.8), FakeIndex(), post=FakeOllama())
+    assert empty.decide("a").reason == "no_tools"
+    router, ollama = _router(tmp_path)
+    assert router.decide("  ").reason == "empty"
+    assert ollama.sent == []
 
 
 @pytest.fixture(autouse=True)

@@ -11,6 +11,7 @@ from test_app import _patch_app, _settings
 from argos.config.loading import load_settings
 from argos.core.agent_prompt import format_local_turns, relative_time
 from argos.core.app import ArgosApp
+from argos.core.terminal_turn_request import TurnRequest
 from argos.router.fast_router import RouteDecision
 from argos.router.tool_spec import ToolError, ToolResult, ToolSpec
 
@@ -87,6 +88,64 @@ def test_active_tool_handles_turn_without_agent(monkeypatch, capsys):
     assert _messages(app, "assistant")[-1] == "地図を拡大したよ。"
 
 
+def _terminal_turn(app, text, **options):
+    """端末からの発話を進め、イベントを全部返す。"""
+    return list(app._terminal_turns.run(TurnRequest(None, text, **options)))
+
+
+def _zoom_app(monkeypatch):
+    """どの発話も地図の拡大で片付ける ARGOS と、母艦で読み上げた文の記録を作る。"""
+    router = FakeRouter(RouteDecision("map_zoom", {"direction": "in"}))
+    app = _app(monkeypatch, router, FakeRegistry(ToolResult("map_zoom", True, "地図を拡大したよ。", 0)))
+    spoken = []
+    monkeypatch.setattr(app._speech, "speak_status", spoken.append)
+    return app, router, spoken
+
+
+def test_terminal_turn_is_answered_by_tool(monkeypatch):
+    """端末からの発話もツールで片付け、返事を端末へ文と声で返す。母艦では鳴らさず、待ちの声かけもしない。"""
+    app, _, spoken = _zoom_app(monkeypatch)
+    synthesized = []
+
+    def synthesize(deltas, _slot_key):
+        """渡された文を残し、文と声を返す。"""
+        for delta in deltas:
+            synthesized.append(delta)
+            yield "text", delta
+            yield "audio", b"WAV"
+
+    monkeypatch.setattr(app._speech, "synthesize_response_stream", synthesize)
+    waited = []
+
+    events = _terminal_turn(app, "地図拡大して", first_reply=lambda: waited.append(1))
+
+    assert [event["event"] for event in events] == ["transcript", "text", "audio", "done"]
+    assert events[-1]["text"] == "地図を拡大したよ。"
+    assert (app._agent.asked, spoken, waited, synthesized) == ([], [], [], ["地図を拡大したよ。"])
+    assert _messages(app, "user") == ["地図拡大して"] and _messages(app, "assistant") == ["地図を拡大したよ。"]
+
+
+def test_terminal_agent_request_gets_local_turns(monkeypatch):
+    """端末でツールが片付けた会話も、次にエージェントへ頼むときに会話履歴として付ける。"""
+    app, router, _ = _zoom_app(monkeypatch)
+    _terminal_turn(app, "地図拡大して", want_audio=False)
+    router.decision = RouteDecision(None, reason="agent")
+    _terminal_turn(app, "さっきの続きだけど", want_audio=False)
+    assert app._agent.asked[0].startswith("（前の会話：") and app._agent.asked[0].endswith("さっきの続きだけど")
+
+
+def test_terminal_turn_addressed_to_agent_skips_tools(monkeypatch):
+    """相手のエージェントを選んで送った発話は振り分けず、ARGOS だけで済ませた会話も付けない。"""
+    app, router, _ = _zoom_app(monkeypatch)
+    app._local_turns.add("前の発話", "前の返事")
+    slot = (app._agent.current_name, app._agent.current_provider)
+    list(app._terminal_gateway.process_turn(text="地図拡大して", want_audio=False, slot_name=slot[0], slot_provider=slot[1]))
+    assert router.asked == [] and app._agent.asked == ["地図拡大して"]
+
+    events = list(app._terminal_gateway.process_assist_turn(None, "地図拡大して", False, slot))
+    assert events[-1]["text"] == "地図を拡大したよ。" and app._agent.asked == ["地図拡大して"]
+
+
 def test_local_turns_are_prepended_to_next_agent_request(monkeypatch):
     """ARGOSだけで済ませた会話は、次にエージェントへ頼むとき時刻付きの会話履歴として付け、1回で消す。"""
     router = FakeRouter(RouteDecision("map_zoom", {"direction": "in"}))
@@ -126,6 +185,7 @@ def test_failures_fall_back_to_agent_unchanged(monkeypatch):
     cases = [
         (FakeRouter(RouteDecision(None, reason="timeout")), FakeRegistry()),
         (FakeRouter(RouteDecision("map_navigate", {"destination": "博多"}), safety="confirm"), FakeRegistry()),
+        (FakeRouter(RouteDecision("my_tool", {}), safety="agent"), FakeRegistry()),
         (FakeRouter(RouteDecision("gone", {}), missing=True), FakeRegistry()),
         (FakeRouter(RouteDecision("map_zoom", {"direction": "in"})), FakeRegistry(error=ToolError("引数"))),
         (FakeRouter(RouteDecision("map_zoom", {"direction": "in"})),
@@ -174,14 +234,18 @@ def test_relative_time_and_format():
 
 
 def test_router_disabled_in_dry_run_and_created_when_enabled(monkeypatch):
-    """dry_run や無効なら振り分けを作らず、有効なら作る。"""
+    """dry_run や無効なら振り分けを作らず、有効なら作って、起動時に索引作りを始める。"""
     _patch_app(monkeypatch)
+    refreshed = []
+    monkeypatch.setattr("argos.core.app_components.ToolIndex.refresh", lambda _index, tools: refreshed.append(tools))
     assert ArgosApp(_settings())._fast_router is None
     assert ArgosApp(dataclasses.replace(_settings(), router_enabled=True, dry_run=True))._fast_router is None
+    assert refreshed == []
     settings = dataclasses.replace(_settings(), router_enabled=True, dry_run=False, router_tool_dirs=("/tmp/none",))
     app = ArgosApp(settings)
     assert app._fast_router is not None
     assert app._tool_registry.tools() == {}
+    assert refreshed == [{}]
     overridden = ArgosApp(dataclasses.replace(settings, extensions_overrides=("map_zoom",)))
     assert overridden._tool_registry._overrides == frozenset({"map_zoom"})
 
@@ -189,17 +253,22 @@ def test_router_disabled_in_dry_run_and_created_when_enabled(monkeypatch):
 def test_load_router_settings(monkeypatch):
     """router.* の設定を読み、不正なモードはエラーにする。"""
     for name in ("ARGOS_ROUTER_ENABLED", "ARGOS_ROUTER_MODE", "ARGOS_ROUTER_URL", "ARGOS_ROUTER_MODEL",
+                 "ARGOS_ROUTER_EMBEDDING_MODEL", "ARGOS_ROUTER_CANDIDATE_LIMIT",
                  "ARGOS_ROUTER_TIMEOUT_SECONDS", "ARGOS_ROUTER_TOOL_DIRS", "ARGOS_ROUTER_HISTORY_LIMIT",
                  "ARGOS_EXTENSIONS_OVERRIDES"):
         monkeypatch.delenv(name, raising=False)
     settings = load_settings()
     assert (settings.router_enabled, settings.router_mode, settings.router_model) == (False, "shadow", "gemma4:e4b")
+    assert (settings.router.embedding_model, settings.router.candidate_limit) == ("embeddinggemma", 5)
+    assert settings.router_timeout_seconds == 1.5
     assert settings.router_tool_dirs == () and settings.router_history_limit == 5
     assert settings.extensions.overrides == ()
 
     monkeypatch.setenv("ARGOS_ROUTER_ENABLED", "true")
     monkeypatch.setenv("ARGOS_ROUTER_MODE", "Active")
     monkeypatch.setenv("ARGOS_ROUTER_URL", "http://ollama-host:11434")
+    monkeypatch.setenv("ARGOS_ROUTER_EMBEDDING_MODEL", "other-embed")
+    monkeypatch.setenv("ARGOS_ROUTER_CANDIDATE_LIMIT", "0")
     monkeypatch.setenv("ARGOS_ROUTER_TIMEOUT_SECONDS", "99")
     monkeypatch.setenv("ARGOS_ROUTER_TOOL_DIRS", "~/a; /b")
     monkeypatch.setenv("ARGOS_ROUTER_HISTORY_LIMIT", "100")
@@ -209,6 +278,7 @@ def test_load_router_settings(monkeypatch):
     assert settings.router_enabled and settings.router_mode == "active"
     assert settings.router_url == "http://ollama-host:11434"
     assert settings.router_timeout_seconds == 5.0
+    assert (settings.router_embedding_model, settings.router_candidate_limit) == ("other-embed", 1)
     assert settings.router_tool_dirs == ("~/a", "/b")
     assert settings.router_history_limit == 20
 

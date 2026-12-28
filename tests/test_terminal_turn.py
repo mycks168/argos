@@ -8,7 +8,7 @@ from test_app import _patch_app, _settings
 
 from argos.config.settings import Settings
 from argos.core.app import ArgosApp
-from argos.core.terminal_turn import TurnRequest
+from argos.core.terminal_turn_request import TurnRequest
 from argos.services.agent.runner.client import RunnerSlotBusyError
 
 

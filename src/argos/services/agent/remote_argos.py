@@ -78,12 +78,12 @@ class RemoteArgosClient:
         """端末入力の回収でも既存の認証・SSE処理を共用する。"""
         if not is_background:
             self._select_remote_slot()
-        query = ""
+        # スロットを指定し、接続先の高速振り分けではなく、選んだエージェントに答えさせる。
+        query = {"name": self._slot.remote_name, "provider": self._slot.remote_provider}
         if is_observing:
-            query = "?" + urlencode({"name": self._slot.remote_name, "provider": self._slot.remote_provider,
-                                      "input_mode": "background" if is_background else "observe"})
+            query["input_mode"] = "background" if is_background else "observe"
         response = requests.post(
-            f"{self._slot.remote_url}/api/terminal/turn{query}",
+            f"{self._slot.remote_url}/api/terminal/turn?{urlencode(query)}",
             headers=self._headers(text_content=True),
             data=prompt.encode("utf-8"),
             stream=True,

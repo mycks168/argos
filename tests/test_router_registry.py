@@ -146,6 +146,12 @@ def test_invalid_definitions(tmp_path, body, message):
         load_file(path)
 
 
+def test_tool_without_safety_is_left_to_agent(tmp_path):
+    """safety を書いていないツールは、高速振り分けでは動かさない（足しただけで勝手に動かさない）。"""
+    spec = load_file(_write(tmp_path, "router.yaml", "tools: [{name: a, description: x, command: [a], reply: x}]"))[0]
+    assert spec.safety == "agent"
+
+
 def test_reply_default_covers_other_values(tmp_path):
     """値ごとの返事に無い値は default を使う。"""
     body = ("tools: [{name: a, description: x, command: ['{python}', -c, pass], "
@@ -238,6 +244,7 @@ def test_default_dirs_and_bundled_definitions():
     tools = registry.tools()
     assert {"screen_layout", "dashboard_clear", "rain_radar", "weather_forecast"} <= set(tools)
     assert registry.errors == {}
+    assert {spec.safety for spec in tools.values()} == {"display"}  # 同梱のツールは、その場で実行してよいものだけ
     radar = tools["rain_radar"]
     assert radar.build_argv(radar.validate_args({}))[-1] == "center"  # 地名がなければ --query を渡さない
     assert radar.build_argv(radar.validate_args({"place": "テスト駅"}))[-1] == "--query=テスト駅"

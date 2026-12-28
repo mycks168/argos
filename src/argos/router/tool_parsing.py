@@ -8,6 +8,7 @@ from pathlib import Path
 import yaml
 
 from argos.router.tool_spec import (
+    DEFAULT_SAFETY,
     DEFAULT_TIMEOUT_SECONDS,
     MAX_EXAMPLES,
     MAX_STRING_LENGTH,
@@ -104,7 +105,7 @@ def parse_tool(raw: object, source: Path) -> ToolSpec:
         reply=reply.text,
         source=source,
         params=params,
-        safety=_safety(name, raw.get("safety", "display")),
+        safety=_safety(name, raw.get("safety", DEFAULT_SAFETY)),
         timeout_seconds=_timeout_seconds(name, raw.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS)),
         undo=undo,
         env=_env(name, raw.get("env") or {}),

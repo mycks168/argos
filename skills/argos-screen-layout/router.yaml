@@ -12,5 +12,6 @@ tools:
     env:
       WAYLAND_DISPLAY: wayland-0
       XDG_RUNTIME_DIR: /run/user/1000
+    safety: display
     reply: {by: mode, show: 地図を出したよ。, hide: 地図を隠したよ。, android: 地図を最大にしたよ。, swap: 左右を入れ替えたよ。}
     examples: [地図を出して, 地図を隠して, 地図を最大にして]

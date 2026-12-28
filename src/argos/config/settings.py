@@ -202,7 +202,9 @@ class Settings(SettingsGroupsView):
     router_mode: str = "shadow"
     router_url: str = "http://localhost:11434"
     router_model: str = "gemma4:e4b"
-    router_timeout_seconds: float = 0.8
+    router_embedding_model: str = "embeddinggemma"
+    router_candidate_limit: int = 5
+    router_timeout_seconds: float = 1.5
     router_tool_dirs: tuple[str, ...] = ()
     router_history_limit: int = 5
     extensions_overrides: tuple[str, ...] = ()
