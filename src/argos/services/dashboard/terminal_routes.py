@@ -17,8 +17,14 @@ from argos.services.dashboard.terminal_events import (
     accepts_event_stream,
     encode_audio_event_to_opus,
 )
-from argos.services.dashboard.terminal_gateway import TerminalGateway
-from argos.services.dashboard.terminal_stream_endpoint import serve_terminal_stream
+from argos.services.dashboard.terminal_gateway import (
+    CalledTurnFactory,
+    TerminalGateway,
+)
+from argos.services.dashboard.terminal_stream_endpoint import (
+    StreamTurnFactory,
+    serve_terminal_stream,
+)
 from argos.services.dashboard.terminal_turn_routes import TerminalTurnRoutes
 from argos.services.dashboard.websocket_channel import ServerWebSocket
 
@@ -148,13 +154,17 @@ class TerminalRoutes(TerminalTurnRoutes):
         terminal = self._terminal("端末のストリーミングは無効です")
         if terminal is None:
             return
-        self._note_notice_listener(terminal)
+        factory: StreamTurnFactory = terminal
+        if self._is_wakeword_call():
+            factory = CalledTurnFactory(terminal, lambda: self._note_notice_listener(terminal))
+        else:
+            self._note_notice_listener(terminal)
         # 切り替えた後は HTTP として使わない。
         self.close_connection = True
         channel = ServerWebSocket.accept(self.rfile, self.connection, self.path, self.headers.items())
         log.info("dashboard websocket: %s %s", self.path, "accepted" if channel else "rejected")
         if channel is not None:
-            serve_terminal_stream(channel, terminal, encode_audio_event_to_opus, self._drops_muted_voice)
+            serve_terminal_stream(channel, factory, encode_audio_event_to_opus, self._drops_muted_voice)
 
     def _read_console(self) -> None:
         """端末表示の新しい出力を返す（長いポーリング）。"""

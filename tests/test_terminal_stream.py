@@ -6,7 +6,9 @@ import base64
 import json
 import threading
 from collections.abc import Callable, Iterator
+from unittest.mock import Mock
 from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 import pytest
 from test_terminal_api import FakeTerminalHandler, _request, _start_server
@@ -155,6 +157,56 @@ def test_stream_reports_stt_unavailable_and_bad_start():
             assert _events(ws) == [{"event": "error", "message": "turn_id が不正です"}]
     finally:
         server.stop()
+
+
+def test_wakeword_call_is_opened_as_a_yielding_turn():
+    """「アルゴス」で始まった発話は、母艦に譲ることのある発話として作り、端末が答えると決まったら声を端末へ向ける。"""
+    handler = StreamHandler()
+    handler.use_terminal_speech = Mock()
+    server, base_url = _start_server(handler)
+    headers = {"Authorization": "Bearer secret", "X-Argos-Notice-Listener": "1", "X-Argos-Wakeword": "1"}
+    try:
+        with connect(_ws_url(base_url), additional_headers=headers) as ws:
+            handler.use_terminal_speech.assert_not_called()
+            ws.send(_start())
+            ws.send(json.dumps({"type": "end"}))
+            _events(ws)
+    finally:
+        server.stop()
+    assert handler.called_turns == 1
+    handler.use_terminal_speech.assert_called_once()
+
+
+@pytest.mark.parametrize("is_superseded", [True, False])
+def test_resent_wakeword_call_yields_to_the_mothership(is_superseded):
+    """送り直された呼びかけの発話も、母艦が答えるなら 409 で断り、声の出力先を変えない。"""
+    handler = StreamHandler()
+    handler.is_superseded = is_superseded
+    handler.use_terminal_speech = Mock()
+    server, base_url = _start_server(handler)
+    request = Request(
+        base_url + "/api/terminal/turn",
+        data="天気は".encode(),
+        headers={
+            "Authorization": "Bearer secret",
+            "Content-Type": "text/plain",
+            "X-Argos-Turn-Id": TURN_ID,
+            "X-Argos-Notice-Listener": "1",
+            "X-Argos-Wakeword": "1",
+        },
+    )
+    try:
+        if is_superseded:
+            with pytest.raises(HTTPError) as rejected:
+                urlopen(request, timeout=5)
+            assert rejected.value.code == 409
+        else:
+            with urlopen(request, timeout=5) as response:
+                assert "送り直し" in response.read().decode()
+    finally:
+        server.stop()
+    assert handler.use_terminal_speech.call_count == (0 if is_superseded else 1)
+    assert handler.turn_ids.claim(TURN_ID) is is_superseded
 
 
 def test_stream_requires_token_and_handler():

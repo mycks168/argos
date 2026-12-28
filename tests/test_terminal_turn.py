@@ -193,6 +193,19 @@ def test_gateway_open_stream_turn_builds_turn(monkeypatch):
     assert turn is not None
 
 
+def test_gateway_yields_called_turns_to_the_mothership(monkeypatch):
+    """呼びかけの発話は、母艦の呼びかけの記録と照らし合わせる。"""
+    _patch_app(monkeypatch)
+    app = ArgosApp(_settings())
+    gateway = app._terminal_gateway
+
+    assert gateway.open_called_turn("turn-1", ("", ""), lambda _event: None, lambda: None) is not None
+    assert gateway.is_resent_call_superseded() is False
+    app._wakeword._parts.calls.begin()
+    app._wakeword._parts.calls.settle(True)
+    assert gateway.is_resent_call_superseded() is True
+
+
 def test_stream_ports_open_stt_without_gateway(monkeypatch):
     """stt-gateway を使わない設定では、発話を始めない。"""
     _patch_app(monkeypatch)

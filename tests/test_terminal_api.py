@@ -142,6 +142,17 @@ class FakeTerminalHandler:
         """発話 ID はいつも新しいものとして受け取る。"""
         return True
 
+    def open_called_turn(self, turn_id, slot, send_event, on_accepted):
+        """呼びかけの発話を作り、端末が答えると決める。"""
+        self.called_turns = getattr(self, "called_turns", 0) + 1
+        turn = self.open_stream_turn(turn_id, slot, send_event)
+        on_accepted()
+        return turn
+
+    def is_resent_call_superseded(self):
+        """決めておいた、母艦に譲るかの答えを返す。"""
+        return getattr(self, "is_superseded", False)
+
     def open_stream_turn(self, turn_id, slot, send_event):
         """ストリーミングは使わないテスト用なので、呼ばれたら失敗させる。"""
         raise AssertionError("ストリーミングの発話は使わないテストです")

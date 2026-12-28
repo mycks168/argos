@@ -27,6 +27,11 @@ DUPLICATE_TURN = "duplicate"
 TurnEvent = dict[str, object]
 
 
+def _never_superseded() -> bool:
+    """PTT の発話は、母艦に譲らない。"""
+    return False
+
+
 @dataclass(frozen=True)
 class TerminalStreamPorts:
     """ストリーミングの発話を進めるのに使う、ARGOS 本体の機能。
@@ -37,6 +42,7 @@ class TerminalStreamPorts:
     claim_turn: 発話 ID を受け取り済みにする。受け取り済みなら False。
     show_status / finish_status: 母艦の状態（家の画面にも出る）を変える・元に戻す。
     ack_timeout_seconds: 最初の返事を待つ時間。
+    is_superseded: 同じ発話に母艦が答えるため、端末の発話を捨てるなら True。
     """
 
     open_stt: Callable[[Callable[[str, int], None]], SttStreamUtterance | None]
@@ -46,6 +52,7 @@ class TerminalStreamPorts:
     show_status: Callable[[StatusCode], None]
     finish_status: Callable[[], None]
     ack_timeout_seconds: float
+    is_superseded: Callable[[], bool] = _never_superseded
 
 
 class TerminalStreamTurn:
@@ -82,17 +89,17 @@ class TerminalStreamTurn:
             return
         try:
             transcript = self._transcribe(utterance)
-            if transcript is None:
+            if self._ports.is_superseded():
+                yield {"event": "superseded", "message": "ARGOS 本体が答えます"}
+            elif transcript is None:
                 yield _error(STT_UNAVAILABLE, "文字起こし結果を受け取れませんでした")
-                return
-            if not transcript:
+            elif not transcript:
                 yield {"event": "error", "message": "音声を認識できませんでした"}
-                return
-            if not self._ports.claim_turn(self._turn_id):
+            elif not self._ports.claim_turn(self._turn_id):
                 log.info("送り直しで受け取り済みの発話のため、エージェントへ渡しません: %s", self._turn_id)
                 yield _error(DUPLICATE_TURN, "この発話は受け取り済みです")
-                return
-            yield from self._ports.run_turn(transcript, self._first_reply(utterance))
+            else:
+                yield from self._ports.run_turn(transcript, self._first_reply(utterance))
         finally:
             utterance.close()
             # 端末ターンが状態を戻した後でも、古い世代の指示として無視されるだけなので、もう一度呼んでよい。
