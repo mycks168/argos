@@ -525,7 +525,7 @@ agent:
 
 ```bash
 ollama pull gemma4:e4b
-ollama pull bge-m3
+ollama pull embeddinggemma
 ```
 
 ```yaml

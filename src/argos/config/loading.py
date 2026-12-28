@@ -186,7 +186,7 @@ def load_settings() -> Settings:
         router_mode=_router_mode(),
         router_url=os.environ.get("ARGOS_ROUTER_URL", "http://localhost:11434").strip() or "http://localhost:11434",
         router_model=os.environ.get("ARGOS_ROUTER_MODEL", "gemma4:e4b").strip() or "gemma4:e4b",
-        router_embedding_model=os.environ.get("ARGOS_ROUTER_EMBEDDING_MODEL", "").strip() or "bge-m3",
+        router_embedding_model=os.environ.get("ARGOS_ROUTER_EMBEDDING_MODEL", "").strip() or "embeddinggemma",
         router_candidate_limit=min(20, max(1, int(os.environ.get("ARGOS_ROUTER_CANDIDATE_LIMIT", "5")))),
         router_timeout_seconds=min(5.0, max(0.1, float(os.environ.get("ARGOS_ROUTER_TIMEOUT_SECONDS", "1.5")))),
         router_tool_dirs=_router_tool_dirs(),

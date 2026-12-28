@@ -62,7 +62,7 @@ class FakeEmbedServer:
         return FakeResponse({"embeddings": [row[-self.width :] for row in rows]})
 
 
-def _client(post, model="bge-m3"):
+def _client(post, model="embeddinggemma"):
     """偽物の ollama につないだクライアントを作る。"""
     return EmbeddingClient(OllamaEndpoint("http://ollama-host:11434/", model, timeout_seconds=30), post=post)
 
@@ -82,7 +82,7 @@ TOOLS = _tools(_spec("map_zoom", "地図を拡大する", "地図を大きくし
 
 def _index(tmp_path, server, limit=2):
     """偽物の ollama を使う索引を作る。"""
-    return ToolIndex(_client(server), VectorCache(tmp_path / "cache/vectors.npz", "bge-m3"), limit)
+    return ToolIndex(_client(server), VectorCache(tmp_path / "cache/vectors.npz", "embeddinggemma"), limit)
 
 
 def _ready_index(tmp_path, server, tools=TOOLS, limit=2):
@@ -228,16 +228,16 @@ def test_no_tools_builds_nothing(tmp_path):
 def test_cache_ignores_other_model_and_broken_file(tmp_path, caplog):
     """別のモデルの保存分は使わない。壊れたファイルは空として扱い、作り直させる。"""
     path = tmp_path / "vectors.npz"
-    VectorCache(path, "bge-m3").save({"地図": np.array([1.0, 0.0], dtype=np.float32)})
-    assert list(VectorCache(path, "bge-m3").load()) == ["地図"]
+    VectorCache(path, "embeddinggemma").save({"地図": np.array([1.0, 0.0], dtype=np.float32)})
+    assert list(VectorCache(path, "embeddinggemma").load()) == ["地図"]
     assert VectorCache(path, "other").load() == {}
     path.write_bytes(b"broken")
-    assert VectorCache(path, "bge-m3").load() == {}
+    assert VectorCache(path, "embeddinggemma").load() == {}
     assert "作り直します" in caplog.text
 
 
 def test_cache_save_failure_is_logged(tmp_path, caplog):
     """保存できなくても止まらない。"""
     (tmp_path / "file").write_text("x", encoding="utf-8")
-    VectorCache(tmp_path / "file/vectors.npz", "bge-m3").save({"地図": np.array([1.0], dtype=np.float32)})
+    VectorCache(tmp_path / "file/vectors.npz", "embeddinggemma").save({"地図": np.array([1.0], dtype=np.float32)})
     assert "保存できませんでした" in caplog.text

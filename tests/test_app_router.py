@@ -200,7 +200,7 @@ def test_load_router_settings(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     settings = load_settings()
     assert (settings.router_enabled, settings.router_mode, settings.router_model) == (False, "shadow", "gemma4:e4b")
-    assert (settings.router.embedding_model, settings.router.candidate_limit) == ("bge-m3", 5)
+    assert (settings.router.embedding_model, settings.router.candidate_limit) == ("embeddinggemma", 5)
     assert settings.router_timeout_seconds == 1.5
     assert settings.router_tool_dirs == () and settings.router_history_limit == 5
     assert settings.extensions.overrides == ()

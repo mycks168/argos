@@ -65,7 +65,7 @@ router:
   mode: shadow            # shadow=判断を記録するだけ / active=ツールで片付けばエージェントを呼ばない
   url: http://localhost:11434   # ollama（認証なし。信頼できるLAN内だけ）
   model: gemma4:e4b
-  embedding_model: bge-m3 # ツールの候補を絞る埋め込みモデル（ollama に入れておく）
+  embedding_model: embeddinggemma # ツールの候補を絞る埋め込みモデル（ollama に入れておく）
   candidate_limit: 5      # LLM に見せるツールの数
   timeout_seconds: 1.5    # 振り分け全体の待ち時間の上限。過ぎたらエージェントへ渡す
   tool_dirs: []           # 空なら skills/*/router.yaml と ~/.config/argos/router-tools/*.yaml
