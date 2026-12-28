@@ -60,6 +60,8 @@ class TurnRequest:
     slot_name: str = ""
     slot_provider: str = ""
     first_reply: FirstReply | None = None
+    # 端末で「アルゴス」と呼ばれて始まった発話なら True。母艦の呼びかけと同じに確かめてから会話へ渡す。
+    is_wakeword_call: bool = False
 
 
 @dataclass(frozen=True)
@@ -105,6 +107,7 @@ class TerminalTurnHooks:
     save_history: Callable[[], None]
     remove_file: Callable[[str], None]
     is_current_slot_key: Callable[[str], bool]
+    accept_call_text: Callable[[str], str | None]
 
 
 @dataclass
@@ -142,6 +145,8 @@ class TerminalTurnRunner:
         self._parts.dashboard.wake_display()
         try:
             transcript = yield from self._read_input(text, request.wav_bytes, token)
+            if transcript is not None:
+                transcript = yield from self._accepted_input(transcript, request.is_wakeword_call)
             if transcript is None or not (yield from self._passes_auth(transcript, token)):
                 return
             yield from self._respond(transcript, target, request, agent_stream, token)
@@ -174,8 +179,17 @@ class TerminalTurnRunner:
                 return None
         else:
             transcript = yield from self._transcribe(wav_bytes or b"", token)
-            if transcript is None:
+        return transcript
+
+    def _accepted_input(self, transcript: str, is_wakeword_call: bool) -> Generator[TurnEvent, None, str | None]:
+        """会話へ渡す入力を端末へ返す。呼びかけの発話が確かめを通らなければ、何も言わずに終えて None。"""
+        if is_wakeword_call:
+            accepted = self._hooks.accept_call_text(transcript)
+            if accepted is None:
+                # 呼びかけでない声に答えないだけなので、エラー音を鳴らさずに終えさせる。
+                yield {"event": "done", "text": ""}
                 return None
+            transcript = accepted
         yield {"event": "transcript", "text": transcript}
         log.info("端末ユーザ入力: %s", transcript)
         return transcript

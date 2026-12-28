@@ -53,6 +53,7 @@ from argos.core.input_handlers import (
     ProfileInputs,
     VolumeSaveDebouncer,
 )
+from argos.core.call_acceptance import CallAcceptance
 from argos.core.mothership_calls import MothershipCalls
 from argos.core.notice_speaker import (
     BUSY_STATUS_CODES,
@@ -509,6 +510,7 @@ class ArgosApp:
 
     def _init_terminal(self, settings: Settings) -> None:
         """端末 API のスロット操作・ターンの処理・窓口と、ダッシュボードのサーバーを作る。"""
+        self._call_acceptance = CallAcceptance(settings, self._addressing_judge)
         self._terminal_slots = TerminalSlots(
             SlotSwitchParts(
                 settings, self._agent, self._status, self._slot_announcer, self._audio, self._speech, self._dashboard_state
@@ -536,6 +538,7 @@ class ArgosApp:
                 backchannel=self._backchannel,
                 stt_stream=self._stt_stream,
                 mothership_calls=self._mothership_calls,
+                call_acceptance=self._call_acceptance,
             ),
             GatewayServices(self._terminal_slots, self._terminal_turns, self._save_conversation_history),
         )
@@ -560,6 +563,7 @@ class ArgosApp:
             save_history=self._save_conversation_history,
             remove_file=self._remove_recording_file,
             is_current_slot_key=self._is_current_slot_key,
+            accept_call_text=self._call_acceptance.accepted_text,
         )
         return TerminalTurnRunner(parts, hooks)
 

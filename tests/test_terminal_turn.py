@@ -183,6 +183,24 @@ def test_gateway_process_turn_runs_text_turn(monkeypatch):
     assert events[-1] == {"event": "done", "text": "応答"}
 
 
+@pytest.mark.parametrize(("transcript", "asked"), [("天気は", []), ("アルゴス、天気は", ["天気は"])])
+def test_gateway_checks_called_turns_before_the_agent(monkeypatch, transcript, asked):
+    """呼びかけで始まった送り直しの発話は、呼びかけを確かめてから、呼びかけを除いて渡す。通らなければ黙って終える。"""
+    _patch_app(monkeypatch)
+    app = ArgosApp(replace(_settings(), wakeword_verify="wakeword"))
+    _replace_hooks(app, transcribe_wav=lambda _path: transcript, remove_file=lambda _path: None)
+    received: list[str] = []
+    monkeypatch.setattr(app._agent, "ask_stream", lambda text: received.append(text) or iter(["応答"]))
+
+    events = list(app._terminal_gateway.process_called_turn(b"RIFFDATA", None, False, ("", "")))
+
+    assert received == asked
+    if not asked:
+        assert events == [{"event": "done", "text": ""}]
+    else:
+        assert {"event": "transcript", "text": "天気は"} in events
+
+
 def test_gateway_open_stream_turn_builds_turn(monkeypatch):
     """ストリーミングの発話を、送り先と一緒に作る。"""
     _patch_app(monkeypatch)

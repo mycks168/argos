@@ -19,10 +19,17 @@ class CalledTurn:
     先に「録音中」へ変えると、母艦が同じ呼びかけを受け付けなくなるため。
     """
 
-    def __init__(self, calls: MothershipCalls, status: StatusController, on_accepted: Callable[[], None]) -> None:
-        """母艦の呼びかけの記録・母艦の状態と、端末が答えると決まったときに呼ぶ処理を受け取る。"""
+    def __init__(
+        self,
+        calls: MothershipCalls,
+        status: StatusController,
+        accept_text: Callable[[str], str | None],
+        on_accepted: Callable[[], None],
+    ) -> None:
+        """母艦の呼びかけの記録・母艦の状態と、呼びかけの確かめ方・端末が答えると決まったときに呼ぶ処理を受け取る。"""
         self._calls = calls
         self._status = status
+        self._accept_text = accept_text
         self._on_accepted = on_accepted
         self._started_at = calls.now()
         self._token: int | None = None
@@ -41,6 +48,7 @@ class CalledTurn:
             show_status=lambda _code: None,
             finish_status=self._finish_status,
             is_superseded=self._is_superseded,
+            accept_text=self._accepted_text,
         )
 
     def _is_superseded(self) -> bool:
@@ -49,8 +57,14 @@ class CalledTurn:
             log.info("同じ呼びかけを母艦が受け取ったため、端末の発話を母艦に譲ります")
             return True
         self._token = self._status.current_generation()
-        self._on_accepted()
         return False
+
+    def _accepted_text(self, transcript: str) -> str | None:
+        """呼びかけの確かめを通ったら、ここから端末の発話として扱い、会話へ渡す本文を返す。"""
+        text = self._accept_text(transcript)
+        if text is not None:
+            self._on_accepted()
+        return text
 
     def _finish_status(self) -> None:
         """端末が答えたときだけ、母艦の状態を元に戻す。"""

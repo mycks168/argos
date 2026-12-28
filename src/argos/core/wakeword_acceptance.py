@@ -8,6 +8,7 @@ from collections.abc import Callable
 
 from argos.config.settings import Settings
 from argos.config.wakeword_verify import WakewordVerifyMode
+from argos.core.call_acceptance import is_addressed_by
 from argos.core.utterance_flags import UtteranceFlags
 from argos.services.dashboard.state import DashboardState
 from argos.services.wakeword import (
@@ -92,21 +93,8 @@ class WakewordAcceptance:
         return check_wakeword_utterance(transcript, self._settings.wakeword.aliases, self._verify_mode())
 
     def is_addressed(self, transcript: str) -> bool:
-        """発話がARGOSへの話しかけかを判定する。判定できなかったときは受け付ける。
-
-        判定のLLMが止まっていても、呼びかけには応答できるようにするため。
-        """
-        judge = self._judge
-        if judge is None:
-            return True
-        decision = judge.judge(transcript)
-        log.info(
-            "話しかけの判定: addressed=%s reason=%s elapsed=%.0fms",
-            decision.is_addressed,
-            decision.reason,
-            decision.elapsed_ms,
-        )
-        return decision.is_addressed is not False
+        """発話がARGOSへの話しかけかを判定する。判定できなかったときは受け付ける。"""
+        return is_addressed_by(self._judge, transcript)
 
     def continues_conversation(self, transcript: str) -> bool:
         """応答直後の発話が、直前のやりとりの続きかを判定する。判定できなかったときは受け付ける。"""

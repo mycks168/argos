@@ -32,6 +32,11 @@ def _never_superseded() -> bool:
     return False
 
 
+def _accept_as_is(transcript: str) -> str | None:
+    """PTT の発話は、話す意思がはっきりしているので、そのまま会話へ渡す。"""
+    return transcript
+
+
 @dataclass(frozen=True)
 class TerminalStreamPorts:
     """ストリーミングの発話を進めるのに使う、ARGOS 本体の機能。
@@ -43,6 +48,7 @@ class TerminalStreamPorts:
     show_status / finish_status: 母艦の状態（家の画面にも出る）を変える・元に戻す。
     ack_timeout_seconds: 最初の返事を待つ時間。
     is_superseded: 同じ発話に母艦が答えるため、端末の発話を捨てるなら True。
+    accept_text: 文字起こしから会話へ渡す本文を返す。呼びかけでない・話しかけでないなら None。
     """
 
     open_stt: Callable[[Callable[[str, int], None]], SttStreamUtterance | None]
@@ -53,6 +59,7 @@ class TerminalStreamPorts:
     finish_status: Callable[[], None]
     ack_timeout_seconds: float
     is_superseded: Callable[[], bool] = _never_superseded
+    accept_text: Callable[[str], str | None] = _accept_as_is
 
 
 class TerminalStreamTurn:
@@ -95,15 +102,24 @@ class TerminalStreamTurn:
                 yield _error(STT_UNAVAILABLE, "文字起こし結果を受け取れませんでした")
             elif not transcript:
                 yield {"event": "error", "message": "音声を認識できませんでした"}
-            elif not self._ports.claim_turn(self._turn_id):
-                log.info("送り直しで受け取り済みの発話のため、エージェントへ渡しません: %s", self._turn_id)
-                yield _error(DUPLICATE_TURN, "この発話は受け取り済みです")
             else:
-                yield from self._ports.run_turn(transcript, self._first_reply(utterance))
+                yield from self._respond(transcript, utterance)
         finally:
             utterance.close()
             # 端末ターンが状態を戻した後でも、古い世代の指示として無視されるだけなので、もう一度呼んでよい。
             self._ports.finish_status()
+
+    def _respond(self, transcript: str, utterance: SttStreamUtterance) -> Iterator[TurnEvent]:
+        """確かめを通った発話を、端末のターンとして進める。"""
+        text = self._ports.accept_text(transcript)
+        if text is None:
+            # 呼びかけでない声に答えないだけなので、エラー音を鳴らさずに終えさせる。
+            yield {"event": "done", "text": ""}
+        elif not self._ports.claim_turn(self._turn_id):
+            log.info("送り直しで受け取り済みの発話のため、エージェントへ渡しません: %s", self._turn_id)
+            yield _error(DUPLICATE_TURN, "この発話は受け取り済みです")
+        else:
+            yield from self._ports.run_turn(text, self._first_reply(utterance))
 
     def cancel(self) -> None:
         """取り消し・切断のとき、エージェントへは何も渡さずに閉じ、母艦の状態を元に戻す。"""
