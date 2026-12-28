@@ -193,6 +193,8 @@ def test_resent_wakeword_call_yields_to_the_mothership(is_superseded):
             "X-Argos-Turn-Id": TURN_ID,
             "X-Argos-Notice-Listener": "1",
             "X-Argos-Wakeword": "1",
+            "X-Argos-Started-Ms-Ago": "17500",
+            "X-Argos-Ended-Ms-Ago": "15000",
         },
     )
     try:
@@ -207,6 +209,21 @@ def test_resent_wakeword_call_yields_to_the_mothership(is_superseded):
         server.stop()
     assert handler.use_terminal_speech.call_count == (0 if is_superseded else 1)
     assert handler.turn_ids.claim(TURN_ID) is is_superseded
+    assert handler.spoken_period == (17.5, 15.0)
+
+
+@pytest.mark.parametrize("period", [{}, {"X-Argos-Started-Ms-Ago": "-1", "X-Argos-Ended-Ms-Ago": "0"}])
+def test_resent_wakeword_call_without_a_period_is_answered(period):
+    """話した時刻が分からない送り直しは、別の呼びかけかもしれないため捨てない。"""
+    handler = StreamHandler()
+    handler.is_superseded = True
+    server, base_url = _start_server(handler)
+    headers = {"Authorization": "Bearer secret", "Content-Type": "text/plain", "X-Argos-Wakeword": "1", **period}
+    try:
+        with urlopen(Request(base_url + "/api/terminal/turn", data=b"hi", headers=headers), timeout=5) as response:
+            assert "送り直し" in response.read().decode()
+    finally:
+        server.stop()
 
 
 def test_stream_requires_token_and_handler():

@@ -149,8 +149,9 @@ class FakeTerminalHandler:
         on_accepted()
         return turn
 
-    def is_resent_call_superseded(self):
+    def is_resent_call_superseded(self, started_seconds_ago, ended_seconds_ago):
         """決めておいた、母艦に譲るかの答えを返す。"""
+        self.spoken_period = (started_seconds_ago, ended_seconds_ago)
         return getattr(self, "is_superseded", False)
 
     def open_stream_turn(self, turn_id, slot, send_event):

@@ -86,8 +86,36 @@ def test_unsettled_call_goes_to_the_mothership_after_the_timeout(calls):
 def test_stuck_recording_expires(calls, clock):
     """録音の終わりが届かなくても、端末の発話を捨て続けない。"""
     calls.begin()
-    clock.now += MAX_RECORDING_SECONDS
+    clock.now += MAX_RECORDING_SECONDS + 1
     assert calls.supersedes(calls.now(), timeout=0.01) is False
+
+
+def test_resent_call_is_compared_with_the_time_it_was_spoken(calls, clock):
+    """送り直しが遅れて届いても、話していた期間と重なる録音だけで決める。"""
+    calls.begin()
+    clock.now += 3
+    calls.settle(True)
+    clock.now += 2
+    spoken_after = calls.now()
+    clock.now += 2
+    spoken_until = calls.now()
+    clock.now += 5
+    calls.begin()
+    calls.settle(True)
+    clock.now += 3
+    assert calls.supersedes(spoken_after, spoken_until) is False, "前後の別の呼びかけでは捨てない"
+    assert calls.supersedes(spoken_after - 4, spoken_until) is True, "後に別の録音があっても、同じ呼びかけは見分ける"
+
+
+def test_recording_without_a_result_is_closed_by_the_next_call(calls, clock):
+    """結果が出ないまま次の録音が始まったら、前の呼びかけは端末に任せる。"""
+    started_at = calls.now()
+    calls.begin()
+    clock.now += 5
+    ended_at = calls.now()
+    clock.now += 1
+    calls.begin()
+    assert calls.supersedes(started_at, ended_at) is False
 
 
 class Harness:

@@ -200,10 +200,11 @@ def test_gateway_yields_called_turns_to_the_mothership(monkeypatch):
     gateway = app._terminal_gateway
 
     assert gateway.open_called_turn("turn-1", ("", ""), lambda _event: None, lambda: None) is not None
-    assert gateway.is_resent_call_superseded() is False
+    assert gateway.is_resent_call_superseded(5.0, 0.0) is False
     app._wakeword._parts.calls.begin()
     app._wakeword._parts.calls.settle(True)
-    assert gateway.is_resent_call_superseded() is True
+    assert gateway.is_resent_call_superseded(5.0, 0.0) is True
+    assert gateway.is_resent_call_superseded(9.0, 5.0) is False
 
 
 def test_stream_ports_open_stt_without_gateway(monkeypatch):

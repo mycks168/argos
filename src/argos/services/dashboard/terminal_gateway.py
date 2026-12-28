@@ -54,8 +54,8 @@ class TerminalGateway(StreamTurnFactory, Protocol):
     ) -> StreamTurn:
         """端末で「アルゴス」と呼ばれて始まった発話を作る。on_accepted は、端末が答えると決まったときに呼ぶ。"""
 
-    def is_resent_call_superseded(self) -> bool:
-        """まとめて送り直された呼びかけの発話を、母艦に譲るなら True。"""
+    def is_resent_call_superseded(self, started_seconds_ago: float, ended_seconds_ago: float) -> bool:
+        """まとめて送り直された呼びかけの発話を、母艦に譲るなら True。話していた期間を、今から何秒前かで渡す。"""
 
     def use_terminal_speech(self) -> None:
         """ARGOS から鳴らす音を、通知を受け取れる端末へ向ける。"""

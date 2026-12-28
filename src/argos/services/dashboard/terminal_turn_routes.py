@@ -26,6 +26,9 @@ log = logging.getLogger(__name__)
 NOTICE_LISTENER_HEADER = "X-Argos-Notice-Listener"
 # 「アルゴス」と呼ばれて始まった発話に、端末が付けるヘッダー。PTT の発話には付けない。
 WAKEWORD_HEADER = "X-Argos-Wakeword"
+# 送り直した呼びかけの発話を、いつ話し始め・話し終えたか（要求を送った時点から何ミリ秒前か）。
+STARTED_MS_AGO_HEADER = "X-Argos-Started-Ms-Ago"
+ENDED_MS_AGO_HEADER = "X-Argos-Ended-Ms-Ago"
 INPUT_MODES = frozenset({"prompt", "observe", "background"})
 BROWSER_AUDIO_TYPES = frozenset({"audio/ogg", "audio/opus", "audio/mp4", "video/mp4", "audio/webm"})
 WAV_TYPES = frozenset({"", "audio/wav", "audio/x-wav"})
@@ -142,11 +145,23 @@ class TerminalTurnRoutes(DashboardRequestBase):
         """呼びかけの発話に母艦が答えるなら、409 を返してTrueを返す。端末が答えるなら、声の出力先を端末へ向ける。"""
         if not self._is_wakeword_call():
             return False
-        if terminal.is_resent_call_superseded():
+        started_seconds_ago = self._seconds_ago(STARTED_MS_AGO_HEADER)
+        ended_seconds_ago = self._seconds_ago(ENDED_MS_AGO_HEADER)
+        # 話した時刻が分からなければ、別の呼びかけを捨てないよう、端末に答えさせる。
+        if started_seconds_ago is None or ended_seconds_ago is None:
+            is_superseded = False
+        else:
+            is_superseded = terminal.is_resent_call_superseded(started_seconds_ago, ended_seconds_ago)
+        if is_superseded:
             self._send_json({"error": "ARGOS 本体が答えます"}, HTTPStatus.CONFLICT)
             return True
         self._note_notice_listener(terminal)
         return False
+
+    def _seconds_ago(self, header: str) -> float | None:
+        """何ミリ秒前かを書いたヘッダーを秒で返す。無い・数字でないなら None。"""
+        value = self._header(header)
+        return int(value) / 1000 if value.isdecimal() else None
 
     def _claims_new_turn(self, terminal: TerminalGateway) -> bool:
         """送り直しの発話 ID が受け取り済みなら 409 を返して False を返す。ID が無ければ True。"""

@@ -38,10 +38,6 @@ from argos.services.stt.stream import SttStreamClient, SttStreamUtterance
 
 log = logging.getLogger(__name__)
 
-# まとめて送り直された呼びかけの発話を、いつ話し始めたものとみなすか（届いた時刻からさかのぼる秒数）。
-# 端末は文字起こしを最長15秒待ってから送り直すため、それより長くする。
-RESENT_CALL_LOOKBACK_SECONDS = 20.0
-
 
 @dataclass(frozen=True)
 class GatewayParts:
@@ -223,10 +219,11 @@ class TerminalGateway:
         called = CalledTurn(self._parts.mothership_calls, self._parts.status, on_accepted)
         return TerminalStreamTurn(called.ports(self._stream_ports(slot)), turn_id, send_event)
 
-    def is_resent_call_superseded(self) -> bool:
-        """まとめて送り直された呼びかけの発話を、母艦に譲るならTrueを返す。"""
+    def is_resent_call_superseded(self, started_seconds_ago: float, ended_seconds_ago: float) -> bool:
+        """まとめて送り直された呼びかけの発話を、話していた期間から母艦に譲ると決めたらTrueを返す。"""
         calls = self._parts.mothership_calls
-        return calls.supersedes(calls.now() - RESENT_CALL_LOOKBACK_SECONDS)
+        now = calls.now()
+        return calls.supersedes(now - started_seconds_ago, now - ended_seconds_ago)
 
     def _stream_ports(self, slot: tuple[str, str]) -> TerminalStreamPorts:
         """端末のストリーミングの発話に、ARGOS 本体の機能を渡す。"""
