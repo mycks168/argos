@@ -14,7 +14,12 @@ from argos.value_types.json_types import JsonObject
 TOOL_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
 
 
-SAFETY_LEVELS = ("display", "confirm")
+# display=高速振り分けがその場で実行してよい、agent=エージェントだけが実行する、confirm=エージェントが利用者に確かめてから実行する。
+SAFETY_LEVELS = ("display", "agent", "confirm")
+
+
+# 書いていないツールを高速振り分けで動かさない。あとから足したツールが、発話の取り違えで勝手に動かないようにするため。
+DEFAULT_SAFETY = "agent"
 
 
 PARAM_TYPES = ("string", "integer", "enum")
@@ -113,7 +118,7 @@ class ToolSpec:
     reply: str
     source: Path
     params: tuple[ToolParam, ...] = ()
-    safety: str = "display"
+    safety: str = DEFAULT_SAFETY
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
     undo: tuple[str, ...] = ()
     env: tuple[tuple[str, str], ...] = ()

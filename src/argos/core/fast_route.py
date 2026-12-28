@@ -72,7 +72,7 @@ class _ToolCall:
     """振り分けで選ばれた、すぐに実行してよいツールの呼び出し。"""
 
     name: str
-    args: dict[str, object]
+    args: dict[str, str]
 
 
 def _log_decision(label: str, text: str, decision: RouteDecision) -> None:
@@ -121,7 +121,7 @@ class FastRoute:
         _log_decision("振り分け（様子見）", text, router.decide(text))
 
     def _display_tool_call(self, router: FastRouter, text: str) -> _ToolCall | None:
-        """振り分けで選ばれたツールが、確認なしで実行してよい表示の操作なら、その呼び出しを返す。"""
+        """振り分けで選ばれたツールが、その場で実行してよいもの（safety: display）なら、その呼び出しを返す。"""
         decision = router.decide(text)
         _log_decision("振り分け", text, decision)
         if decision.tool is None:
@@ -131,8 +131,7 @@ class FastRoute:
         except ToolError:
             return None
         if spec.safety != "display":
-            # 確認が必要なツール（ナビ開始など）は、確認の流れができるまでエージェントへ渡す。
-            log.info("確認が必要なツールのため、エージェントへ渡します: %s", spec.name)
+            log.info("その場で実行してよいと書かれていないツールのため、エージェントへ渡します: %s (safety=%s)", spec.name, spec.safety)
             return None
         return _ToolCall(spec.name, decision.args)
 

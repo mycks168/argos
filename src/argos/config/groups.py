@@ -169,6 +169,8 @@ class RouterSettings:
     mode: str
     url: str
     model: str
+    embedding_model: str
+    candidate_limit: int
     timeout_seconds: float
     tool_dirs: tuple[str, ...]
     history_limit: int

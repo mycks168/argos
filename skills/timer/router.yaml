@@ -14,11 +14,13 @@ tools:
         description: 何のタイマーか（パスタ、洗濯など）。言われたときだけ
     command: ["{python}", "{skill_dir}/scripts/argos_timer.py", "start", "--hours={hours}", "--minutes={minutes}",
               "--seconds={seconds}", "--label={label}"]
+    safety: display
     reply: "{stdout}"
     examples: [3分タイマー, パスタ7分で教えて, 30秒たったら教えて]
   - name: timer_list
     description: 動いているタイマーの残り時間を答える
     command: ["{python}", "{skill_dir}/scripts/argos_timer.py", "list"]
+    safety: display
     reply: "{stdout}"
     examples: [タイマーあと何分]
   - name: timer_cancel
@@ -30,5 +32,6 @@ tools:
         max_length: 20
         description: 止めるタイマーの名前。言われたときだけ
     command: ["{python}", "{skill_dir}/scripts/argos_timer.py", "cancel", "--label={label}"]
+    safety: display
     reply: "{stdout}"
     examples: [パスタのタイマー止めて, タイマー全部止めて]

@@ -4,5 +4,6 @@ tools:
   - name: current_location
     description: ARGOSが持っている今いる場所の緯度・経度と更新時刻を答える
     command: ["{python}", "{skill_dir}/scripts/current_location.py"]
+    safety: display
     reply: "{stdout}"
     examples: [今どこにいる, 現在地の座標を教えて]

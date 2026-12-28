@@ -1,0 +1,9 @@
+# 高速振り分け（argos.router）とエージェントの argos-tool が使うツール定義。
+# 書き方は docs/basic_design.md の「ツール置き場」を参照。保存すれば再起動なしで反映される。
+tools:
+  - name: current_time
+    description: 今の時刻と、今日の日付・曜日を答える
+    command: ["{python}", "{skill_dir}/scripts/current_time.py"]
+    safety: display
+    reply: "{stdout}"
+    examples: [今何時, 今日は何日, 今日は何曜日]

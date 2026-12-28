@@ -126,6 +126,7 @@ def test_failures_fall_back_to_agent_unchanged(monkeypatch):
     cases = [
         (FakeRouter(RouteDecision(None, reason="timeout")), FakeRegistry()),
         (FakeRouter(RouteDecision("map_navigate", {"destination": "博多"}), safety="confirm"), FakeRegistry()),
+        (FakeRouter(RouteDecision("my_tool", {}), safety="agent"), FakeRegistry()),
         (FakeRouter(RouteDecision("gone", {}), missing=True), FakeRegistry()),
         (FakeRouter(RouteDecision("map_zoom", {"direction": "in"})), FakeRegistry(error=ToolError("引数"))),
         (FakeRouter(RouteDecision("map_zoom", {"direction": "in"})),
@@ -174,14 +175,18 @@ def test_relative_time_and_format():
 
 
 def test_router_disabled_in_dry_run_and_created_when_enabled(monkeypatch):
-    """dry_run や無効なら振り分けを作らず、有効なら作る。"""
+    """dry_run や無効なら振り分けを作らず、有効なら作って、起動時に索引作りを始める。"""
     _patch_app(monkeypatch)
+    refreshed = []
+    monkeypatch.setattr("argos.core.app_components.ToolIndex.refresh", lambda _index, tools: refreshed.append(tools))
     assert ArgosApp(_settings())._fast_router is None
     assert ArgosApp(dataclasses.replace(_settings(), router_enabled=True, dry_run=True))._fast_router is None
+    assert refreshed == []
     settings = dataclasses.replace(_settings(), router_enabled=True, dry_run=False, router_tool_dirs=("/tmp/none",))
     app = ArgosApp(settings)
     assert app._fast_router is not None
     assert app._tool_registry.tools() == {}
+    assert refreshed == [{}]
     overridden = ArgosApp(dataclasses.replace(settings, extensions_overrides=("map_zoom",)))
     assert overridden._tool_registry._overrides == frozenset({"map_zoom"})
 
@@ -189,17 +194,22 @@ def test_router_disabled_in_dry_run_and_created_when_enabled(monkeypatch):
 def test_load_router_settings(monkeypatch):
     """router.* の設定を読み、不正なモードはエラーにする。"""
     for name in ("ARGOS_ROUTER_ENABLED", "ARGOS_ROUTER_MODE", "ARGOS_ROUTER_URL", "ARGOS_ROUTER_MODEL",
+                 "ARGOS_ROUTER_EMBEDDING_MODEL", "ARGOS_ROUTER_CANDIDATE_LIMIT",
                  "ARGOS_ROUTER_TIMEOUT_SECONDS", "ARGOS_ROUTER_TOOL_DIRS", "ARGOS_ROUTER_HISTORY_LIMIT",
                  "ARGOS_EXTENSIONS_OVERRIDES"):
         monkeypatch.delenv(name, raising=False)
     settings = load_settings()
     assert (settings.router_enabled, settings.router_mode, settings.router_model) == (False, "shadow", "gemma4:e4b")
+    assert (settings.router.embedding_model, settings.router.candidate_limit) == ("bge-m3", 5)
+    assert settings.router_timeout_seconds == 1.5
     assert settings.router_tool_dirs == () and settings.router_history_limit == 5
     assert settings.extensions.overrides == ()
 
     monkeypatch.setenv("ARGOS_ROUTER_ENABLED", "true")
     monkeypatch.setenv("ARGOS_ROUTER_MODE", "Active")
     monkeypatch.setenv("ARGOS_ROUTER_URL", "http://ollama-host:11434")
+    monkeypatch.setenv("ARGOS_ROUTER_EMBEDDING_MODEL", "other-embed")
+    monkeypatch.setenv("ARGOS_ROUTER_CANDIDATE_LIMIT", "0")
     monkeypatch.setenv("ARGOS_ROUTER_TIMEOUT_SECONDS", "99")
     monkeypatch.setenv("ARGOS_ROUTER_TOOL_DIRS", "~/a; /b")
     monkeypatch.setenv("ARGOS_ROUTER_HISTORY_LIMIT", "100")
@@ -209,6 +219,7 @@ def test_load_router_settings(monkeypatch):
     assert settings.router_enabled and settings.router_mode == "active"
     assert settings.router_url == "http://ollama-host:11434"
     assert settings.router_timeout_seconds == 5.0
+    assert (settings.router_embedding_model, settings.router_candidate_limit) == ("other-embed", 1)
     assert settings.router_tool_dirs == ("~/a", "/b")
     assert settings.router_history_limit == 20
 

@@ -19,8 +19,11 @@ from argos.hardware.audio_input_stream import AudioInputStream
 from argos.hardware.audio_priority import PriorityStreamWatcher, PriorityTiming
 from argos.hardware.lcd import St7789TextDisplay
 from argos.hardware.recording import Recorder, StreamRecorder
+from argos.router.embedding_client import EmbeddingClient
 from argos.router.fast_router import FastRouter
 from argos.router.registry import ToolRegistry
+from argos.router.tool_index import ToolIndex
+from argos.router.vector_cache import VectorCache
 from argos.services.agent.conversation_store import ConversationStore
 from argos.services.audio.volume_state import AudioState
 from argos.services.auth.access_gate import AuthGate
@@ -117,6 +120,13 @@ def build_stt_stream(settings: Settings) -> SttStreamClient | None:
     )
 
 
+# 索引作りの1回の問い合わせの待ち時間。モデルをメモリへ読み込む時間（10秒近く）を含む。
+INDEX_TIMEOUT_SECONDS = 60.0
+# 読み込み直しの間は発話を振り分けられないので、しばらく話しかけなくてもモデルをメモリに残す。
+INDEX_KEEP_ALIVE = "24h"
+TOOL_VECTORS_PATH = "~/.local/state/argos/router-vectors.npz"
+
+
 def build_tool_registry(settings: Settings) -> ToolRegistry:
     """高速振り分けのツール置き場を作る。発話のたびに更新を確かめるので、ツールを足しても再起動は要らない。"""
     tool_dirs = tuple(Path(directory).expanduser() for directory in settings.router.tool_dirs)
@@ -132,7 +142,16 @@ def build_fast_router(settings: Settings, registry: ToolRegistry) -> FastRouter 
         model=settings.router.model,
         timeout_seconds=settings.router.timeout_seconds,
     )
-    return FastRouter(registry, endpoint)
+    return FastRouter(registry, endpoint, build_tool_index(settings, registry))
+
+
+def build_tool_index(settings: Settings, registry: ToolRegistry) -> ToolIndex:
+    """ツールの候補を絞る索引を作る役を用意し、最初の発話に間に合うよう、索引作りを裏で始めておく。"""
+    model = settings.router.embedding_model
+    client = EmbeddingClient(OllamaEndpoint(settings.router.url, model, INDEX_TIMEOUT_SECONDS, INDEX_KEEP_ALIVE))
+    index = ToolIndex(client, VectorCache(Path(TOOL_VECTORS_PATH).expanduser(), model), settings.router.candidate_limit)
+    index.refresh(registry.tools())
+    return index
 
 
 def build_local_stt(settings: Settings) -> FasterWhisperClient:
