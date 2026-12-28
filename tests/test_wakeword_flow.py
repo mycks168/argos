@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 from dataclasses import replace as dataclasses_replace
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 from test_app import _settings
@@ -175,6 +175,19 @@ def test_empty_transcript_while_locked_tries_face_auth():
     flow.process_recording("/tmp/w.wav")
 
     parts.auth.ensure_authenticated.assert_called_once_with("", 7)
+    hooks.handle_transcript.assert_not_called()
+
+
+def test_empty_followup_ends_without_notification():
+    """継続受付の空結果は会話を送らず、受付を開き直さない。"""
+    flow, parts, hooks = _flow(transcribe=lambda wav, stream: "")
+    with patch.object(flow, "arm_followup") as rearm, patch.object(
+        parts.dashboard, "add_error_notification",
+    ) as notify:
+        flow.process_recording("/tmp/w.wav", followup=True)
+        rearm.assert_not_called()
+        notify.assert_not_called()
+    parts.status.finish.assert_called_once_with(7)
     hooks.handle_transcript.assert_not_called()
 
 
