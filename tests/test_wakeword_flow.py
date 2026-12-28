@@ -218,7 +218,7 @@ def test_heard_call_takes_priority_over_the_terminal():
     assert parts.calls.supersedes(started_at) is True
 
 
-@pytest.mark.parametrize("failure", ["empty", "stt", "level", "mic_off"])
+@pytest.mark.parametrize("failure", ["empty", "wakeword_only", "stt", "level", "mic_off"])
 def test_unheard_call_is_left_to_the_terminal(monkeypatch, failure):
     """母艦が聞き取れなかった呼びかけは、端末に任せる。"""
 
@@ -228,7 +228,7 @@ def test_unheard_call_is_left_to_the_terminal(monkeypatch, failure):
 
     if failure == "level":
         monkeypatch.setattr(wakeword_flow, "check_audio_level", broken)
-    flow, parts, hooks = _flow(transcribe={"empty": lambda wav, stream: "", "stt": broken}.get(failure))
+    flow, parts, hooks = _flow(transcribe={"empty": lambda wav, stream: "", "wakeword_only": lambda wav, stream: "アルゴス。", "stt": broken}.get(failure))
     parts.dashboard.set_status("ready", "待機中")
     started_at = parts.calls.now()
     flow.on_detected()
@@ -252,3 +252,27 @@ def test_call_not_accepted_by_the_mothership_is_left_to_the_terminal():
     assert flow.on_detected() is False
 
     assert parts.calls.overlaps(started_at) is False
+
+
+@pytest.mark.parametrize(
+    ("transcript", "followup"),
+    [("アルゴスって便利だよね", False), ("テレビの音です", False), ("アルゴス", True)],
+)
+def test_utterance_discarded_by_the_mothership_is_not_answered_by_the_terminal(transcript, followup):
+    """話しかけではない・呼びかけが無いと母艦が判断して捨てた発話には、端末にも答えさせない。"""
+    settings = dataclasses_replace(_settings(), dry_run=False, wakeword_enabled=True, wakeword_verify="intent")
+    judge = Mock()
+    judge.judge.return_value = SimpleNamespace(is_addressed=False, reason="judged", elapsed_ms=1.0)
+    judge.judge_followup.return_value = judge.judge.return_value
+    flow, parts, hooks = _flow(settings=settings, judge=judge, transcribe=lambda wav, stream: transcript)
+    parts.dashboard.add_message("user", "天気は")
+    parts.dashboard.add_message("assistant", "晴れです")
+    parts.dashboard.set_status("followup" if followup else "ready", "")
+    started_at = parts.calls.now()
+
+    assert flow.on_detected(followup) is True
+    flow.on_recording_ready("/tmp/w.wav", followup)
+    flow.process_recording("/tmp/w.wav", followup)
+
+    hooks.handle_transcript.assert_not_called()
+    assert parts.calls.supersedes(started_at) is True

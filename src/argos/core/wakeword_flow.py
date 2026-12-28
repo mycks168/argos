@@ -317,7 +317,8 @@ class WakewordFlow:
             self._parts.calls.settle(False)
             self._hooks.report_error("文字起こし", exc)
             return False
-        self._parts.calls.settle(bool(transcript))
+        # 話しかけの判定（LLM）を待つと端末の返事が遅れるため、用件を聞き取れたかだけで、どちらが答えるかを決める。
+        self._parts.calls.settle(self.acceptance.has_heard_request(transcript, followup))
         if not transcript:
             self._handle_empty_transcript(wav_path, followup, level, token)
             return False
