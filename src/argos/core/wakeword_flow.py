@@ -321,12 +321,13 @@ class WakewordFlow:
         return True
 
     def _handle_empty_transcript(self, wav_path: str, followup: bool, level: float, token: int) -> None:
-        """文字起こしが空だったとき、ロック中なら顔認証を試し、そうでなければ誤検知として知らせる。"""
+        """継続発話がなければ通知せず待機に戻す。"""
         log.info("ウェイクワード後の文字起こし結果が空でした: wav=%s RMS=%.1f", wav_path, level)
+        if followup:
+            return
         # ロック中なら無言でも顔認証で解除を試す（PTT短押し想定）。
         if self._hooks.is_auth_locked():
             self._parts.auth.ensure_authenticated("", token)
             return
-        if not followup:
-            self.acceptance.save_false_positive(wav_path, "stt_empty", level)
+        self.acceptance.save_false_positive(wav_path, "stt_empty", level)
         self._parts.dashboard.add_error_notification("文字起こし", "音声を認識できませんでした。")

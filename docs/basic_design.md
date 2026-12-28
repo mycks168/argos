@@ -985,3 +985,4 @@ Hermes の session ID は `ARGOS_AGENT_STATE_PATH` にスロットごとに保�
 起動し直す時間がなくなり、回答の差分は届いた順に返す。会話表示は CLI 方式と同じ。
 `execution_mode` の値は `cli`（省略時）・`tmux`・`stream` の3つで、`stream` は antigravity だけが選べる。
 設定・動き・制限は[Antigravity 常駐ストリーム方式](antigravity-stream.md)を参照。
+継続会話で文字起こしの結果が空の場合は、続きの発話なしとしてエラー通知を出さず通常待機に戻る。文字起こし処理が例外で失敗した場合はエラーとして扱う。
