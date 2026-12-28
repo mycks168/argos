@@ -77,6 +77,11 @@ class TerminalGateway(StreamTurnFactory, Protocol):
     ) -> Iterator[TurnEvent]:
         """入力を送信して会話イベントを生成する。"""
 
+    def process_assist_turn(
+        self, wav_bytes: bytes | None, text: str | None, want_audio: bool, slot: tuple[str, str]
+    ) -> Iterator[TurnEvent]:
+        """ARGOS への話しかけを処理する。slot は (name, provider) で、ツールで片付かないときに答えるエージェント。"""
+
     def process_called_turn(
         self, wav_bytes: bytes | None, text: str | None, want_audio: bool, slot: tuple[str, str]
     ) -> Iterator[TurnEvent]:

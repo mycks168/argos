@@ -47,10 +47,9 @@ ARGOS本体を、自分のサービスや車載機器の構成を知らなくて
 
 ### 実装を追って確認した差
 
-- [本体マイク経路](../src/argos/core/app.py)の `_handle_text()` は、認証後に `_route_with_tools()` を通ってからエージェントへ渡す。
-- 同じファイルの `_terminal_process_turn()` は、認証後に `_terminal_agent_deltas_with_progress()` からエージェントへ渡す。
-  `_route_with_tools()` の呼び出しはこの端末経路にはない。ストリーミング端末も文字起こし後はこの経路を使う。
-  「ツール自体を共用できる」ことと「どの端末でも同じ振り分けをする」ことは、現時点では別である。
+- [本体マイク経路](../src/argos/core/voice_turn.py)の `handle_text()` は、認証後に[高速振り分け](../src/argos/core/fast_route.py)を通ってからエージェントへ渡す。
+- [端末の経路](../src/argos/core/terminal_turn.py)も、認証後に同じ高速振り分けを通ってからエージェントへ渡す。
+  ストリーミング端末も文字起こし後はこの経路を使う。相手のエージェントを選んで送った発話は振り分けない。
 - [CLI](../src/argos/tools/argos_tool.py)と高速実行は同じ [ToolRegistry](../src/argos/router/registry.py)を使うが、
   確認の扱いは同じではない。高速実行は `safety != display` を委譲し、CLIは表示上の注意を出すだけで `run()` 自体に確認を強制する機能はない。
 - 現在のツール結果は `ok`、文字列の返事、終了コード、stdout/stderrが中心。結果の型、取消、処理済み不明の状態を表現する契約はない。

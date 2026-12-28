@@ -556,6 +556,8 @@ class ArgosApp:
             acknowledgement=self._acknowledgement,
             pending=self._pending_slot_speech,
             progress_audio=self._progress_audio,
+            fast_route=self._fast_route,
+            local_turns=self._local_turns,
         )
         hooks = TerminalTurnHooks(
             transcribe_wav=self._transcriber.transcribe_wav,

@@ -19,7 +19,7 @@ from test_app import _patch_app, _settings
 from argos.config.agent_slot import AgentSlot
 from argos.config.settings import Settings
 from argos.core.app import ArgosApp
-from argos.core.terminal_turn import TurnRequest, TurnTarget
+from argos.core.terminal_turn_request import TurnRequest, TurnTarget
 from argos.services.dashboard.server import DashboardServer
 from argos.services.dashboard.server_config import (
     DashboardHandlers,
@@ -111,6 +111,11 @@ class FakeTerminalHandler:
     def progress_audio(self, asset_id):
         """登録済みの進捗音声を返す。"""
         return self.progress_audio_assets.get(asset_id)
+
+    def process_assist_turn(self, wav_bytes, text, want_audio, slot):
+        """ARGOS への話しかけとして受け取った入力を残し、用意したイベントを返す。"""
+        self.assist_request = (wav_bytes, text, want_audio, slot)
+        yield from self._turn_events
 
     def process_turn(
         self,
@@ -474,6 +479,21 @@ def test_terminal_turn_streams_sse_events():
         assert names == ["transcript", "text", "audio", "done"]
         assert events[0][1]["text"] == "こんにちは"
         assert base64.b64decode(events[2][1]["data"]) == b"WAV"
+    finally:
+        server.stop()
+
+
+def test_terminal_assist_turn_accepts_audio_with_slot():
+    """input_mode=assist は、声でも文字でも、スロットを添えた ARGOS への話しかけとして渡す。"""
+    handler = FakeTerminalHandler([{"event": "done", "text": "了解"}])
+    server, base_url = _start_server(handler)
+    try:
+        query = urlencode({"name": "調査", "provider": "codex", "input_mode": "assist"})
+        with _request(
+            base_url + f"/api/terminal/turn?{query}", method="POST", body=b"RIFFDATA", content_type="audio/wav", accept="text/event-stream"
+        ) as response:
+            assert _read_sse_events(response)[-1][0] == "done"
+        assert handler.assist_request == (b"RIFFDATA", None, False, ("調査", "codex"))
     finally:
         server.stop()
 

@@ -1,6 +1,7 @@
 """リモートArgosクライアントのテスト。"""
 
 import json
+from urllib.parse import parse_qs, urlsplit
 from collections.abc import Iterable
 
 from test_agent_client import _settings
@@ -75,7 +76,7 @@ def test_remote_argos_stream_selects_slot_and_returns_text(monkeypatch):
 
     def fake_post(url, **kwargs):
         calls.append((url, kwargs))
-        if url.endswith("/api/terminal/turn"):
+        if "/api/terminal/turn?" in url:
             return turn_response
         return FakeResponse()
 
@@ -85,6 +86,8 @@ def test_remote_argos_stream_selects_slot_and_returns_text(monkeypatch):
     assert client.ask("確認") == "こんにちは"
     assert calls[0][0].endswith("/api/terminal/slots/select")
     assert calls[0][1]["json"] == {"name": "作業", "provider": "codex"}
+    # スロットを指定し、接続先の高速振り分けに片付けさせない
+    assert parse_qs(urlsplit(calls[1][0]).query) == {"name": ["作業"], "provider": ["codex"]}
     assert calls[1][1]["data"] == "確認".encode()
     assert calls[1][1]["headers"]["Authorization"] == "Bearer secret"
     assert calls[1][1]["timeout"] == (5.0, 1800.0)

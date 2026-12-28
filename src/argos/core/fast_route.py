@@ -89,22 +89,31 @@ class FastRoute:
         self._parts = parts
 
     def route(self, text: str, generation: int, discard_first_reply: Callable[[], None] | None) -> bool:
-        """高速振り分けでツールが片付けたら True を返す。それ以外は False（エージェントへ渡す）。
-
-        shadow モードでは判断を別スレッドで記録するだけで、必ず False を返す（待たせない）。
-        エージェントは振り分けを知らないので、失敗したときは何も付けずにそのまま渡す。
-        """
-        router = self._parts.router
-        if router is None or not self._is_active(text):
-            return False
-        call = self._display_tool_call(router, text)
-        result = self._run(call, generation) if call is not None else None
-        if result is None:
+        """ツールが片付けたら、返事を母艦で読み上げて True を返す。それ以外は False（エージェントへ渡す）。"""
+        reply = self.answer(text, generation)
+        if reply is None:
             return False
         if discard_first_reply is not None:
             discard_first_reply()
-        self._finish(text, result.reply, generation)
+        self._announce(reply, generation)
         return True
+
+    def answer(self, text: str, generation: int) -> str | None:
+        """高速振り分けでツールが片付けたら、その返事を返す。それ以外は None（エージェントへ渡す）。
+
+        shadow モードでは判断を別スレッドで記録するだけで、必ず None を返す（待たせない）。
+        エージェントは振り分けを知らないので、失敗したときは何も付けずにそのまま渡す。
+        返事をどこに出すかは呼び出し側が決める。
+        """
+        router = self._parts.router
+        if router is None or not self._is_active(text):
+            return None
+        call = self._display_tool_call(router, text)
+        result = self._run(call, generation) if call is not None else None
+        if result is None:
+            return None
+        self._parts.local_turns.add(text, result.reply)
+        return result.reply
 
     def _is_active(self, text: str) -> bool:
         """実際に振り分けるモードか返す。様子見モードなら、判断だけを別スレッドで記録する。"""
@@ -148,10 +157,9 @@ class FastRoute:
             return None
         return result
 
-    def _finish(self, text: str, reply: str, generation: int) -> None:
-        """片付けた会話を記録し、返事を読み上げる。"""
+    def _announce(self, reply: str, generation: int) -> None:
+        """返事を会話履歴に残し、母艦で読み上げる。"""
         self._parts.dashboard.add_message("assistant", reply)
-        self._parts.local_turns.add(text, reply)
         self._parts.save_history()
         self._parts.speech.speak_status(reply)
         self._parts.status.finish(generation)

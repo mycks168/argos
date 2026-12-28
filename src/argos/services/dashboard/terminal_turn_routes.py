@@ -29,7 +29,10 @@ WAKEWORD_HEADER = "X-Argos-Wakeword"
 # 送り直した呼びかけの発話を、いつ話し始め・話し終えたか（要求を送った時点から何ミリ秒前か）。
 STARTED_MS_AGO_HEADER = "X-Argos-Started-Ms-Ago"
 ENDED_MS_AGO_HEADER = "X-Argos-Ended-Ms-Ago"
-INPUT_MODES = frozenset({"prompt", "observe", "background"})
+# prompt=発話（スロットを指定すれば、そのエージェントに頼む）、assist=スロットを指定していても ARGOS への話しかけとして扱う発話、
+# observe=端末に送信済みの入力の観測、background=子の回答の取得
+SPOKEN_INPUT_MODES = frozenset({"prompt", "assist"})
+INPUT_MODES = SPOKEN_INPUT_MODES | {"observe", "background"}
 BROWSER_AUDIO_TYPES = frozenset({"audio/ogg", "audio/opus", "audio/mp4", "video/mp4", "audio/webm"})
 WAV_TYPES = frozenset({"", "audio/wav", "audio/x-wav"})
 
@@ -136,7 +139,7 @@ class TerminalTurnRoutes(DashboardRequestBase):
     def _is_valid_input_mode(self, turn_input: TurnInput) -> bool:
         """入力方式を確かめる。観測と子の回答の取得は文字の入力だけで受ける。"""
         input_mode = self._query("input_mode", "prompt")
-        if input_mode not in INPUT_MODES or (input_mode != "prompt" and turn_input.text is None):
+        if input_mode not in INPUT_MODES or (input_mode not in SPOKEN_INPUT_MODES and turn_input.text is None):
             self._send_json({"error": "入力方式が不正です"}, HTTPStatus.BAD_REQUEST)
             return False
         return True
@@ -178,15 +181,16 @@ class TerminalTurnRoutes(DashboardRequestBase):
 
     def _turn_events(self, terminal: TerminalGateway, turn_input: TurnInput, want_audio: bool, slot: tuple[str, str]) -> Iterator[TurnEvent]:
         """入力方式に応じて、端末へ返すイベントを作る。端末へ送信済みの入力はエージェントへ二度送らない。"""
-        slot_name, slot_provider = slot
         mode = self._query("input_mode", "prompt")
-        if mode == "observe":
-            return terminal.observe_turn(turn_input.text or "", want_audio, slot_name, slot_provider)
-        if mode == "background":
-            return terminal.background_turn(turn_input.text or "", want_audio, slot_name, slot_provider)
+        if mode not in SPOKEN_INPUT_MODES:
+            collect = terminal.observe_turn if mode == "observe" else terminal.background_turn
+            return collect(turn_input.text or "", want_audio, *slot)
         if self._is_wakeword_call():
             return terminal.process_called_turn(turn_input.wav_bytes, turn_input.text, want_audio, slot)
+        if mode == "assist":
+            return terminal.process_assist_turn(turn_input.wav_bytes, turn_input.text, want_audio, slot)
         # スロットを省いた要求は、どちらも空文字で届くので、今のスロットで答える。
+        slot_name, slot_provider = slot
         return terminal.process_turn(
             turn_input.wav_bytes, text=turn_input.text, want_audio=want_audio, slot_name=slot_name, slot_provider=slot_provider
         )

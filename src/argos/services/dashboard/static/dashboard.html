@@ -2207,7 +2207,7 @@
       }
       await sendVoiceTurn(audio, slotKey, operation, playbackGeneration);
     }
-    async function sendVoiceTurn(audio, slotKey, operation, playbackGeneration, inputMode = "prompt") {
+    async function sendVoiceTurn(audio, slotKey, operation, playbackGeneration, inputMode = "assist") {
       beginSlotTurn(slotKey);
       syncVoiceState();
       setTextComposerError("");
@@ -2215,8 +2215,7 @@
         const headers = {"Content-Type": audio.type, "Accept": "text/event-stream, audio/wav"};
         if (dashboardToken) headers.Authorization = `Bearer ${dashboardToken}`;
         const [provider, name] = slotKey.split("\u0000");
-        const query = new URLSearchParams({name, provider});
-        if (inputMode === "observe") query.set("input_mode", "observe");
+        const query = new URLSearchParams({name, provider, input_mode: inputMode});
         const response = await fetch(`/api/terminal/turn?${query}`, {method: "POST", headers, body: audio});
         if (!response.ok) throw new Error(await describeTurnResponseError(response));
         if (!response.body) throw new Error("応答ストリームを取得できませんでした");

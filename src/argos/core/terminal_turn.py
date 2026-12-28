@@ -9,10 +9,10 @@ from collections.abc import Callable, Generator, Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import cast
 
-from argos.config.agent_slot import runtime_slot_key
 from argos.config.settings import Settings
 from argos.core.agent_progress import select_progress_start_phrase
 from argos.core.auth_coordinator import AuthCoordinator
+from argos.core.fast_route import FastRoute, LocalTurns
 from argos.core.pending_speech import PendingSlotSpeech
 from argos.core.speech_controller import SpeechController
 from argos.core.status_controller import StatusController
@@ -28,12 +28,10 @@ from argos.core.terminal_agent_stream import (
     wait_for_first_delta,
 )
 from argos.core.terminal_stream_turn import TurnEvent
+from argos.core.terminal_turn_request import TurnRequest, TurnTarget
 from argos.services.acknowledgement.selector import AcknowledgementSelector
 from argos.services.agent.client import AgentClient
-from argos.services.agent.console.protocol import (
-    ObservedTerminalInput,
-    split_terminal_input,
-)
+from argos.services.agent.console.protocol import split_terminal_input
 from argos.services.agent.runner.client import RunnerSlotBusyError
 from argos.services.dashboard.state import DashboardState
 
@@ -41,46 +39,6 @@ log = logging.getLogger(__name__)
 
 # ログに残す応答の長さ（文字数）。
 RESPONSE_LOG_MAX_CHARS = 300
-# stt-gateway が作った最初の返事を取り出す関数。まだ無ければ None を返す。
-FirstReply = Callable[[], str | None]
-
-
-@dataclass(frozen=True)
-class TurnRequest:
-    """端末から届いた1ターンの入力。
-
-    入力は録音WAV(``wav_bytes``)またはテキスト(``text``)のどちらか一方。
-    ``want_audio`` が False のときは応答テキストの差分だけを返す（母艦のスピーカーでは再生しない）。
-    スロットを省くと今のスロットで答える。``first_reply`` は stt-gateway が作った最初の返事の取り出し方。
-    """
-
-    wav_bytes: bytes | None = None
-    text: str | ObservedTerminalInput | None = None
-    want_audio: bool = True
-    slot_name: str = ""
-    slot_provider: str = ""
-    first_reply: FirstReply | None = None
-    # 端末で「アルゴス」と呼ばれて始まった発話なら True。母艦の呼びかけと同じに確かめてから会話へ渡す。
-    is_wakeword_call: bool = False
-
-
-@dataclass(frozen=True)
-class TurnTarget:
-    """ターンを答えるスロット。is_explicit は、画面などからスロットを指定されたか。"""
-
-    name: str
-    provider: str
-    is_explicit: bool
-
-    @property
-    def slot_key(self) -> str:
-        """スロットキー。"""
-        return runtime_slot_key(self.name, self.provider)
-
-    @property
-    def stream_slot(self) -> tuple[str, str]:
-        """エージェントに渡すスロット。指定されていなければ今のスロットで答えるので空にする。"""
-        return (self.name, self.provider) if self.is_explicit else ("", "")
 
 
 @dataclass(frozen=True)
@@ -96,6 +54,8 @@ class TerminalTurnParts:
     acknowledgement: AcknowledgementSelector
     pending: PendingSlotSpeech
     progress_audio: ProgressAudioStore
+    fast_route: FastRoute
+    local_turns: LocalTurns
 
 
 @dataclass(frozen=True)
@@ -272,7 +232,9 @@ class TerminalTurnRunner:
         agent_stream: Iterable[str] | None,
         progress: ResponseProgress,
     ) -> Iterator[TurnEvent]:
-        """エージェントの応答を、音声付きか文だけで返し、最後に完了のイベントを返す。"""
+        """ツールかエージェントの応答を、音声付きか文だけで返し、最後に完了のイベントを返す。"""
+        if agent_stream is None:
+            agent_stream = self._tool_answer(transcript, request, progress.token)
         if agent_stream is None:
             deltas, progress.stream_state = yield from self._deltas_with_progress(transcript, target, request)
         else:
@@ -288,6 +250,15 @@ class TerminalTurnRunner:
             yield self._append_text(progress, delta)
         yield self._finish_response(target, progress)
         self._acknowledge_stream(progress.stream_state)
+
+    def _tool_answer(self, transcript: str, request: TurnRequest, token: int) -> list[str] | None:
+        """高速振り分けでツールが片付けたら、その返事を返す。エージェントへ渡すなら None。"""
+        reply = self._parts.fast_route.answer(transcript, token) if request.can_use_tools else None
+        return None if reply is None else [reply]
+
+    def _agent_prompt(self, transcript: str, request: TurnRequest) -> str:
+        """エージェントへ渡す依頼を作る。ARGOS への話しかけなら、ARGOS だけで済ませた会話を前に足す。"""
+        return self._parts.local_turns.prefix(transcript) if request.can_use_tools else transcript
 
     def _stream_with_audio(
         self,
@@ -339,7 +310,7 @@ class TerminalTurnRunner:
         return done
 
     def _deltas_with_progress(
-        self, prompt: str, target: TurnTarget, request: TurnRequest
+        self, transcript: str, target: TurnTarget, request: TurnRequest
     ) -> Generator[TurnEvent, None, tuple[Iterator[str], TerminalAgentStreamState | None]]:
         """Web音声ターンだけ進捗音声を先行させ、後続の回答差分列を返す。
 
@@ -347,10 +318,11 @@ class TerminalTurnRunner:
         """
         settings = self._parts.settings
         name, provider = target.stream_slot
+        prompt = self._agent_prompt(transcript, request)
         if not request.want_audio or not settings.agent_progress.voice:
             return iter(ask_for_terminal(self._parts.agent, prompt, (name, provider))), None
         start_phrase = (request.first_reply() if request.first_reply is not None else None) or (
-            select_progress_start_phrase(prompt, self._parts.acknowledgement, settings.agent_progress.start_phrases)
+            select_progress_start_phrase(transcript, self._parts.acknowledgement, settings.agent_progress.start_phrases)
         )
         start_event = self.progress_event(start_phrase, target.slot_key)
         if start_event is not None:

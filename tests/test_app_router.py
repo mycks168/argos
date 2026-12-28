@@ -11,6 +11,7 @@ from test_app import _patch_app, _settings
 from argos.config.loading import load_settings
 from argos.core.agent_prompt import format_local_turns, relative_time
 from argos.core.app import ArgosApp
+from argos.core.terminal_turn_request import TurnRequest
 from argos.router.fast_router import RouteDecision
 from argos.router.tool_spec import ToolError, ToolResult, ToolSpec
 
@@ -85,6 +86,64 @@ def test_active_tool_handles_turn_without_agent(monkeypatch, capsys):
     assert "ARGOS> 地図を拡大したよ。" in capsys.readouterr().out
     assert _messages(app, "user")[-1] == "地図拡大して"
     assert _messages(app, "assistant")[-1] == "地図を拡大したよ。"
+
+
+def _terminal_turn(app, text, **options):
+    """端末からの発話を進め、イベントを全部返す。"""
+    return list(app._terminal_turns.run(TurnRequest(None, text, **options)))
+
+
+def _zoom_app(monkeypatch):
+    """どの発話も地図の拡大で片付ける ARGOS と、母艦で読み上げた文の記録を作る。"""
+    router = FakeRouter(RouteDecision("map_zoom", {"direction": "in"}))
+    app = _app(monkeypatch, router, FakeRegistry(ToolResult("map_zoom", True, "地図を拡大したよ。", 0)))
+    spoken = []
+    monkeypatch.setattr(app._speech, "speak_status", spoken.append)
+    return app, router, spoken
+
+
+def test_terminal_turn_is_answered_by_tool(monkeypatch):
+    """端末からの発話もツールで片付け、返事を端末へ文と声で返す。母艦では鳴らさず、待ちの声かけもしない。"""
+    app, _, spoken = _zoom_app(monkeypatch)
+    synthesized = []
+
+    def synthesize(deltas, _slot_key):
+        """渡された文を残し、文と声を返す。"""
+        for delta in deltas:
+            synthesized.append(delta)
+            yield "text", delta
+            yield "audio", b"WAV"
+
+    monkeypatch.setattr(app._speech, "synthesize_response_stream", synthesize)
+    waited = []
+
+    events = _terminal_turn(app, "地図拡大して", first_reply=lambda: waited.append(1))
+
+    assert [event["event"] for event in events] == ["transcript", "text", "audio", "done"]
+    assert events[-1]["text"] == "地図を拡大したよ。"
+    assert (app._agent.asked, spoken, waited, synthesized) == ([], [], [], ["地図を拡大したよ。"])
+    assert _messages(app, "user") == ["地図拡大して"] and _messages(app, "assistant") == ["地図を拡大したよ。"]
+
+
+def test_terminal_agent_request_gets_local_turns(monkeypatch):
+    """端末でツールが片付けた会話も、次にエージェントへ頼むときに会話履歴として付ける。"""
+    app, router, _ = _zoom_app(monkeypatch)
+    _terminal_turn(app, "地図拡大して", want_audio=False)
+    router.decision = RouteDecision(None, reason="agent")
+    _terminal_turn(app, "さっきの続きだけど", want_audio=False)
+    assert app._agent.asked[0].startswith("（前の会話：") and app._agent.asked[0].endswith("さっきの続きだけど")
+
+
+def test_terminal_turn_addressed_to_agent_skips_tools(monkeypatch):
+    """相手のエージェントを選んで送った発話は振り分けず、ARGOS だけで済ませた会話も付けない。"""
+    app, router, _ = _zoom_app(monkeypatch)
+    app._local_turns.add("前の発話", "前の返事")
+    slot = (app._agent.current_name, app._agent.current_provider)
+    list(app._terminal_gateway.process_turn(text="地図拡大して", want_audio=False, slot_name=slot[0], slot_provider=slot[1]))
+    assert router.asked == [] and app._agent.asked == ["地図拡大して"]
+
+    events = list(app._terminal_gateway.process_assist_turn(None, "地図拡大して", False, slot))
+    assert events[-1]["text"] == "地図を拡大したよ。" and app._agent.asked == ["地図拡大して"]
 
 
 def test_local_turns_are_prepended_to_next_agent_request(monkeypatch):
