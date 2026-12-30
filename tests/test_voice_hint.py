@@ -4,6 +4,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+import yaml
 
 from argos.services.agent import voice_hint
 from argos.services.agent.voice_hint import (
@@ -62,3 +63,10 @@ def test_user_home_is_home_directory(monkeypatch: pytest.MonkeyPatch):
 def test_hermes_prompt_appends_instruction():
     """Hermes には、依頼の末尾に指示を付ける。"""
     assert hermes_prompt("質問") == f"質問\n\n（音声会話の補足：{VOICE_SYSTEM_INSTRUCTION}）"
+
+
+def test_antigravity_agent_can_run_skills():
+    """agy の定義に、スキルの実行と編集に要るツールを書く。省くと agy が使えるツールを絞るため。"""
+    front_matter = antigravity_agent_definition().split("---\n")[1]
+    tools = yaml.safe_load(front_matter)["tools"]
+    assert {"run_command", "read_file", "edit_file", "write_file"} <= set(tools)
