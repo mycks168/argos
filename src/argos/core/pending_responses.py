@@ -71,6 +71,14 @@ class PendingResponses:
             log.info("端末が通知ストリームにつながっていないため、通知を鳴らしません: %s", text)
         return True
 
+    def send_notice_to_terminal(self, wav_data: bytes, text: str = "") -> bool:
+        """最後に音声で操作されたのが端末なら、知らせの音声を端末へ送る。送れたら True。
+
+        False のときは、呼び出し元が母艦で鳴らす。タイマーや場所の知らせは、端末がつながっていなくても
+        どこかで鳴らし、聞き逃しを防ぐため。
+        """
+        return self._parts.route.is_terminal() and self._parts.notices.publish(notice_event(text, wav_data)) > 0
+
     def start(self) -> None:
         """現在スロットの未読応答を、PTT処理を塞がないよう別スレッドで読み上げる。"""
         if self._parts.route.is_terminal():

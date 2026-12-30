@@ -412,7 +412,9 @@ class ArgosApp:
         )
         self._notification_announcer = NotificationAnnouncer(
             settings,
-            AnnouncementOutputs(self._dashboard_state, self._audio, self._speech),
+            AnnouncementOutputs(
+                self._dashboard_state, self._audio, self._speech, self._pending_responses.send_notice_to_terminal
+            ),
             self._shutdown,
             self._report_error,
         )
