@@ -830,7 +830,7 @@ def test_dashboard_notification_with_speak_is_read_once(monkeypatch, speak):
     assert "sender_speaks" not in seen[1] and build_plan(seen[1]) is not None
     assert any(item["title"] == "終わったよ" for item in app._dashboard_state.snapshot()["notifications"])
     spoken = []
-    monkeypatch.setattr(app._speech, "speak_status", spoken.append)
+    monkeypatch.setattr(app._speech, "speak_status", lambda text, **_options: spoken.append(text))
     app._notification_announcer.announce({"title": "終わったよ", "speak": speak})
     assert spoken == (["終わったよ"] if speak else [])
 

@@ -1,4 +1,4 @@
-"""外部から届いた通知（タイマーなど）を、通知音と読み上げで知らせる。"""
+"""外部から届いた通知（タイマー・リマインダーなど）を、最後に使われた端末の通知音と読み上げで知らせる。"""
 
 from __future__ import annotations
 
@@ -27,6 +27,8 @@ class AnnouncementOutputs:
     dashboard: DashboardState
     audio: AudioPlayer
     speech: SpeechController
+    # 最後に使われたのが端末なら、音声を端末へ送る（引数は音声と文）。送れたら True を返し、母艦では鳴らさない。
+    send_to_terminal: Callable[[bytes, str], bool]
 
 
 class NotificationAnnouncer:
@@ -44,6 +46,7 @@ class NotificationAnnouncer:
         self._dashboard = outputs.dashboard
         self._audio = outputs.audio
         self._speech = outputs.speech
+        self._send_to_terminal = outputs.send_to_terminal
         self._shutdown = shutdown
         self._report_error = report_error
 
@@ -67,13 +70,15 @@ class NotificationAnnouncer:
             phrase = "。".join(part for part in (title, text) if part)
             if phrase:
                 self._wait_for_audio()
-                self._speech.speak_status(phrase)
+                self._speech.speak_status(phrase, send_elsewhere=self._send_to_terminal)
 
     def _play_sound(self, sound: object) -> None:
         """通知音を鳴らす。"alarm" はタイマーなど気づいてほしい通知のアラーム音、それ以外は通知のジングル。"""
         try:
             rate = self._settings.voicevox.sample_rate
-            self._audio.play_wav(build_alarm_sound(rate) if sound == "alarm" else build_startup_chime(rate))
+            wav_data = build_alarm_sound(rate) if sound == "alarm" else build_startup_chime(rate)
+            if self._speech.is_muted() or not self._send_to_terminal(wav_data, ""):
+                self._audio.play_wav(wav_data)
         except Exception as exc:
             log.exception("通知音の再生に失敗しました")
             self._report_error("通知音", exc)

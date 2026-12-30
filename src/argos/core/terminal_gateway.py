@@ -113,9 +113,9 @@ class TerminalGateway:
         """通知を受け取れる端末で音声の操作があった。以後、ARGOSから鳴らす音を端末へ送る。"""
         self._parts.speech_route.use_terminal()
 
-    def subscribe_notices(self) -> queue.Queue[TurnEvent]:
-        """端末の通知ストリームを1本つなぎ、知らせの受け口を返す。"""
-        return self._parts.notices.subscribe()
+    def subscribe_notices(self, last_notice_id: int | None = None) -> queue.Queue[TurnEvent]:
+        """端末の通知ストリームを1本つなぎ、知らせの受け口を返す。last_notice_id は端末が最後に受け取った番号。"""
+        return self._parts.notices.subscribe(last_notice_id)
 
     def unsubscribe_notices(self, listener: queue.Queue[TurnEvent]) -> None:
         """端末の通知ストリームを外す。"""

@@ -156,12 +156,25 @@ class SpeechController:
         """スロットごとの話者IDと、既定の話者IDをまとめて返す。"""
         return self._synthesizer.voices.known_speaker_ids()
 
-    def speak_status(self, text: str, should_cancel: Callable[[], bool] | None = None) -> None:
-        """短い状態メッセージを読み上げる。読み上げている間は、話している最中として数える。"""
-        with self._speaking_activity():
-            self._speak_status(text, should_cancel)
+    def speak_status(
+        self,
+        text: str,
+        should_cancel: Callable[[], bool] | None = None,
+        send_elsewhere: Callable[[bytes, str], bool] | None = None,
+    ) -> None:
+        """短い状態メッセージを読み上げる。読み上げている間は、話している最中として数える。
 
-    def _speak_status(self, text: str, should_cancel: Callable[[], bool] | None = None) -> None:
+        send_elsewhere は、音声をほかの端末へ送る処理。送れた（True）ときは、母艦では鳴らさない。
+        """
+        with self._speaking_activity():
+            self._speak_status(text, should_cancel, send_elsewhere)
+
+    def _speak_status(
+        self,
+        text: str,
+        should_cancel: Callable[[], bool] | None = None,
+        send_elsewhere: Callable[[bytes, str], bool] | None = None,
+    ) -> None:
         """短い状態メッセージを読み上げる（数え上げの内側の処理）。"""
         if should_cancel is not None and should_cancel():
             return
@@ -176,8 +189,9 @@ class SpeechController:
         if wav_data is None or self.is_muted() or (should_cancel is not None and should_cancel()):
             return
         try:
-            self._wake_dashboard_display()
-            self._audio.play_wav(wav_data)
+            if send_elsewhere is None or not send_elsewhere(wav_data, text):
+                self._wake_dashboard_display()
+                self._audio.play_wav(wav_data)
         except Exception as exc:
             log.exception("状態通知の音声再生に失敗しました")
             self._report_error("音声再生", exc)

@@ -1,5 +1,6 @@
 """ダッシュボードからの操作・外部通知の知らせ方・会話の引き継ぎのテスト。"""
 
+import base64
 import threading
 import time
 from dataclasses import replace
@@ -156,6 +157,46 @@ def test_notification_sound_failure_is_reported(monkeypatch):
     app._notification_announcer.announce({"type": "notification", "title": "x", "sound": True})
 
     assert any("鳴らない" in item["text"] for item in app._dashboard_state.snapshot()["notifications"])
+
+
+def _announce_alarm(monkeypatch, *, uses_terminal, is_connected, is_muted=False):
+    """音と読み上げを求める通知を1件知らせ、母艦で鳴らした音と、端末へ送った知らせを返す。"""
+    app = _app(monkeypatch, dry_run=False)
+    monkeypatch.setattr("argos.core.notification_announcer.build_alarm_sound", lambda _rate: b"ALARM")
+    monkeypatch.setattr(app._speech, "_status_audio", lambda _text: b"VOICE")
+    monkeypatch.setattr(app._speech, "is_muted", lambda: is_muted)
+    played = []
+    monkeypatch.setattr(app._audio, "play_wav", lambda wav: played.append(wav) or True)
+    if uses_terminal:
+        app._terminal_gateway.use_terminal_speech()
+    listener = app._terminal_gateway.subscribe_notices() if is_connected else None
+
+    app._notification_announcer.announce({"type": "notification", "title": "到着", "text": "電話する", "sound": "alarm", "speak": True})
+
+    sent = []
+    while listener is not None and not listener.empty():
+        notice = listener.get_nowait()
+        sent.append((base64.b64decode(notice["data"]), notice["text"]))
+    return played, sent
+
+
+def test_notification_sounds_on_the_terminal_used_last(monkeypatch):
+    """最後に端末で話していたら、通知音と読み上げを端末へ送り、母艦では鳴らさない。"""
+    played, sent = _announce_alarm(monkeypatch, uses_terminal=True, is_connected=True)
+    assert played == [] and sent == [(b"ALARM", ""), (b"VOICE", "到着。電話する")]
+
+
+@pytest.mark.parametrize(("uses_terminal", "is_connected"), [(False, True), (True, False)])
+def test_notification_sounds_on_the_mothership_otherwise(monkeypatch, uses_terminal, is_connected):
+    """最後に母艦で話していたとき、または端末がつながっていないときは、母艦で鳴らす。"""
+    played, sent = _announce_alarm(monkeypatch, uses_terminal=uses_terminal, is_connected=is_connected)
+    assert played == [b"ALARM", b"VOICE"] and sent == []
+
+
+def test_muted_notification_is_not_sent_to_the_terminal(monkeypatch):
+    """ミュート中は端末へ送らず、母艦の扱い（通知音だけ）のままにする。"""
+    played, sent = _announce_alarm(monkeypatch, uses_terminal=True, is_connected=True, is_muted=True)
+    assert played == [b"ALARM"] and sent == []
 
 
 def test_notification_waits_for_playing_audio(monkeypatch, capsys):

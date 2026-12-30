@@ -89,8 +89,9 @@ class FakeTerminalHandler:
         """通知を受け取れる端末からの操作を数える。"""
         self.terminal_speech_uses = getattr(self, "terminal_speech_uses", 0) + 1
 
-    def subscribe_notices(self):
-        """用意した知らせを1件入れた受け口を返す。"""
+    def subscribe_notices(self, last_notice_id=None):
+        """用意した知らせを1件入れた受け口を返し、受け取った番号を残す。"""
+        self.last_notice_id = last_notice_id
         self.notices = queue.Queue()
         self.notices.put({"event": "notice", "text": "作業の応答が終わったよ。", "format": "wav", "data": "UklGRg=="})
         return self.notices
@@ -409,6 +410,27 @@ def test_terminal_notices_stream_events_and_keepalive(monkeypatch):
         while not hasattr(handler, "unsubscribed") and time.monotonic() < deadline:
             time.sleep(0.05)
         assert handler.unsubscribed is handler.notices
+    finally:
+        server.stop()
+
+
+@pytest.mark.parametrize(("last_event_id", "expected"), [("41", 41), ("不明".encode().hex() + "x", None), ("", None)])
+def test_terminal_notices_continue_from_last_event_id(last_event_id, expected):
+    """知らせの番号をSSEのidで送り、Last-Event-IDで伝えられた番号を続きの起点にする。番号でなければ無視する。"""
+    handler = FakeTerminalHandler([])
+    server, base_url = _start_server(handler)
+    try:
+        request = Request(
+            base_url + "/api/terminal/notices",
+            headers={"Authorization": "Bearer secret", "Last-Event-ID": last_event_id},
+        )
+        with urlopen(request, timeout=3) as response:
+            for _ in range(3):
+                response.readline()
+            handler.notices.put({"event": "notice", "text": "次", "id": 42})
+            lines = [response.readline().decode("utf-8").rstrip("\n") for _ in range(6)]
+        assert lines[3:5] == ["id: 42", "event: notice"]
+        assert handler.last_notice_id == expected
     finally:
         server.stop()
 
@@ -1098,7 +1120,7 @@ def test_app_muted_does_not_send_unread_response_to_notice_listener(monkeypatch)
 
 
 def test_app_plays_notice_where_speech_was_last_used(monkeypatch):
-    """通知は最後に音声で操作された側で鳴らし、端末がつながっていなければ鳴らさない。"""
+    """通知は最後に音声で操作された側で鳴らし、端末がつながっていなければ、つなぎ直したときに送る。"""
     _patch_app(monkeypatch)
     app = ArgosApp(_settings())
     played = []
@@ -1107,7 +1129,7 @@ def test_app_plays_notice_where_speech_was_last_used(monkeypatch):
 
     assert app._pending_responses.play_notice(b"WAV", "母艦で") is True
     gateway.use_terminal_speech()
-    assert app._pending_responses.play_notice(b"WAV", "誰もいない") is True
+    assert app._pending_responses.play_notice(b"WAV", "切れている間") is True
     listener = gateway.subscribe_notices()
     assert app._pending_responses.play_notice(b"WAV", "端末で") is True
     app._slot_cycler.next_slot()
@@ -1115,7 +1137,9 @@ def test_app_plays_notice_where_speech_was_last_used(monkeypatch):
     gateway.unsubscribe_notices(listener)
 
     assert played == ["母艦で", "また母艦で"]
+    assert listener.get_nowait()["text"] == "切れている間"
     notice = listener.get_nowait()
+    assert notice.pop("id") > 0
     assert notice == {"event": "notice", "text": "端末で", "format": "wav", "data": base64.b64encode(b"WAV").decode()}
     assert listener.empty()
 
