@@ -23,6 +23,12 @@ CODEX_VOICE_CONFIG = f"developer_instructions={json.dumps(VOICE_SYSTEM_INSTRUCTI
 # Antigravity（agy）のカスタムエージェント。agy にはシステム指示を直接渡す引数がないため、
 # 指示を書いたエージェントを ~/.gemini/config/agents/ に置き、--agent で選ぶ。
 ANTIGRAVITY_VOICE_AGENT = "argos-voice"
+# 使えるツールは必ず書く。省くと agy は読み取り中心の数個だけにし、コマンドもファイルの編集もできなくなる。
+# 「全部」を表す書き方はなく、知らない名前があると起動に失敗する。
+ANTIGRAVITY_VOICE_AGENT_TOOLS = (
+    "read_file", "edit_file", "write_file", "run_command", "manage_task",
+    "search_web", "generate_image", "schedule", "send_message",
+)
 
 
 def without_option(args: tuple[str, ...] | list[str], option: str) -> bool:
@@ -37,6 +43,7 @@ def antigravity_agent_definition() -> str:
         f"name: {ANTIGRAVITY_VOICE_AGENT}\n"
         "description: ARGOS の音声の会話用（ARGOS が書き出す。手で直さない）\n"
         "mainAgent: true\n"
+        f"tools: [{', '.join(ANTIGRAVITY_VOICE_AGENT_TOOLS)}]\n"
         "---\n"
         "# システム指示\n"
         f"{VOICE_SYSTEM_INSTRUCTION}\n"
