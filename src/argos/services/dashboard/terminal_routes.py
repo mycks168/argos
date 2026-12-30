@@ -34,6 +34,8 @@ TERMINAL_PROGRESS_AUDIO_PREFIX = "/api/terminal/progress-audio/"
 # 進み具合の音声は内容の SHA-256（16進64文字）で名前を付けるので、ずっとキャッシュしてよい
 PROGRESS_AUDIO_NAME = re.compile(r"[0-9a-f]{64}\.wav")
 TERMINAL_PROGRESS_CACHE_CONTROL = "private, max-age=31536000, immutable"
+# つなぎ直した端末が Last-Event-ID で伝える、最後に受け取った知らせの番号
+NOTICE_ID = re.compile(r"[0-9]{1,19}")
 # 通知ストリームの生存確認の間隔。端末はこの数倍届かなければ、切れたとみなしてつなぎ直す。
 NOTICE_KEEPALIVE_SECONDS = 15
 # 端末表示の操作で起きた失敗と、返す HTTP の状態・理由（None なら例外の文言をそのまま返す）。
@@ -135,7 +137,8 @@ class TerminalRoutes(TerminalTurnRoutes):
         terminal = self._token_and_terminal()
         if terminal is None:
             return
-        listener = terminal.subscribe_notices()
+        last_event_id = self._header("Last-Event-ID")
+        listener = terminal.subscribe_notices(int(last_event_id) if NOTICE_ID.fullmatch(last_event_id) else None)
         wants_opus = self._header("X-Argos-Audio").lower() == "opus"
         self._start_event_stream()
         try:

@@ -62,13 +62,13 @@ class PendingResponses:
     def play_notice(self, wav_data: bytes, text: str = "") -> bool:
         """通知の音声を、最後に音声で操作された端末で鳴らす。
 
-        端末へ送ったときは再生の完了を待たない。端末がつながっていなければ鳴らさない
-        （利用者が母艦の前にいないため。通知欄には残る）。どちらも読み直しはしないのでTrueを返す。
+        端末へ送ったときは再生の完了を待たない。端末がつながっていなければ母艦でも
+        鳴らさない（利用者が母艦の前にいないため。通知欄には残り、端末がすぐつなぎ直せばそこで鳴る）。どちらも読み直しはしないのでTrueを返す。
         """
         if not self._parts.route.is_terminal():
             return self._parts.speech.play_notice_audio(wav_data, text)
         if self._parts.notices.publish(notice_event(text, wav_data)) == 0:
-            log.info("端末が通知ストリームにつながっていないため、通知を鳴らしません: %s", text)
+            log.info("端末が通知ストリームにつながっていないため、つなぎ直すまで通知を鳴らしません: %s", text)
         return True
 
     def send_notice_to_terminal(self, wav_data: bytes, text: str = "") -> bool:

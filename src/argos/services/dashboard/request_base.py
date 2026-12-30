@@ -139,9 +139,10 @@ class DashboardRequestBase(JsonRequestHandler):
         self.end_headers()
 
     def _write_event(self, name: str, payload: Mapping[str, object]) -> None:
-        """SSE のイベントを1つ書いて送り出す。"""
+        """SSE のイベントを1つ書いて送り出す。payload に id があれば、SSE の id 欄にも書く。"""
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        self.wfile.write(f"event: {name}\ndata: ".encode("utf-8") + body + b"\n\n")
+        id_line = f"id: {payload['id']}\n" if "id" in payload else ""
+        self.wfile.write(f"{id_line}event: {name}\ndata: ".encode("utf-8") + body + b"\n\n")
         self.wfile.flush()
 
     def _write_keepalive(self) -> None:

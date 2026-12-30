@@ -60,8 +60,8 @@ class TerminalGateway(StreamTurnFactory, Protocol):
     def use_terminal_speech(self) -> None:
         """ARGOS から鳴らす音を、通知を受け取れる端末へ向ける。"""
 
-    def subscribe_notices(self) -> queue.Queue[TurnEvent]:
-        """端末へ送る知らせの受け口を作る。"""
+    def subscribe_notices(self, last_notice_id: int | None = None) -> queue.Queue[TurnEvent]:
+        """端末へ送る知らせの受け口を作る。last_notice_id は、端末が最後に受け取った知らせの番号。"""
 
     def unsubscribe_notices(self, listener: queue.Queue[TurnEvent]) -> None:
         """知らせの受け口を外す。"""
