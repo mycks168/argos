@@ -415,7 +415,7 @@ Runner起動時に状態ディレクトリへ `running`/`queued` のジョブが
   - 選択肢がまだないツールは、高速振り分けの候補にしない。選択肢は50個まで、1つ40文字まで。
 
 - 実行は `subprocess.run`（シェルなし）で、終了コード0を成功とする。引数は型・長さ・範囲・選択肢を検証し、知らない引数と制御文字ははじく。`uv run` は起動に約1秒かかるため使わず、`{python}` で直接動かす。
-- 同梱の定義：`argos-screen-layout`（`screen_layout`）、`dashboard-overlay`（`dashboard_clear`・`rain_radar`）、`timer`（`timer_start`・`timer_list`・`timer_cancel`）、`current-location`（`current_location`）、`current-time`（`current_time`）、`argos-slot`（`slot_select`・`slot_move`）。
+- 同梱の定義：`argos-screen-layout`（`screen_layout`）、`dashboard-overlay`（`dashboard_clear`・`rain_radar`）、`timer`（`timer_start`・`timer_list`・`timer_cancel`）、`current-location`（`current_location`）、`current-time`（`current_time`）、`argos-slot`（`slot_select`・`slot_move`）、`chat-message`（`chat_send`。家族のチャットへの送信。宛先はチャットブリッジ `services/chat-bridge` から引く）。
 
 会話スロットの切り替え（`skills/argos-slot`）：
 
