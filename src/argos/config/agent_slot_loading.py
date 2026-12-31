@@ -89,6 +89,7 @@ def _parse_unified_agent_slots(raw: str, default_provider: str) -> tuple[AgentSl
                     remote_name=remote_name,
                     remote_provider=remote_provider,
                     ptt_cycle=bool(item.get("ptt_cycle", True)),
+                    is_private=bool(item.get("is_private", False)),
                 )
             )
             continue
@@ -100,12 +101,15 @@ def _parse_unified_agent_slots(raw: str, default_provider: str) -> tuple[AgentSl
                 voicevox_speaker=optional_int(str(item.get("voicevox_speaker", ""))),
                 model=str(item.get("model", "")).strip(),
                 ptt_cycle=bool(item.get("ptt_cycle", True)),
+                is_private=bool(item.get("is_private", False)),
                 command=str(item.get("command", "")).strip(),
                 extra_args=_slot_extra_args(item.get("extra_args", []), name),
                 execution_mode=slot_execution_mode(item, name, default_provider),
                 tmux_timeout_seconds=slot_tmux_timeout(item, name),
             )
         )
+    if slots[0].is_private:
+        raise ValueError("agent.slotsの先頭は起動時に選ばれるため、is_privateを指定できません")
     return tuple(slots)
 
 

@@ -39,6 +39,7 @@ log = logging.getLogger(__name__)
 
 # ログに残す応答の長さ（文字数）。
 RESPONSE_LOG_MAX_CHARS = 300
+BUSY_EVENT: TurnEvent = {"event": "error", "message": "前の応答がまだ処理中です", "code": "busy"}
 
 
 @dataclass(frozen=True)
@@ -101,6 +102,9 @@ class TerminalTurnRunner:
         if isinstance(target, str):
             yield {"event": "error", "message": target}
             return
+        if request.is_relayed:
+            yield from self._run_relayed(text or "", target, request)
+            return
         # 端末ターンの進行を母艦ダッシュボードの状態枠へも反映する。
         token = self._parts.status.current_generation()
         # 端末PTTでもキオスク画面のスクリーンセーバーを解除する。
@@ -115,6 +119,18 @@ class TerminalTurnRunner:
         finally:
             # 全経路で母艦の状態枠を休止（待機中）へ戻す。stale世代なら無視される。
             self._parts.status.finish(token)
+
+    def _run_relayed(self, text: str, target: TurnTarget, request: TurnRequest) -> Iterator[TurnEvent]:
+        """チャットなどから届いた相談に答える。ロック中は、合言葉として照合せずに断る。"""
+        if not text.strip():
+            yield {"event": "error", "message": "テキストが空です"}
+        elif self._parts.auth.is_locked():
+            yield {"event": "error", "message": "本人確認が必要です", "code": "locked"}
+        elif self._parts.dashboard.is_slot_busy(target.name, target.provider):
+            # 渡してから断られると、答えのない発言が会話の履歴に残るので、先に確かめる。
+            yield BUSY_EVENT
+        else:
+            yield from self._respond(text.strip(), target, request, None, self._parts.status.current_generation())
 
     def _resolve_target(self, request: TurnRequest) -> TurnTarget | str:
         """答えるスロットを決める。決められなければ、端末へ返すエラー文を返す。"""
@@ -205,7 +221,8 @@ class TerminalTurnRunner:
     ) -> Iterator[TurnEvent]:
         """発話を履歴へ足し、エージェントの応答を返す。失敗したらエラーを返す。"""
         dashboard = self._parts.dashboard
-        self._parts.status.set(token, "thinking")
+        if not request.is_relayed:
+            self._parts.status.set(token, "thinking")
         dashboard.add_message_to_slot(target.name, target.provider, "user", transcript)
         dashboard.set_slot_busy(target.name, target.provider, True)
         progress = ResponseProgress(
@@ -216,7 +233,7 @@ class TerminalTurnRunner:
             yield from self._stream_response(transcript, target, request, agent_stream, progress)
         except RunnerSlotBusyError as exc:
             log.info("端末ターンでエージェントスロットが処理中です: %s", exc)
-            yield {"event": "error", "message": "前の応答がまだ処理中です"}
+            yield BUSY_EVENT
         except Exception as exc:
             log.exception("端末ターンのエージェント応答取得に失敗しました")
             self._hooks.report_error("エージェント", exc)
@@ -254,6 +271,9 @@ class TerminalTurnRunner:
                 continue
             progress.is_cut = progress.is_cut or request.want_audio
             yield self._append_text(progress, delta)
+        if not request.is_relayed:
+            # 届いた相談と答えは本人どうしの話なので、ログに残さない。
+            log.info("端末エージェント応答: %s", progress.full_response[:RESPONSE_LOG_MAX_CHARS])
         yield self._finish_response(target, progress)
         self._acknowledge_stream(progress.stream_state)
 
@@ -307,15 +327,14 @@ class TerminalTurnRunner:
     def _finish_response(self, target: TurnTarget, progress: ResponseProgress) -> TurnEvent:
         """応答の終わりに、未読の扱いを決めて完了のイベントを返す。"""
         response = progress.full_response
-        log.info("端末エージェント応答: %s", response[:RESPONSE_LOG_MAX_CHARS])
         is_deferred = bool(response) and progress.is_cut
         if is_deferred:
             # 切り替えた先から戻ったときに、ARGOS 本体と同じく、未読応答として読み上げる。
             self._parts.pending.put(target.slot_key, response)
         if response and not self._hooks.is_current_slot_key(target.slot_key):
             self._parts.dashboard.set_slot_unread(target.name, target.provider, True)
-            self._parts.dashboard.add_notification(
-                f"{target.name} 応答完了", "スロットを切り替えると回答を確認できます。", source="ARGOS"
+            self._parts.dashboard.notify_response(
+                target.name, target.provider, "応答完了", "スロットを切り替えると回答を確認できます。"
             )
         done: TurnEvent = {"event": "done", "text": response}
         if is_deferred:

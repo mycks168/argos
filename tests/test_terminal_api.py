@@ -121,6 +121,11 @@ class FakeTerminalHandler:
         self.assist_request = (wav_bytes, text, want_audio, slot)
         yield from self._turn_events
 
+    def relay_turn(self, text, slot_name, slot_provider):
+        """チャットから届いた相談を残し、用意したイベントを返す。"""
+        self.relay_request = (text, slot_name, slot_provider)
+        yield from self._turn_events
+
     def process_turn(
         self,
         wav_bytes=None,

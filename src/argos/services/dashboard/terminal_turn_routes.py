@@ -30,9 +30,9 @@ WAKEWORD_HEADER = "X-Argos-Wakeword"
 STARTED_MS_AGO_HEADER = "X-Argos-Started-Ms-Ago"
 ENDED_MS_AGO_HEADER = "X-Argos-Ended-Ms-Ago"
 # prompt=発話（スロットを指定すれば、そのエージェントに頼む）、assist=スロットを指定していても ARGOS への話しかけとして扱う発話、
-# observe=端末に送信済みの入力の観測、background=子の回答の取得
+# relay=チャットなどから届いた相談（スロットの指定が必要）、observe=端末に送信済みの入力の観測、background=子の回答の取得
 SPOKEN_INPUT_MODES = frozenset({"prompt", "assist"})
-INPUT_MODES = SPOKEN_INPUT_MODES | {"observe", "background"}
+INPUT_MODES = SPOKEN_INPUT_MODES | {"relay", "observe", "background"}
 BROWSER_AUDIO_TYPES = frozenset({"audio/ogg", "audio/opus", "audio/mp4", "video/mp4", "audio/webm"})
 WAV_TYPES = frozenset({"", "audio/wav", "audio/x-wav"})
 
@@ -139,7 +139,9 @@ class TerminalTurnRoutes(DashboardRequestBase):
     def _is_valid_input_mode(self, turn_input: TurnInput) -> bool:
         """入力方式を確かめる。観測と子の回答の取得は文字の入力だけで受ける。"""
         input_mode = self._query("input_mode", "prompt")
-        if input_mode not in INPUT_MODES or (input_mode not in SPOKEN_INPUT_MODES and turn_input.text is None):
+        needs_text = input_mode not in SPOKEN_INPUT_MODES
+        lacks_slot = input_mode == "relay" and not self._query("name").strip()
+        if input_mode not in INPUT_MODES or (needs_text and turn_input.text is None) or lacks_slot:
             self._send_json({"error": "入力方式が不正です"}, HTTPStatus.BAD_REQUEST)
             return False
         return True
@@ -179,12 +181,19 @@ class TerminalTurnRoutes(DashboardRequestBase):
             return False
         return True
 
+    def _text_only_events(self, terminal: TerminalGateway, text: str, want_audio: bool, slot: tuple[str, str]) -> Iterator[TurnEvent]:
+        """文字だけで受ける入力方式（relay・observe・background）のイベントを作る。"""
+        mode = self._query("input_mode")
+        if mode == "relay":
+            return terminal.relay_turn(text, *slot)
+        collect = terminal.observe_turn if mode == "observe" else terminal.background_turn
+        return collect(text, want_audio, *slot)
+
     def _turn_events(self, terminal: TerminalGateway, turn_input: TurnInput, want_audio: bool, slot: tuple[str, str]) -> Iterator[TurnEvent]:
         """入力方式に応じて、端末へ返すイベントを作る。端末へ送信済みの入力はエージェントへ二度送らない。"""
         mode = self._query("input_mode", "prompt")
         if mode not in SPOKEN_INPUT_MODES:
-            collect = terminal.observe_turn if mode == "observe" else terminal.background_turn
-            return collect(turn_input.text or "", want_audio, *slot)
+            return self._text_only_events(terminal, turn_input.text or "", want_audio, slot)
         if self._is_wakeword_call():
             return terminal.process_called_turn(turn_input.wav_bytes, turn_input.text, want_audio, slot)
         if mode == "assist":

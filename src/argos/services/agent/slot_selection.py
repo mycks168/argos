@@ -10,9 +10,10 @@ from argos.config.agent_slot import AgentSlot
 def next_cycle_index(slots: Sequence[AgentSlot], current_index: int) -> int:
     """PTT で巡回するスロットのうち、今より後ろで最初のものの位置を返す。末尾なら先頭へ戻る。
 
-    巡回の対象（ptt_cycle）が1つもなければ、すべてのスロットを巡回する。
+    巡回の対象（ptt_cycle）が1つもなければ、すべてのスロットを巡回する。非公開のスロットには止まらない。
     """
-    candidates = [index for index, slot in enumerate(slots) if slot.ptt_cycle] or list(range(len(slots)))
+    public = [index for index, slot in enumerate(slots) if not slot.is_private]
+    candidates = [index for index in public if slots[index].ptt_cycle] or public
     return next((index for index in candidates if index > current_index), candidates[0])
 
 

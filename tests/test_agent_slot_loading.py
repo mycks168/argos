@@ -20,6 +20,7 @@ from argos.config.agent_slot_loading import load_agent_slots
         ('[{"name": "a", "type": "other"}]', "nameと有効なtype"),
         ('[{"name": "a", "type": "remote", "url": "http://x"}]', "remote_provider"),
         ('[{"name": "a", "extra_args": "-v"}]', "文字列の配列"),
+        ('[{"name": "a", "is_private": true}]', "is_private"),
     ],
 )
 def test_invalid_unified_slots_raise(monkeypatch: pytest.MonkeyPatch, raw: str, message: str) -> None:
@@ -43,3 +44,9 @@ def test_empty_extra_args_are_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ARGOS_AGENT_SLOTS_JSON", json.dumps(slots))
     first, second = load_agent_slots("codex")
     assert (first.extra_args, second.extra_args) == (("-v",), ())
+
+
+def test_private_slots_are_opt_in(monkeypatch: pytest.MonkeyPatch) -> None:
+    """is_private を書いたスロットだけを非公開にする。"""
+    monkeypatch.setenv("ARGOS_AGENT_SLOTS_JSON", json.dumps([{"name": "a"}, {"name": "b", "is_private": True}]))
+    assert [slot.is_private for slot in load_agent_slots("codex")] == [False, True]

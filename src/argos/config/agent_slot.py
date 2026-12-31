@@ -32,6 +32,8 @@ class AgentSlot:
     extra_args: tuple[str, ...] = ()
     execution_mode: str = "cli"
     tmux_timeout_seconds: float = 1800.0
+    # 画面・声・応答完了の知らせに出さない。チャットなど、別の窓口だけから使うスロットに付ける。
+    is_private: bool = False
 
 
 @dataclass(frozen=True)

@@ -425,6 +425,8 @@ agent:
 
 書いた順が、画面の並び順と PTT 短押し 2 回の巡回順になります。`ptt_cycle: false` にしたスロットは画面から選べますが、短押し 2 回では回ってきません。
 
+`is_private: true` を付けたスロットは、画面の一覧・声での切り替え先・応答完了の通知に出ません。チャットブリッジのように、別の窓口だけから使うスロットに付けます。先頭のスロットには付けられません。隠れるのは画面と声だけで、会話の履歴は端末に残ります。
+
 `command`と`extra_args`を省略した場合は、従来どおりprovider全体の設定を使います。指定した場合はそのスロットだけ上書きします。たとえばOllama用の環境変数やSearXNG MCPを設定するラッパーを`command`へ指定すれば、通常のClaudeスロットへ影響させずに併用できます。APIキーなどの秘密情報はYAMLや引数へ書かず、ラッパーが`~/.config/`配下の権限を制限した設定から読み込むようにしてください。
 
 同梱の`scripts/claude-ollama`は、`~/.config/argos/claude-ollama.env`からOllama互換APIの環境変数を読み、`~/.config/argos/searxng-mcp.json`をClaude Codeへ渡します。組み込み`WebSearch`は無効化し、検索が必要な場合はSearXNG MCPを自動選択するよう指示します。

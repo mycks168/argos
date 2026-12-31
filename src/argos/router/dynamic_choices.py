@@ -45,13 +45,17 @@ def _usable_choices(values: Iterable[object]) -> tuple[str, ...]:
 
 
 def _config_values(config: object, path: str) -> list[object]:
-    """設定から、agent.slots[].name の形で指定された値をすべて集める。"""
+    """設定から、agent.slots[].name の形で指定された値をすべて集める。
+
+    is_private を付けた要素は、画面や声に出さないものなので選択肢にしない。
+    """
     found = [config]
     for segment in path.split("."):
         key = segment.removesuffix("[]")
         found = [item[key] for item in found if isinstance(item, Mapping) and key in item]
         if segment.endswith("[]"):
             found = [element for item in found if isinstance(item, list) for element in item]
+            found = [item for item in found if not (isinstance(item, Mapping) and item.get("is_private"))]
     return found
 
 

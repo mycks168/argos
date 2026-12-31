@@ -395,7 +395,7 @@ Runner起動時に状態ディレクトリへ `running`/`queued` のジョブが
   | `examples` | 発話の例（5個まで）。候補を絞る検索の手がかりにする。実際の言い方に近い例があると、候補に残りやすい |
   | `only_when` | 正規表現の配列（任意）。すべてが発話のどこかに合うときだけ、高速振り分けの候補にする（大文字・小文字は区別しない）。会話の言葉と紛らわしいツールに書く。合わなければエージェントへ渡す（ほかに候補がなければ `no_candidates`）。`argos-tool` での実行には影響しない |
 
-- 選択肢の取り出し（`choices_from`。`dynamic_choices.py`）：スロット名のように端末ごとに違う値を、定義へ書き写さずに使う。
+- 選択肢の取り出し（`choices_from`。`dynamic_choices.py`）：スロット名のように端末ごとに違う値を、定義へ書き写さずに使う。配列の要素に `is_private: true` があれば、選択肢にしない。
 
   ```yaml
   params:
@@ -741,9 +741,10 @@ Raspberry Pi Zero 2 W に PiSugar HAT（LCD・PTTボタン・スピーカー）�
   - `text`：エージェント応答の差分。`{"delta": "..."}`。端末はLCDへ逐次追記する。
   - `audio`：応答を句読点で分割し文単位でTTS合成したWAV。`{"seq": 0, "format": "wav", "data": "<base64>"}`。端末は `seq` 順にキュー再生する。テキスト差分が先行し音声が遅れて届くため、LCD表示が音声より先行する。リクエストヘッダー `X-Argos-Audio: opus` を付けると、各チャンクをOgg Opusへ変換して `{"format": "opus", ...}` で返す（変換失敗時はWAVのまま返すフォールバック付き）。
   - `done`：ターン完了。`{"text": "<応答全文>"}`。途中でスロットが切り替わり、応答を未読に回したときは `"deferred": true` を付ける（下の段落）。
-  - `error`：処理失敗。`{"message": "..."}`。スロットが処理中（`RunnerSlotBusyError`）の場合もこの種別で通知する。
+  - `error`：処理失敗。`{"message": "..."}`。スロットが処理中なら `"code": "busy"`、`input_mode=relay` でロック中なら `"code": "locked"` を付ける。
+  - クエリ `input_mode=relay` は、チャットなど、ARGOS の前にいない人からの相談に使う。スロットの指定と文字の入力が必要。本人確認の合言葉として照合せず、状態枠・画面の消灯・高速振り分けに触れず、音声を作らず、相談と答えをログに出さない。
 - `GET /api/terminal/stream`（WebSocket）：押している間の音声を受け取りながら stt-gateway の `/stream` へ流し、話している最中の相槌・文字起こし・最初の返事と、その後のエージェントの返事を返す。今は argos-android の PTT だけが使う。Web の🎤ボタンとページの PTT キーは、これまでどおり `POST /api/terminal/turn` を使う。詳しくは下の「端末からのストリーミング」。
-- `GET /api/terminal/slots`：エージェントスロット一覧と現在スロットを返す。`{"slots": [{"name": ..., "provider": ..., "active": bool}], "current": {"name": ..., "provider": ...}}`。
+- `GET /api/terminal/slots`：エージェントスロット一覧と現在スロットを返す。`is_private` のスロットは一覧に出さず、履歴と選択でも、ないものとして扱う。`{"slots": [{"name": ..., "provider": ..., "active": bool}], "current": {"name": ..., "provider": ...}}`。
 - `GET /api/terminal/history?name=<name>&provider=<provider>`：指定スロットの会話履歴を返す。ARGOS間のリモートスロット切替時に使用する。
 - `GET /api/terminal/progress-audio/<SHA-256>.wav`：`progress`イベントが参照する短いWAVを返す。Bearer認証を必須とし、`Cache-Control: private, max-age=31536000, immutable`と内容ハッシュのETagを付ける。同じ文言と話者から同じ音声が生成された場合は同じURLになり、ブラウザごとの初回取得後は再送しない。サーバーは直近64音声だけをメモリ参照用に保持し、TTS合成結果自体は既存のディスクキャッシュを使う。
 - `POST /api/terminal/slots/next`：`ptt_cycle`がtrueの次のエージェントスロットへ巡回切替し、切替後の現在スロットを返す。全スロットがfalseの場合だけ全件を対象とする。端末のPTTダブルクリックに対応する。

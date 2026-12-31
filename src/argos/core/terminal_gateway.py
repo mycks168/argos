@@ -180,6 +180,11 @@ class TerminalGateway:
         request = TurnRequest(wav_bytes, text, want_audio, slot_name, slot_provider, is_wakeword_call=True)
         return self._services.turns.run(request)
 
+    def relay_turn(self, text: str, slot_name: str, slot_provider: str) -> Iterator[TurnEvent]:
+        """チャットなどから届いた相談を、指定したスロットに頼む。答えは文だけで返す。"""
+        request = TurnRequest(None, text, False, slot_name, slot_provider, can_use_tools=False, is_relayed=True)
+        return self._services.turns.run(request)
+
     def observe_turn(self, text: str, want_audio: bool, slot_name: str, slot_provider: str) -> Iterator[TurnEvent]:
         """端末に送信済みの回答を既存の履歴・読み上げ経路へ接続する。"""
         name = slot_name or self._parts.agent.current_name

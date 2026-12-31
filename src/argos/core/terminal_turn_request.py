@@ -31,6 +31,8 @@ class TurnRequest:
     is_wakeword_call: bool = False
     # ARGOS への話しかけなら True（高速振り分けで片付けてよい）。相手のエージェントを選んで送った発話なら False。
     can_use_tools: bool = True
+    # チャットなど、ARGOS の前にいない人からの相談なら True。本人確認の合言葉とみなさず、状態枠と画面の消灯にも触れない。
+    is_relayed: bool = False
 
 
 @dataclass(frozen=True)

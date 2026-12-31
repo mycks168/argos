@@ -204,6 +204,7 @@ class ArgosApp:
         self._dashboard_state.set_slots(
             [(slot.name, slot.provider, resolve_agent_slot_model(settings, slot)) for slot in settings.agent.slots]
         )
+        self._dashboard_state.hide_slots([(slot.name, slot.provider) for slot in settings.agent.slots if slot.is_private])
         self._dashboard_state.restore_histories(self._conversation_store.load_histories())
         self._agent_usage_monitor = AgentUsageMonitor(self._agent_usage, self._dashboard_state)
         self._device_status = DeviceStatusMonitor(self._dashboard_state)
