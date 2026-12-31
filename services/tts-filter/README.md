@@ -6,7 +6,8 @@ VOICEVOX などの TTS に渡す前に、技術文書・LLM応答・Markdown を
 
 - `README.md` のようなファイル名を読みやすく正規化
 - `LLM`, `API`, `URL`, `VOICEVOX`, `OpenClaw`, `Gitea`, `gitignore`, `image`, `JPEG`, `PNG`, `autossh`, `GPSD`, `Reminder`, `tmp`, `tmpfs`, `tmux`, `ttyd`, `service`, `uv`, `pytest`, `OFF`, `MCP`, `GPIO`, `iCloud`, `Wi-Fi` などの技術単語や状態表記を辞書で管理
-- `5タップ`, `誤変換`, `長押し`, `鳥羽`, `砂田橋` などの日本語単語や地名・人名も辞書で管理
+- `5タップ`, `誤変換`, `長押し`, `鳥羽` などの日本語単語も辞書で管理
+- 人の名前や近所の地名など、公開したくない読みは個人の辞書に分けて管理
 - path, version, date, time, URL, email を読み上げ向けに整形
 - テストや検証文脈の `通ってる` や `通る` など、文脈依存の読みは正規表現ルールで管理
 - YAML 辞書を API 経由で登録・変更・削除
@@ -20,6 +21,20 @@ VOICEVOX などの TTS に渡す前に、技術文書・LLM応答・Markdown を
 - `terms`: 日本語など、単語境界を使いにくい語の読み
 - `extensions`: 拡張子の読み
 - `phrase_rules`: 文脈依存の読みを補正する正規表現ルール
+
+### 個人の辞書
+
+人の名前や近所の地名のように公開したくない読みは、`~/.config/argos/tts-dictionary.yml` に書きます。書き方は共通の辞書と同じで、要る項目だけでかまいません。`acronyms` の語は大文字で書きます。
+
+```yaml
+terms:
+  花子: はなこ
+```
+
+- 同じ語が両方にあれば、個人の辞書の読みを使います。
+- 保存すれば、次の読み上げから反映されます。書き間違えて読めないときは、共通の辞書だけを使います。
+- `/dictionary` の API が読み書きするのは共通の辞書だけです。個人の辞書はファイルを直接編集します。
+- 場所を変えるときは、`.env` の `TTS_FILTER_PERSONAL_CONFIG` か、CLI の `--personal-config` で指定します。
 
 ## セットアップ
 

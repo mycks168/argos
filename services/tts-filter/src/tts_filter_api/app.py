@@ -9,10 +9,12 @@ from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException, status
 from pydantic import BaseModel, Field
 
-from tts_filter import delete_entry, load_config, normalize_for_tts, upsert_entry
+from tts_filter import delete_entry, load_config, upsert_entry
+from tts_filter.filter import PERSONAL_CONFIG_PATH
 
 load_dotenv()
 CONFIG_PATH = Path(os.getenv("TTS_FILTER_CONFIG", Path(__file__).resolve().parents[1] / "tts_filter" / "dictionary.yml"))
+PERSONAL_PATH = Path(os.getenv("TTS_FILTER_PERSONAL_CONFIG") or PERSONAL_CONFIG_PATH).expanduser()
 BEARER_TOKEN = os.getenv("TTS_FILTER_BEARER_TOKEN")
 
 app = FastAPI(title="tts-filter API", version="0.2.0")
@@ -65,7 +67,7 @@ def health() -> MessageResponse:
 def normalize(req: NormalizeRequest) -> NormalizeResponse:
     from tts_filter import TTSFilter
 
-    tts_filter = TTSFilter.from_yaml(CONFIG_PATH)
+    tts_filter = TTSFilter.from_yaml(CONFIG_PATH, PERSONAL_PATH)
     tts_filter.code_block_mode = req.code_block_mode
     tts_filter.ollama_model = req.ollama_model
     return NormalizeResponse(normalized=tts_filter.normalize(req.text))

@@ -4,13 +4,16 @@ import argparse
 import sys
 from pathlib import Path
 
-from .filter import TTSFilter, normalize_for_tts
+from .filter import PERSONAL_CONFIG_PATH, TTSFilter
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Normalize text for TTS")
     parser.add_argument("text", nargs="?", help="text to normalize; if omitted, read from stdin")
     parser.add_argument("--config", type=Path, default=None, help="path to dictionary yaml")
+    parser.add_argument(
+        "--personal-config", type=Path, default=PERSONAL_CONFIG_PATH.expanduser(), help="path to personal dictionary yaml"
+    )
     parser.add_argument(
         "--code-block-mode",
         choices=["skip", "meta", "first-line", "rule", "ollama-summary", "literal"],
@@ -32,7 +35,7 @@ def main() -> int:
     if not source_text:
         parser.error("text argument or stdin is required")
 
-    tts_filter = TTSFilter.from_yaml(args.config)
+    tts_filter = TTSFilter.from_yaml(args.config, args.personal_config)
     tts_filter.code_block_mode = args.code_block_mode
     tts_filter.ollama_model = args.ollama_model
     print(tts_filter.normalize(source_text))
