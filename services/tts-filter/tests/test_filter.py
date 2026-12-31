@@ -175,6 +175,25 @@ def test_code_block_literal_mode():
     assert "リードミー エムディー" in got
 
 
+def test_personal_dictionary_overrides_shared_one(tmp_path: Path) -> None:
+    """個人の辞書の語を足し、同じ語は個人の読みを使い、ルールは個人のものを先に当てる。"""
+    personal = tmp_path / "personal.yml"
+    personal.write_text(
+        "terms: {花子: はなこ, 鳥羽: とりば}\nphrase_rules: [{pattern: テスト中, replacement: ためし中}]\n", encoding="utf-8"
+    )
+    tts_filter = TTSFilter.from_yaml(None, personal)
+    assert tts_filter.normalize("花子と鳥羽でテスト中。長押し") == "はなこととりばでためし中。ながおし"
+
+
+@pytest.mark.parametrize("text", ["terms: [", "ただの文"])
+def test_broken_personal_dictionary_is_ignored(tmp_path: Path, text: str, caplog: pytest.LogCaptureFixture) -> None:
+    """個人の辞書を書き間違えても、共通の辞書で読み上げを続ける。"""
+    personal = tmp_path / "personal.yml"
+    personal.write_text(text, encoding="utf-8")
+    assert TTSFilter.from_yaml(None, personal).normalize("長押し") == "ながおし"
+    assert "共通の辞書だけ" in caplog.text
+
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
@@ -182,8 +201,6 @@ def test_code_block_literal_mode():
         ("iCloudに保存", "アイクラウドに保存"),
         ("Wi-FiとWiFiとwifi", "ワイファイとワイファイとワイファイ"),
         ("ボタンを長押しする", "ボタンをながおしする"),
-        ("砂田橋に行く", "すなだばしに行く"),
-        ("幸範さん", "ゆきのりさん"),
     ],
 )
 def test_reading_corrections_are_read_from_dictionary(text: str, expected: str) -> None:

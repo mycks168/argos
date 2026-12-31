@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import re
 import subprocess
 from dataclasses import dataclass, field
@@ -93,6 +94,11 @@ SNAKE_KEBAB_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9]*(?:[_-][A-Za-z0-9]+)+\b")
 CAMEL_RE = re.compile(r"\b[a-z]+(?:[A-Z][a-z0-9]+)+\b")
 UPPER_ACRONYM_RE = re.compile(r"\b[A-Z]{2,}(?:s)?\b", re.ASCII)
 
+# 名前や地名など、公開するリポジトリに入れない読みの置き場所
+PERSONAL_CONFIG_PATH = Path("~/.config/argos/tts-dictionary.yml")
+
+log = logging.getLogger(__name__)
+
 MARKDOWN_HEADING_RE = re.compile(r"^#{1,6}\s+", re.MULTILINE)
 MARKDOWN_LIST_RE = re.compile(r"^\s*[-*+]\s+", re.MULTILINE)
 MARKDOWN_ORDERED_LIST_RE = re.compile(r"^\s*\d+\.\s+", re.MULTILINE)
@@ -108,8 +114,40 @@ def load_config(path: str | Path | None = None) -> dict[str, object]:
     config_path = Path(path) if path else _default_config_path()
     if not config_path.exists():
         save_config(DEFAULT_CONFIG, config_path)
+    return _read_config(config_path)
+
+
+def load_merged_config(path: str | Path | None, personal_path: str | Path | None) -> dict[str, object]:
+    """共通の辞書に、個人の辞書を重ねて返す。同じ語は個人の読みを使う。
+
+    個人の辞書はなくてもよい。書き間違えても読み上げ全体を止めないよう、読めなければ共通の辞書だけを使う。
+    """
+    config = load_config(path)
+    if personal_path is None or not Path(personal_path).exists():
+        return config
+    try:
+        personal = _read_config(Path(personal_path))
+    except (OSError, ValueError, yaml.YAMLError) as failure:
+        log.warning("個人の辞書を読めないので、共通の辞書だけを使います（%s）: %s", personal_path, failure)
+        return config
+    return {name: _overlay(bucket, personal[name]) for name, bucket in config.items()}
+
+
+def _overlay(shared: object, personal: object) -> object:
+    """辞書は個人の読みで上書きし、正規表現ルールは個人のものから先に当てる。"""
+    if isinstance(shared, dict) and isinstance(personal, dict):
+        return {**shared, **personal}
+    if isinstance(shared, list) and isinstance(personal, list):
+        return [*personal, *shared]
+    return shared
+
+
+def _read_config(config_path: Path) -> dict[str, object]:
+    """YAMLの辞書を読み、項目ごとの形をそろえる。"""
     with config_path.open("r", encoding="utf-8") as fh:
         data = yaml.safe_load(fh) or {}
+    if not isinstance(data, dict):
+        raise ValueError("辞書は「項目: 値」の形で書いてください")
     return {
         "acronyms": _normalize_config_bucket(data.get("acronyms", {})),
         "terms": _normalize_config_bucket(data.get("terms", {})),
@@ -206,8 +244,9 @@ class TTSFilter:
                 continue
 
     @classmethod
-    def from_yaml(cls, path: str | Path | None = None) -> "TTSFilter":
-        config = load_config(path)
+    def from_yaml(cls, path: str | Path | None = None, personal_path: str | Path | None = None) -> "TTSFilter":
+        """辞書のYAMLから作る。personal_path を渡すと、その辞書の読みを優先する。"""
+        config = load_merged_config(path, personal_path)
         return cls(
             acronyms=config["acronyms"],  # type: ignore[arg-type]
             terms=config["terms"],  # type: ignore[arg-type]
