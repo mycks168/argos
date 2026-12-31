@@ -126,6 +126,20 @@ class DashboardState:
                 self._roster.set_model(key, slot[2] if len(slot) > 2 else "")
             self._publish_locked()
 
+    def hide_slots(self, slots: list[tuple[str, str]]) -> None:
+        """名前と provider で指定したスロットを、画面にも応答完了の知らせにも出さないようにする。"""
+        with self._lock:
+            for name, provider in slots:
+                self._roster.hide(self._ensure_slot_locked(name, provider))
+            self._publish_locked()
+
+    def notify_response(self, name: str, provider: str, title: str, text: str) -> None:
+        """スロットの応答が終わったことを通知欄に出す。非公開のスロットの分は出さない。"""
+        with self._lock:
+            is_private = self._roster.is_private(runtime_slot_key(name, provider))
+        if not is_private:
+            self.add_notification(f"{name} {title}", text, source="ARGOS")
+
     def set_conversation_memory_enabled(self, enabled: bool) -> None:
         """会話引き継ぎ操作の利用可否を表示状態へ設定する。"""
         with self._lock:
@@ -137,6 +151,11 @@ class DashboardState:
         with self._lock:
             self._roster.set_busy(self._ensure_slot_locked(name, provider), busy)
             self._publish_locked()
+
+    def is_slot_busy(self, name: str, provider: str) -> bool:
+        """スロットが応答を作っている途中かを返す。"""
+        with self._lock:
+            return self._roster.is_busy(runtime_slot_key(name, provider))
 
     def has_unread_slot(self, name: str) -> bool:
         """指定した名前のスロットに、未読の応答があるか返す。"""

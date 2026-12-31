@@ -88,7 +88,7 @@ def test_turn_reports_busy_runner_slot(monkeypatch):
 
     events = _run(app, text="質問", want_audio=False)
 
-    assert events[-1] == {"event": "error", "message": "前の応答がまだ処理中です"}
+    assert events[-1] == {"event": "error", "message": "前の応答がまだ処理中です", "code": "busy"}
 
 
 def test_text_turn_skips_empty_deltas(monkeypatch):

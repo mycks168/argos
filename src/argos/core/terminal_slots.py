@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from argos.config.agent_slot import runtime_slot_key
 from argos.config.settings import Settings, resolve_agent_slot_model
 from argos.core.slot_announcer import SlotAnnouncer
-from argos.core.slot_lookup import previous_cycle_slot, slot_model, usage_provider
+from argos.core.slot_lookup import find_slot, previous_cycle_slot, public_slots, slot_model, usage_provider
 from argos.core.speech_controller import SpeechController
 from argos.core.status_controller import StatusController
 from argos.core.terminal_stream_turn import TurnEvent
@@ -72,7 +72,7 @@ class TerminalSlots:
                 "usage_provider": usage_provider(settings, slot.name, slot.provider),
                 "active": slot.name == current_name and slot.provider == current_provider,
             }
-            for slot in settings.agent.slots
+            for slot in public_slots(settings)
         ]
         current = {
             "name": current_name,
@@ -107,6 +107,9 @@ class TerminalSlots:
 
     def select_slot(self, name: str, provider: str, *, leaves_unread: bool = False) -> TurnEvent:
         """端末操作で指定されたエージェントスロットへ切り替える。"""
+        slot = find_slot(self._parts.settings, name.strip(), provider.strip())
+        if slot is not None and slot.is_private:
+            raise ValueError(f"エージェントスロットが見つかりません: {name} ({provider})")
         selected = self._parts.agent.select_slot(name.strip(), provider.strip())
         self._parts.status.invalidate()
         self._complete_switch(leaves_unread=leaves_unread)
@@ -124,8 +127,8 @@ class TerminalSlots:
 
     def slot_history(self, name: str, provider: str) -> TurnEvent:
         """Argos間同期向けに指定スロットの会話履歴を返す。"""
-        known = any(slot.name == name and slot.provider == provider for slot in self._parts.settings.agent.slots)
-        if not known:
+        slot = find_slot(self._parts.settings, name, provider)
+        if slot is None or slot.is_private:
             raise ValueError(f"エージェントスロットが見つかりません: {name} ({provider})")
         return {"messages": self._parts.dashboard.slot_messages(name, provider)}
 

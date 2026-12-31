@@ -87,6 +87,9 @@ class TerminalGateway(StreamTurnFactory, Protocol):
     ) -> Iterator[TurnEvent]:
         """「アルゴス」と呼ばれて始まった発話を、呼びかけを確かめてから送信する。slot は (name, provider)。"""
 
+    def relay_turn(self, text: str, slot_name: str, slot_provider: str) -> Iterator[TurnEvent]:
+        """チャットなどから届いた相談を、指定したスロットに頼む。"""
+
     def observe_turn(self, text: str, want_audio: bool, slot_name: str, slot_provider: str) -> Iterator[TurnEvent]:
         """送信済み入力の回答を取得する。"""
 

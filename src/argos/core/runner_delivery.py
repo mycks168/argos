@@ -140,8 +140,8 @@ class RunnerResultDelivery:
             dashboard.add_message_to_slot(job.slot_name, job.provider, "assistant", job.result)
         if not self._ports.is_current_slot_key(job.slot_key):
             dashboard.set_slot_unread(job.slot_name, job.provider, True)
-        dashboard.add_notification(
-            f"{job.slot_name} 端末応答完了", "端末へ返せなかった応答を会話履歴に反映しました。", source="ARGOS"
+        dashboard.notify_response(
+            job.slot_name, job.provider, "端末応答完了", "端末へ返せなかった応答を会話履歴に反映しました。"
         )
         log.info("Terminal向け未配信応答を画面だけへ反映しました: job_id=%s", job.job_id)
         self._ports.save_history()
@@ -155,8 +155,8 @@ class RunnerResultDelivery:
             self._ports.start_pending_response()
         else:
             dashboard.set_slot_unread(job.slot_name, job.provider, True)
-        dashboard.add_notification(
-            f"{job.slot_name} 応答完了", "Runnerで完了した応答を会話履歴に反映しました。", source="ARGOS"
+        dashboard.notify_response(
+            job.slot_name, job.provider, "応答完了", "Runnerで完了した応答を会話履歴に反映しました。"
         )
         self._ports.save_history()
         log.info(
@@ -176,7 +176,7 @@ class RunnerResultDelivery:
             message = {"id": message_id, "role": "assistant", "text": job.result, "streaming": False, "created_at": ""}
             dashboard.merge_slot_messages(job.slot_name, job.provider, [message])
             dashboard.set_slot_unread(job.slot_name, job.provider, not self._ports.is_current_slot_key(job.slot_key))
-            dashboard.add_notification(f"{job.slot_name} 後続応答完了", "後から届いた回答を回収しました。", source="ARGOS")
+            dashboard.notify_response(job.slot_name, job.provider, "後続応答完了", "後から届いた回答を回収しました。")
             if job.response_target == "background_local":
                 self._ports.pending.append(job.slot_key, job.result)
         # 保存に失敗したら例外のまま返し、配信済みにせず次の回収で保存し直す。

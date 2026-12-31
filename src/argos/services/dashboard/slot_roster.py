@@ -19,10 +19,19 @@ class SlotRoster:
         """スロットのない状態から始める。"""
         self._slots: dict[str, SlotInfo] = {}
         self._order: list[str] = []
+        self._private_keys: set[str] = set()
 
     def items(self) -> list[SlotInfo]:
-        """スロットの写しを、登録した順に返す。"""
-        return deepcopy([self._slots[key] for key in self._order])
+        """画面に出すスロットの写しを、登録した順に返す。"""
+        return deepcopy([self._slots[key] for key in self._order if key not in self._private_keys])
+
+    def hide(self, key: str) -> None:
+        """登録済みのスロットを、画面に出さない非公開のものにする。"""
+        self._private_keys.add(key)
+
+    def is_private(self, key: str) -> bool:
+        """画面に出さないスロットかを返す。"""
+        return key in self._private_keys
 
     def contains(self, key: str) -> bool:
         """そのキーのスロットが登録されているかを返す。"""
@@ -31,6 +40,10 @@ class SlotRoster:
     def has_unread(self, name: str) -> bool:
         """指定した名前のスロットに、未読の返事があるかを返す。"""
         return any(slot["name"] == name and slot["unread"] for slot in self._slots.values())
+
+    def is_busy(self, key: str) -> bool:
+        """そのキーのスロットが処理中かを返す。"""
+        return key in self._slots and self._slots[key]["busy"]
 
     def ensure(self, name: str, provider: str, *, current_key: str) -> str:
         """スロットがなければ登録し、そのキーを返す。今のスロットなら、選ばれている印を付ける。"""

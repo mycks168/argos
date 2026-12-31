@@ -1,0 +1,26 @@
+# 高速振り分け（argos.router）とエージェントの argos-tool が使うツール定義。
+# 書き方は docs/basic_design.md の「ツール置き場」を参照。保存すれば再起動なしで反映される。
+tools:
+  - name: chat_send
+    description: 家族などの相手へ、チャットでメッセージを送る。送る相手と伝える内容の両方が発話にあるときだけ使う
+    params:
+      destination:
+        type: enum
+        choices_from:
+          command: ["{python}", "{skill_dir}/scripts/send_message.py", "--list"]
+        description: 発話にある送り先の名前
+      text:
+        type: string
+        max_length: 200
+        description: 相手に伝える内容だけ。「〜って」「〜と」や、送り先と「通知して」は含めない（例 ご飯だよ）
+    command: ["{python}", "{skill_dir}/scripts/send_message.py", "--destination={destination}", "--text={text}"]
+    safety: display
+    reply: "{stdout}"
+    # 送ったら取り消せないので、「内容 って 相手 に 伝えて」の形で、頼む言い方で終わるものに限る。
+    # 直前の話を指すもの（「それ送って」）、あとで知らせる頼み、ナビなどへ送る頼みは、エージェントに任せる
+    only_when:
+      - '^(?!.*(それ|これ|あれ|さっき|今の|たら|ナビ|地図|マップ|slack|スラック|リマインド))'
+      - '(って|と|を).*に|に.*(って|と|を)'
+      - '(通知|連絡)(して|お願い)|(知らせ|伝え|送っ)て'
+      - '(て|お願い)(ください|くれる|もらえる|ほしい|欲しい|おいて|ね|よ)?[。！!？?、\s]*$'
+    examples: [ご飯だよって家族に通知して, 遅れるって家族に伝えて, 家族にお風呂沸いたよと送って]

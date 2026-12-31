@@ -149,3 +149,11 @@ def test_bundled_slot_tools_accept_only_switching_words(text, name):
     specs = {spec.name: spec for spec in load_file(Path(__file__).parents[1] / "skills/argos-slot/router.yaml")}
     accepted = {spec.name for spec in specs.values() if spec.is_candidate_for(text)}
     assert name in accepted if name else not accepted
+
+
+def test_private_items_are_not_choices(tmp_path):
+    """非公開の要素は、選択肢に出さない。"""
+    _write(tmp_path, "tools/router.yaml", _tool("{config: 'agent.slots[].name'}"))
+    slots = [{"name": "家"}, {"name": "花子", "is_private": True}]
+    registry = ToolRegistry((tmp_path,), choices=DynamicChoices(lambda: {"agent": {"slots": slots}}))
+    assert _choices(registry) == ("家",)

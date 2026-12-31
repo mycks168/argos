@@ -11,6 +11,11 @@ def find_slot(settings: Settings, name: str, provider: str) -> AgentSlot | None:
     return next((slot for slot in settings.agent.slots if slot.name == name and slot.provider == provider), None)
 
 
+def public_slots(settings: Settings) -> list[AgentSlot]:
+    """画面と声に出してよいスロットを、設定の順に返す。"""
+    return [slot for slot in settings.agent.slots if not slot.is_private]
+
+
 def slot_model(settings: Settings, name: str, provider: str) -> str:
     """スロットで表示・実行するモデル名を返す。スロットが無ければ空文字。"""
     slot = find_slot(settings, name, provider)
@@ -29,7 +34,7 @@ def usage_provider(settings: Settings, name: str, provider: str) -> str:
 
 def previous_cycle_slot(settings: Settings, name: str, provider: str) -> AgentSlot | None:
     """PTT巡回対象のうち、指定スロットの前の会話スロットを返す。スロットがなければNone。"""
-    candidates = [slot for slot in settings.agent.slots if slot.ptt_cycle] or list(settings.agent.slots)
+    candidates = [slot for slot in public_slots(settings) if slot.ptt_cycle] or public_slots(settings)
     if not candidates:
         return None
     current_index = next(
