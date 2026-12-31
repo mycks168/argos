@@ -21,7 +21,9 @@ def test_reads_valid_config_and_secrets(config_directory: Path) -> None:
 @pytest.mark.parametrize(
     ("before", "after", "reason"),
     [
-        ("name: 花子", "name: 家族", "宛先とメンバーの名前が重複"),
+        ("name: 花子", "name: 家族", "宛先とメンバーの名前・呼び方が重複"),
+        ("aliases: [お母さん]", "aliases: [家族]", "名前・呼び方が重複"),
+        ("aliases: [お母さん]", "aliases: [花子]", "名前・呼び方が重複"),
         ("bot: home", "bot: none", "bots にないボット"),
         ('"100"', "100", "channel_id"),
         ("type: discord, token_env", "type: slack, token_env", "type"),

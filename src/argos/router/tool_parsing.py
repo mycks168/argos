@@ -9,6 +9,7 @@ from pathlib import Path
 import yaml
 
 from argos.router.tool_spec import (
+    CHOICE_PLACEHOLDER,
     DEFAULT_SAFETY,
     DEFAULT_TIMEOUT_SECONDS,
     MAX_EXAMPLES,
@@ -63,6 +64,22 @@ def _parse_choices_source(name: str, raw: object) -> ChoicesSource | None:
     return ChoicesSource(command=command, refresh_seconds=float(refresh))
 
 
+def _parse_spoken_as(name: str, raw: dict[object, object]) -> str:
+    """選択肢を発話に出てきたものに限る正規表現（spoken_as）を検証する。書いていなければ空。"""
+    pattern = raw.get("spoken_as", "")
+    if pattern == "":
+        return ""
+    if raw.get("type") != "enum" or not raw.get("required", True):
+        raise ToolError(f"引数 {name} の spoken_as は、必須の enum でだけ使えます")
+    if not isinstance(pattern, str) or CHOICE_PLACEHOLDER not in pattern:
+        raise ToolError(f"引数 {name} の spoken_as には {CHOICE_PLACEHOLDER} が必要です")
+    try:
+        re.compile(pattern.replace(CHOICE_PLACEHOLDER, "x"))
+    except re.error as exc:
+        raise ToolError(f"引数 {name} の spoken_as の正規表現が正しくありません: {pattern}（{exc}）") from exc
+    return pattern
+
+
 def _parse_param(name: str, raw: object) -> ToolParam:
     """引数1つ分の定義を検証する。"""
     if not TOOL_NAME_PATTERN.match(name) or name in RESERVED_PLACEHOLDERS:
@@ -92,6 +109,7 @@ def _parse_param(name: str, raw: object) -> ToolParam:
         required=bool(raw.get("required", True)),
         choices=choices,
         choices_from=choices_from,
+        spoken_as=_parse_spoken_as(name, raw),
         max_length=max_length,
         minimum=minimum,
         maximum=maximum,

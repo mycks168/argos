@@ -21,7 +21,7 @@ bots:
 destinations:
   - {name: 家族, bot: home, channel_id: "100"}
 members:
-  - {name: 花子, accounts: [{type: discord, user_id: "200"}], message_bot: home}
+  - {name: 花子, aliases: [お母さん], accounts: [{type: discord, user_id: "200"}], message_bot: home}
 """
 # 家のボット（番号 1）が家族のチャンネル（100）を読み、花子（200）の相談に答える設定。
 RECEIVING_CONFIG_TEXT = """

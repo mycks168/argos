@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 
 import pytest
@@ -128,10 +129,56 @@ def test_only_when_limits_candidates(tmp_path):
     """only_when は、すべての条件に合う発話だけを候補にする。書かなければ条件なし。"""
     body = "tools: [{name: a, description: x, command: [a], reply: x, only_when: ['スロット|agent', '次|前']}]"
     spec = load_file(_write(tmp_path, "tools/router.yaml", body))[0]
-    assert spec.is_candidate_for("次のスロット") and spec.is_candidate_for("次のAgent")
-    assert not spec.is_candidate_for("次に進めて")
+    assert spec.for_utterance("次のスロット") and spec.for_utterance("次のAgent")
+    assert spec.for_utterance("次に進めて") is None
     with pytest.raises(ToolError, match="正規表現"):
         load_file(_write(tmp_path, "tools/router.yaml", body.replace("次|前", "(次")))
+
+
+SPOKEN_TOOL = (
+    "tools: [{name: a, description: x, command: [a], reply: x, "
+    "params: {who: {type: enum, choices: [花子, 'A.B'], spoken_as: '{choice}に'}}}]"
+)
+
+
+def test_spoken_as_offers_only_choices_in_the_utterance(tmp_path):
+    """spoken_as を書いた引数は、発話に出てきた選択肢だけを選ばせる。1つもなければ候補にしない。"""
+    spec = load_file(_write(tmp_path, "tools/router.yaml", SPOKEN_TOOL))[0]
+    narrowed = spec.for_utterance("花子にご飯だよって伝えて")
+    assert narrowed is not None and narrowed.params[0].choices == ("花子",)
+    assert spec.params[0].choices == ("花子", "A.B")  # エージェントが使う定義は変えない
+    assert spec.for_utterance("花粉にご飯だよって伝えて") is None
+    assert spec.for_utterance("AxBに伝えて") is None  # 選択肢の記号は、正規表現として扱わない
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "message"),
+    [
+        ("'{choice}に'", "'に'", "が必要です"), ("'{choice}に'", "1", "が必要です"), ("'{choice}に'", "'({choice}'", "正規表現"),
+        ("type: enum,", "type: enum, required: false,", "必須の enum"),
+        ("type: enum, choices: [花子, 'A.B']", "type: string", "必須の enum"),
+    ],
+)
+def test_invalid_spoken_as(tmp_path, before, after, message):
+    """spoken_as の書き間違いは断る。"""
+    with pytest.raises(ToolError, match=message):
+        load_file(_write(tmp_path, "tools/router.yaml", SPOKEN_TOOL.replace(before, after)))
+
+
+@pytest.mark.parametrize(
+    ("text", "names"),
+    [
+        ("太郎にご飯だよって伝えて", ("太郎",)), ("お母さんに遅れるって送って", ("お母さん",)),
+        ("太郎くんにお母さんが呼んでるって伝えて", ("太郎",)), ("ご飯だよって家族に通知して", ("家族",)),
+        ("次郎にご飯だよって伝えて", ()), ("慎太郎にご飯だよって伝えて", ()), ("太郎が帰るって次郎に伝えて", ()),
+    ],
+)
+def test_bundled_chat_tool_offers_only_spoken_destinations(text, names):
+    """同梱のチャット送信は、「〜に」と言われた宛先だけを選ばせる。登録のない名前なら候補にしない。"""
+    spec = load_file(Path(__file__).parents[1] / "skills/chat-message/router.yaml")[0]
+    destination = dataclasses.replace(spec.params[0], choices=("家族", "太郎", "お母さん"))
+    narrowed = dataclasses.replace(spec, params=(destination, *spec.params[1:])).for_utterance(text)
+    assert (narrowed.params[0].choices if narrowed else ()) == names
 
 
 @pytest.mark.parametrize(
@@ -147,7 +194,7 @@ def test_only_when_limits_candidates(tmp_path):
 def test_bundled_slot_tools_accept_only_switching_words(text, name):
     """同梱のスロット切り替えは、切り替えを頼む言い方だけを候補にする。"""
     specs = {spec.name: spec for spec in load_file(Path(__file__).parents[1] / "skills/argos-slot/router.yaml")}
-    accepted = {spec.name for spec in specs.values() if spec.is_candidate_for(text)}
+    accepted = {spec.name for spec in specs.values() if spec.for_utterance(text)}
     assert name in accepted if name else not accepted
 
 

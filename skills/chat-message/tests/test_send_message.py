@@ -58,6 +58,13 @@ def test_sends_and_repeats_what_was_sent(bridge: FakeBridge, capsys: pytest.Capt
     assert json.loads(request.data) == {"destination": "家族", "text": "ご飯だよ"}
 
 
+def test_answers_with_registered_name(bridge: FakeBridge, capsys: pytest.CaptureFixture[str]) -> None:
+    """呼び方で頼まれても、登録した名前で答える。"""
+    bridge.answer = {"destination": "花子", "message_id": "1"}
+    assert send_message.main(["--destination=お母さん", "--text=ご飯だよ"]) == 0
+    assert capsys.readouterr().out == "花子に「ご飯だよ」と送ったよ。\n"
+
+
 def test_lists_destinations(bridge: FakeBridge, capsys: pytest.CaptureFixture[str]) -> None:
     """宛先を1行に1つ出す。"""
     assert send_message.main(["--list"]) == 0

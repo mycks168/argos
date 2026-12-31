@@ -72,9 +72,10 @@ class Account(_Section):
 
 
 class Member(_Section):
-    """個人への宛先になる人。message_bot がダイレクトメッセージを送る。"""
+    """個人への宛先になる人。message_bot がダイレクトメッセージを送る。aliases は、name のほかに宛先として使える呼び方。"""
 
     name: Name
+    aliases: tuple[Name, ...] = ()
     accounts: tuple[Account, ...] = Field(min_length=1)
     message_bot: Name
 
@@ -129,8 +130,8 @@ class BridgeConfig(_Section):
         """名前とトークンの重複と、ないボットへの参照をはじく。"""
         _reject_duplicates("ボットの名前", (bot.name for bot in self.bots))
         _reject_duplicates("ボットの token_env", (bot.token_env for bot in self.bots))
-        destination_names = [item.name for item in self.destinations] + [member.name for member in self.members]
-        _reject_duplicates("宛先とメンバーの名前", destination_names)
+        called_names = [name for member in self.members for name in (member.name, *member.aliases)]
+        _reject_duplicates("宛先とメンバーの名前・呼び方", [*(item.name for item in self.destinations), *called_names])
         used_bots = {item.bot for item in self.destinations} | {member.message_bot for member in self.members}
         if missing := sorted(used_bots - {bot.name for bot in self.bots}):
             raise ValueError(f"bots にないボットを指定しています: {', '.join(missing)}")

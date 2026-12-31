@@ -177,8 +177,8 @@ class FastRouter:
         except EmbeddingError as exc:
             log.warning("ツールの候補を絞れないため、エージェントへ渡します: %s", exc)
             raise _NoRouteError(exc.reason) from exc
-        # 索引は全部のツールで作るので、発話ごとの条件（only_when）は検索のあとで当てはめる。
-        candidates = {name: tools[name] for name in names if tools[name].is_candidate_for(text)}
+        # 索引は全部のツールで作るので、発話ごとの条件（only_when・spoken_as）は検索のあとで当てはめる。
+        candidates = {name: spec for name in names if (spec := tools[name].for_utterance(text)) is not None}
         if not candidates:
             raise _NoRouteError("no_candidates")
         return candidates

@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import sys
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from argos.value_types.json_types import JsonObject
@@ -36,6 +36,10 @@ DEFAULT_TIMEOUT_SECONDS = 15.0
 
 # コマンドの中で使える置き換え。引数の名前と重ならないよう予約する。
 RESERVED_PLACEHOLDERS = ("python", "skill_dir", "argos_root")
+
+
+# spoken_as の中で、選択肢の1つに置き換える場所。
+CHOICE_PLACEHOLDER = "{choice}"
 
 
 PLACEHOLDER_PATTERN = re.compile(r"\{([a-z_][a-z0-9_]*)\}")
@@ -70,6 +74,8 @@ class ToolParam:
     choices: tuple[str, ...] = ()
     # 選択肢を定義に書かず、使うときに取り出す場合の取り出し元。取り出した値は choices に入る。
     choices_from: ChoicesSource | None = None
+    # 高速振り分けで選ばせる選択肢を、発話に出てきたものに限る正規表現（空なら限らない）。{choice} に選択肢が入る。
+    spoken_as: str = ""
     max_length: int = 40
     minimum: int | None = None
     maximum: int | None = None
@@ -101,6 +107,20 @@ class ToolParam:
         if any(ord(ch) < 32 for ch in text):
             raise ToolError(f"{self.name} に制御文字は使えません")
         return text
+
+    def for_utterance(self, text: str) -> ToolParam:
+        """選択肢を、発話に出てきたものだけにして返す。
+
+        LLM は、一覧にない名前を聞くと似た名前を選ぶことがある。取り違えると困る引数では、選ぶ前に外しておく。
+        """
+        if not self.spoken_as:
+            return self
+        spoken = tuple(choice for choice in self.choices if re.search(self.spoken_pattern(choice), text, re.IGNORECASE))
+        return replace(self, choices=spoken)
+
+    def spoken_pattern(self, choice: str) -> str:
+        """選択肢1つが発話に出てきたかを見る正規表現を返す。"""
+        return self.spoken_as.replace(CHOICE_PLACEHOLDER, re.escape(choice))
 
     def json_schema(self) -> JsonObject:
         """LLM の tools API に渡す JSON Schema を返す。"""
@@ -151,9 +171,14 @@ class ToolSpec:
         """選択肢を取り出す引数に、すべて選択肢が入っているか。まだなら、値を選ばせることができない。"""
         return all(param.choices for param in self.params if param.choices_from is not None)
 
-    def is_candidate_for(self, text: str) -> bool:
-        """発話が only_when の条件をすべて満たし、高速振り分けの候補にしてよいかを返す。"""
-        return all(re.search(pattern, text, re.IGNORECASE) for pattern in self.only_when)
+    def for_utterance(self, text: str) -> ToolSpec | None:
+        """高速振り分けの候補として、発話に合う選択肢だけを持つ定義を返す。候補にしてはいけなければ None。"""
+        if not all(re.search(pattern, text, re.IGNORECASE) for pattern in self.only_when):
+            return None
+        params = tuple(param.for_utterance(text) for param in self.params)
+        if any(param.spoken_as and not param.choices for param in params):
+            return None
+        return replace(self, params=params)
 
     def working_directory(self, values: dict[str, str]) -> str:
         """コマンドを動かすフォルダを返す。指定がなければ、定義ファイルのあるフォルダ。"""

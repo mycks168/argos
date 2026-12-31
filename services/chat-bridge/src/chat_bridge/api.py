@@ -58,27 +58,27 @@ async def _health(_request: web.Request) -> web.Response:
 
 
 async def _list_destinations(request: web.Request) -> web.Response:
-    """選べる宛先の名前を返す。"""
+    """選べる宛先の名前と呼び方を返す。"""
     return web.json_response({"destinations": request.app[SENDER_KEY].destination_names()})
 
 
 async def _send_message(request: web.Request) -> web.Response:
-    """宛先へ投稿し、投稿の番号を返す。"""
+    """宛先へ投稿し、送った宛先の名前と投稿の番号を返す。"""
     try:
         message = MessageRequest.model_validate_json(await request.read())
     except ValidationError as failure:
         fields = ", ".join(sorted({str(error["loc"][0]) if error["loc"] else "本文" for error in failure.errors()}))
         return _error(HTTPStatus.BAD_REQUEST, f"入力が不正です: {fields}")
     try:
-        message_id = await request.app[SENDER_KEY].send(message.destination, message.text)
+        sent = await request.app[SENDER_KEY].send(message.destination, message.text)
     except UnknownDestinationError as failure:
         return _error(HTTPStatus.NOT_FOUND, str(failure))
     except ChatError as failure:
         log.warning("投稿に失敗しました: 宛先=%s: %s", message.destination, failure, exc_info=failure.__cause__)
         is_unknown = isinstance(failure, ChatTimeoutError)
         return _error(HTTPStatus.GATEWAY_TIMEOUT if is_unknown else HTTPStatus.BAD_GATEWAY, str(failure))
-    log.info("投稿しました: 宛先=%s 番号=%s", message.destination, message_id)
-    return web.json_response({"destination": message.destination, "message_id": message_id})
+    log.info("投稿しました: 宛先=%s 番号=%s", sent.destination, sent.message_id)
+    return web.json_response({"destination": sent.destination, "message_id": sent.message_id})
 
 
 def _error(status: HTTPStatus, message: str) -> web.Response:

@@ -49,21 +49,26 @@ def _call(directory: Path, connector: FakeConnector, call: Call) -> tuple[int, d
 
 
 @pytest.mark.parametrize(
-    ("destination", "target"), [("家族", SendTarget("channel", "100")), ("花子", SendTarget("user", "200"))]
+    ("destination", "name", "target"),
+    [
+        ("家族", "家族", SendTarget("channel", "100")),
+        ("花子", "花子", SendTarget("user", "200")),
+        ("お母さん", "花子", SendTarget("user", "200")),
+    ],
 )
 def test_sends_to_channel_and_member(
-    config_directory: Path, connector: FakeConnector, destination: str, target: SendTarget
+    config_directory: Path, connector: FakeConnector, destination: str, name: str, target: SendTarget
 ) -> None:
-    """宛先の名前から、チャンネルか個人へ投稿する。"""
+    """宛先の名前か呼び方から、チャンネルか個人へ投稿し、設定の名前を返す。"""
     status, answer = _call(config_directory, connector, _message(destination, " ご飯だよ "))
-    assert (status, answer) == (200, {"destination": destination, "message_id": "300"})
+    assert (status, answer) == (200, {"destination": name, "message_id": "300"})
     assert connector.sent == [(target, "ご飯だよ")]
 
 
 def test_lists_destinations_in_config_order(config_directory: Path, connector: FakeConnector) -> None:
-    """宛先とメンバーの名前を返す。"""
+    """宛先とメンバーの名前と、呼び方を返す。"""
     answer = _call(config_directory, connector, Call("/v1/destinations"))
-    assert answer == (200, {"destinations": ["家族", "花子"]})
+    assert answer == (200, {"destinations": ["家族", "花子", "お母さん"]})
 
 
 @pytest.mark.parametrize("headers", [{}, {"Authorization": "Bearer 違う".encode().decode("latin-1")}])

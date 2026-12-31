@@ -8,6 +8,9 @@ tools:
         type: enum
         choices_from:
           command: ["{python}", "{skill_dir}/scripts/send_message.py", "--list"]
+        # 登録のない名前を、似た名前の人に送らないよう、「花子に」のように発話に出てきた宛先だけを選ばせる。
+        # 前が漢字なら、別の名前の一部かもしれない（「慎太郎」の「太郎」）ので外す
+        spoken_as: '(?<![一-龠々]){choice}(さん|ちゃん|くん|君)?[にへ]'
         description: 発話にある送り先の名前
       text:
         type: string

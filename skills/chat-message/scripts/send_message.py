@@ -77,15 +77,16 @@ def _refused_message(failure: urllib.error.HTTPError) -> str:
 
 
 def list_destinations(endpoint: BridgeEndpoint) -> list[str]:
-    """選べる宛先の名前を返す。"""
+    """選べる宛先の名前と呼び方を返す。"""
     names = _call(endpoint, "/v1/destinations").get("destinations")
     return [str(name) for name in names] if isinstance(names, list) else []
 
 
 def send(endpoint: BridgeEndpoint, destination: str, text: str) -> str:
     """宛先へ送り、読み上げる文を返す。"""
-    _call(endpoint, "/v1/messages", {"destination": destination, "text": text})
-    return f"{destination}に「{text}」と送ったよ。"
+    sent = _call(endpoint, "/v1/messages", {"destination": destination, "text": text})
+    # 「お母さん」のような呼び方で頼まれても、登録した名前で答え、取り違えに気づけるようにする。
+    return f"{sent.get('destination', destination)}に「{text}」と送ったよ。"
 
 
 def main(argv: list[str] | None = None) -> int:

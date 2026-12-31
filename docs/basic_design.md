@@ -385,7 +385,7 @@ Runner起動時に状態ディレクトリへ `running`/`queued` のジョブが
   |---|---|
   | `name` | 英小文字・数字・`_`（48文字まで）。LLMの tools にそのまま渡す |
   | `description` | 何をするツールか。短く書く（LLMが読む） |
-  | `params` | 引数。`type` は `string`（`max_length`、既定40・最大200）、`integer`（`minimum`・`maximum`）、`enum`（`choices` か `choices_from`）。`required`（既定 true）、`description` |
+  | `params` | 引数。`type` は `string`（`max_length`、既定40・最大200）、`integer`（`minimum`・`maximum`）、`enum`（`choices` か `choices_from`。必須の引数なら `spoken_as` も書ける）。`required`（既定 true）、`description` |
   | `command` | 実行するコマンドの配列。シェルは通さない。`{引数名}` と、`{python}`（ARGOSの仮想環境のPython）、`{skill_dir}`（定義ファイルのフォルダ）、`{argos_root}` を置き換える。値のない任意引数を含む要素は省く |
   | `reply` | 成功したときに読み上げる文。`{引数名}` を置き換える。`{by: <enum引数>, <値>: <文>, default: <文>}` で値ごとに変えられる。`{stdout}` はコマンドの標準出力の最後の空でない行（残り時間など毎回変わる返事に使う。`reply` の中だけで使える） |
   | `safety` | `display`（表示の操作や照会など、高速振り分けがその場で実行してよいもの）、`agent`（既定。エージェントだけが実行する）、`confirm`（エージェントが利用者に確かめてから実行する）。書いていないツールは、発話の取り違えで勝手に動かないよう、高速振り分けでは実行しない。確認の要否はここだけで決め、スキルの `SKILL.md` には書かない（2か所に書くと食い違うため。エージェントは `argos-tool list` の表示に従って確かめる） |
@@ -395,6 +395,7 @@ Runner起動時に状態ディレクトリへ `running`/`queued` のジョブが
   | `examples` | 発話の例（5個まで）。候補を絞る検索の手がかりにする。実際の言い方に近い例があると、候補に残りやすい |
   | `only_when` | 正規表現の配列（任意）。すべてが発話のどこかに合うときだけ、高速振り分けの候補にする（大文字・小文字は区別しない）。会話の言葉と紛らわしいツールに書く。合わなければエージェントへ渡す（ほかに候補がなければ `no_candidates`）。`argos-tool` での実行には影響しない |
 
+- 発話に出てきた選択肢だけを選ばせる（`spoken_as`）：`{choice}` を選択肢に置き換えた正規表現が発話に合うものだけを、LLM に渡す（例 `'{choice}に'`）。1つも合わなければ、高速振り分けの候補にしない。LLM は、一覧にない名前を聞くと似た名前を選ぶことがあるため、送り先のように取り違えると困る引数に書く。`argos-tool` での実行には影響しない。
 - 選択肢の取り出し（`choices_from`。`dynamic_choices.py`）：スロット名のように端末ごとに違う値を、定義へ書き写さずに使う。配列の要素に `is_private: true` があれば、選択肢にしない。
 
   ```yaml
