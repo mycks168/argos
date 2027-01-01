@@ -115,6 +115,8 @@ def run_once() -> StatusDataWithCredits:
     session = f"codex_status_{os.getpid()}_{int(time.time())}"
     tmux("new-session", "-d", "-s", session, "-x", "220", "-y", "50", "codex --no-daemon")
     try:
+        # 既存の端末幅が適用されても週間枠の時刻が折り返されないようにする。
+        tmux("resize-window", "-t", session, "-x", "220")
         screen = wait_for(
             session,
             lambda t: "Do you trust" in t or "OpenAI Codex" in t or "Update available" in t,

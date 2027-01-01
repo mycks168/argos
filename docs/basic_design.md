@@ -1055,3 +1055,5 @@ Hermes の session ID は `ARGOS_AGENT_STATE_PATH` にスロットごとに保�
 `execution_mode` の値は `cli`（省略時）・`tmux`・`stream` の3つで、`stream` は antigravity だけが選べる。
 設定・動き・制限は[Antigravity 常駐ストリーム方式](antigravity-stream.md)を参照。
 継続会話で文字起こしの結果が空の場合は、続きの発話なしとしてエラー通知を出さず通常待機に戻る。文字起こし処理が例外で失敗した場合はエラーとして扱う。
+
+Codexの利用枠を取得する専用tmuxウィンドウは、週間枠のリセット時刻が折り返されないように幅を220文字に固定する。
